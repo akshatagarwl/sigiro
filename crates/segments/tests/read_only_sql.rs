@@ -44,3 +44,14 @@ fn hosted_mode_hides_information_schema() {
     assert!(validate_read_only_with(sql, true).is_ok());
     assert!(validate_read_only_with(sql, false).is_err());
 }
+
+#[test]
+fn the_operation_name_function_is_allowed() {
+    assert_eq!(
+        validate_read_only(
+            "SELECT sigiro_operation_name(span_name, span_kind, span_attributes) AS op, count(*) \
+             FROM sigiro_spans GROUP BY op"
+        ),
+        Ok(())
+    );
+}

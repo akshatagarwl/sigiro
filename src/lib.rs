@@ -17,6 +17,7 @@ pub mod mcp;
 
 pub mod duckdb_json;
 pub mod oauth;
+pub(crate) mod operation_sql;
 pub mod otel;
 pub mod pool;
 #[cfg(not(target_os = "android"))]

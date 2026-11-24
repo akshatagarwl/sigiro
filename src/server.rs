@@ -1416,7 +1416,11 @@ fn query_sql_contract() -> String {
          (aggregates, json_extract/json_extract_string, date/time, string, math, \
          coalesce/nullif, and list/array helpers such as unnest, list_filter and \
          list_extract for VARCHAR[] columns like sigiro_profiles.stack_trace); \
-         file/network readers and settings introspection are blocked.",
+         file/network readers and settings introspection are blocked. \
+         To group spans by operation instead of raw name, use \
+         sigiro_operation_name(span_name, span_kind, span_attributes): it uses \
+         http.route and similar template attributes, else masks IDs, numbers, \
+         dates and hashes (GET /users/42 becomes GET /users/{{num}}).",
         ALLOWED_TABLES
             .iter()
             .map(|t| t.to_lowercase())

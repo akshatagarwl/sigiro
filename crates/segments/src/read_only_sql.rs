@@ -214,6 +214,9 @@ const SCALAR_FUNCTIONS: &[&str] = &[
     "LEAST",
     "MOD",
     "SIGN",
+    // Sigiro's own: the span operation name (src/operation_sql.rs). Pure
+    // string work on values the caller can already SELECT.
+    "SIGIRO_OPERATION_NAME",
     // Conditional
     "COALESCE",
     "NULLIF",

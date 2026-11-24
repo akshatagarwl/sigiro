@@ -180,6 +180,9 @@ unsafe extern "C" {
 /// registered here, before the first database opens. Nothing is ever
 /// downloaded or loaded from a file: the bundle does not even link DuckDB's
 /// `loadable_extensions` or `httplib` capabilities.
+///
+/// Sigiro's own SQL functions (`sigiro_operation_name`) are registered on
+/// every database opened here.
 pub fn open_duckdb() -> Result<Connection> {
     static REGISTERED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     REGISTERED
@@ -197,7 +200,9 @@ pub fn open_duckdb() -> Result<Connection> {
         .clone()
         .map_err(anyhow::Error::msg)?;
     #[allow(clippy::disallowed_methods)]
-    Connection::open_in_memory().context("failed to open in-memory DuckDB")
+    let conn = Connection::open_in_memory().context("failed to open in-memory DuckDB")?;
+    crate::operation_sql::register(&conn)?;
+    Ok(conn)
 }
 
 impl ProjectPool {
