@@ -145,24 +145,30 @@ mod tests {
     #[test]
     fn issue_227_queries_run() {
         let (_dir, _pool, readers) = project();
-        for sql in [
-            "DESCRIBE sigiro_spans",
-            "SUMMARIZE sigiro_logs",
-            "WITH errors AS (SELECT * FROM sigiro_logs WHERE severity_number >= 17) SELECT count(*) FROM errors",
-            "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT sum(n) FROM r",
-            "SELECT string_agg(body, ',' ORDER BY body) FROM sigiro_logs",
-            "SELECT list_distinct(list(service_name)) FROM sigiro_logs",
-            "SELECT json_valid(body), left(body, 2), md5(body) FROM sigiro_logs",
-            "SELECT log_attributes::JSON->>'k', epoch_us(timestamp) FROM sigiro_logs",
+        let qualified = [
             "SELECT quantile_cont(severity_number, 0.9) FROM lake.sigiro_logs",
             "SELECT list_filter([1, 2, 3], lambda x: x > 1) FROM main.sigiro_logs",
-        ] {
+        ];
+        for sql in allowed().iter().map(String::as_str).chain(qualified) {
             assert!(
                 query(&readers, sql).is_ok_and(|rows| !rows.is_empty()),
                 "{sql}: {:?}",
                 query(&readers, sql)
             );
         }
+        // Window functions compute over the rows, not just pass the policy.
+        assert_eq!(
+            query(
+                &readers,
+                "SELECT row_number() OVER (ORDER BY timestamp) FROM sigiro_logs ORDER BY 1"
+            )
+            .unwrap(),
+            ["BigInt(1)", "BigInt(2)"]
+        );
+        assert_eq!(
+            query(&readers, "SELECT lag(body, 1, 'none') OVER (ORDER BY timestamp) FROM sigiro_logs ORDER BY timestamp").unwrap(),
+            ["Text(\"none\")", "Text(\"ok\")"]
+        );
         // DuckLake rows, read through the policy.
         assert_eq!(
             query(&readers, "SELECT count(*) FROM sigiro_logs WHERE timestamp >= TIMESTAMP '2026-11-26 00:00:00'").unwrap(),
@@ -184,6 +190,15 @@ mod tests {
     fn refused() -> Vec<String> {
         serde_json::from_str(include_str!(
             "../crates/segments/tests/refused-queries.json"
+        ))
+        .unwrap()
+    }
+
+    /// What `/v1/query` runs, also run by the Workers (the same test reads
+    /// it): #227's CTEs, DESCRIBE and SUMMARIZE, and window functions.
+    fn allowed() -> Vec<String> {
+        serde_json::from_str(include_str!(
+            "../crates/segments/tests/allowed-queries.json"
         ))
         .unwrap()
     }

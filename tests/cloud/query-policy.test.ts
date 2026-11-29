@@ -1,6 +1,6 @@
 // The hosted Query worker, run in workerd by Miniflare, holds /v1/query to
-// the policy `sigiro serve` enforces. The refused queries are the native
-// tests' own (crates/segments/tests/refused-queries.json).
+// the policy `sigiro serve` enforces. The allowed and refused queries are the
+// native tests' own (crates/segments/tests/{allowed,refused}-queries.json).
 //
 // Needs the built Workers: `pnpm run build:wasm` and `pnpm run build:query`
 // in cloud/.
@@ -31,16 +31,9 @@ const refused: string[] = JSON.parse(
   readFileSync(join(root, "crates/segments/tests/refused-queries.json"), "utf8")
 );
 
-const accepted = [
-  "SELECT count(*) FROM sigiro_logs",
-  "DESCRIBE sigiro_logs",
-  "SUMMARIZE sigiro_logs",
-  "WITH errors AS (SELECT * FROM sigiro_logs WHERE severity_number >= 17) SELECT count(*) FROM errors",
-  "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT sum(n) FROM r",
-  "SELECT string_agg(body, ',' ORDER BY body) FROM sigiro_logs",
-  "SELECT list_distinct(list(service_name)) FROM sigiro_logs",
-  "SELECT json_valid(body), left(body, 2), md5(body) FROM sigiro_logs",
-];
+const accepted: string[] = JSON.parse(
+  readFileSync(join(root, "crates/segments/tests/allowed-queries.json"), "utf8")
+);
 
 let mf: InstanceType<typeof Miniflare>;
 let bundle: string;
