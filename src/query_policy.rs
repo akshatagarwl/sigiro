@@ -1,14 +1,14 @@
 //! What `/v1/query` may run, decided by DuckDB itself.
 //!
 //! The policy is the [gatekeeper](https://github.com/nozzle/duckdb-gatekeeper)
-//! DuckDB extension, compiled into the binary (duckdb-static). It parses and
+//! DuckDB extension, compiled into the binary (duckdb-static), configured by
+//! [`sigiro_segments::query_policy`], which the Workers share. It parses and
 //! binds a statement, then checks what it resolved to: one read-only statement
 //! (`SELECT`, `WITH`, `DESCRIBE`, `SUMMARIZE`, `PIVOT`), only the `sigiro_*`
-//! tables in [`sigiro_segments::ALLOWED_TABLES`], and only functions on
-//! gatekeeper's reviewed list of about 920 side-effect-free defaults. Readers
-//! of files, settings, secrets, the environment, the catalog or remote
-//! databases are not on it, and SQL that runs other SQL (`query`,
-//! `quack_query`) can never be granted.
+//! tables, and only functions on gatekeeper's reviewed list of about 920
+//! side-effect-free defaults. Readers of files, settings, secrets, the
+//! environment, the catalog or remote databases are not on it, and SQL that
+//! runs other SQL (`query`, `quack_query`) can never be granted.
 //!
 //! A project's DuckDB instance is set up once, by [`install`]: the policy is
 //! configured and the configuration locked. Every reader connection is then
@@ -29,6 +29,7 @@
 
 use anyhow::{Context, Result};
 use duckdb::Connection;
+use sigiro_segments::query_policy;
 
 /// Settings sigiro still changes after the configuration is locked: the writer
 /// lowers `threads` around a checkpoint, and the quack edge installs its
@@ -46,78 +47,43 @@ pub struct QueryRejected {
     pub detail: String,
 }
 
-/// The `allowed_tables` policy: every queryable `sigiro_*` table, by its
-/// resolved identity in the DuckLake catalog, whichever name the query used
-/// (`sigiro_spans`, `lake.sigiro_spans`, `main.sigiro_spans`).
-fn allowed_tables() -> String {
-    let tables: Vec<String> = sigiro_segments::ALLOWED_TABLES
-        .iter()
-        .map(|table| {
-            format!(
-                "{{catalog: 'lake', schema_path: ['main'], 'table': '{}'}}",
-                table.to_lowercase()
-            )
-        })
-        .collect();
-    format!("[{}]", tables.join(", "))
-}
-
 /// Configure the query policy on a project's DuckDB instance and lock the
 /// configuration. Runs once, after DuckLake is attached and the filesystem
-/// locked down, before any reader connection is handed out.
+/// locked down, before any reader connection is handed out. The tables are
+/// matched by their resolved identity in the DuckLake catalog, whichever name
+/// the query used (`sigiro_spans`, `lake.sigiro_spans`, `main.sigiro_spans`).
 pub(crate) fn install(conn: &Connection) -> Result<()> {
     // Extension autoloading is compiled out, so the extensions a query may use
     // are loaded here, in every storage mode (only local mode's filesystem
     // lockdown loads them otherwise). gatekeeper itself is already loaded.
     crate::storage::load_extensions(conn, crate::storage::LOCKDOWN_PRELOADED_EXTENSIONS)?;
-
-    let late: Vec<String> = SETTINGS_CHANGED_AFTER_LOCK
-        .iter()
-        .map(|name| format!("'{name}'"))
-        .collect();
-    conn.execute_batch(&format!(
-        "SET autoload_known_extensions = false;
-         SET autoinstall_known_extensions = false;
-         CALL gatekeeper_configure(allowed_tables := {});
-         SET allowed_configs = [{}];
-         SET lock_configuration = true;",
-        allowed_tables(),
-        late.join(", ")
+    conn.execute_batch(&query_policy::install_sql(
+        "lake",
+        SETTINGS_CHANGED_AFTER_LOCK,
     ))
-    .context("failed to install the /v1/query policy")?;
-    Ok(())
+    .context("failed to install the /v1/query policy")
 }
 
 /// Make `conn` refuse every statement the policy denies, for good. `conn` must
 /// be a fresh connection outside a transaction.
 pub(crate) fn enforce(conn: &Connection) -> Result<()> {
-    conn.execute_batch("CALL gatekeeper_enforce();")
+    conn.execute_batch(query_policy::ENFORCE_SQL)
         .context("failed to enforce the /v1/query policy on a reader connection")
 }
 
 /// Check `sql` against the policy without running it. `validator` is a
 /// connection of the same instance, with the same default catalog as the
-/// readers, that is not enforced (an enforced connection may not call
-/// `gatekeeper_validate`).
+/// connection that will run it, that is not enforced (an enforced connection
+/// may not call `gatekeeper_validate`).
 pub(crate) fn check(validator: &Connection, sql: &str) -> Result<(), QueryRejected> {
-    let decision = validator.query_row(
-        "SELECT allowed, code, error_message, \
-                array_to_string(list_transform(violations, lambda v: \
-                    v.rule || ': ' || v.message || \
-                    CASE WHEN v.\"table\" <> '' \
-                         THEN ' (' || array_to_string(list_append(v.schema_path, v.\"table\"), '.') || ')' \
-                         ELSE '' END), '; ') \
-         FROM gatekeeper_validate(?)",
-        [sql],
-        |row| {
-            Ok((
-                row.get::<_, bool>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        },
-    );
+    let decision = validator.query_row(query_policy::VALIDATE_SQL, [sql], |row| {
+        Ok((
+            row.get::<_, bool>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+        ))
+    });
     match decision {
         Ok((true, code, _, _)) if code == "ok" => Ok(()),
         Ok((_, code, error, violations)) => {

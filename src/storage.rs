@@ -17,9 +17,8 @@ const EXPECTED_DUCKDB_VERSION: &str = "v2.0.1";
 const EXPECTED_DUCKLAKE_VERSION: &str = "08089b16dc";
 
 /// The gatekeeper build `/v1/query` is held to (`crate::query_policy`), checked
-/// when a project opens. A bump can change which functions a query may call:
-/// review gatekeeper's default function list before bumping.
-pub(crate) const EXPECTED_GATEKEEPER_VERSION: &str = "v0.4.5";
+/// when a project opens. The Workers check the same version.
+pub(crate) use sigiro_segments::query_policy::GATEKEEPER_VERSION as EXPECTED_GATEKEEPER_VERSION;
 
 /// Initialize DuckLake with a DuckDB-native file catalog + local Parquet (zero
 /// config). Tables accessible as `lake.sigiro_*`.

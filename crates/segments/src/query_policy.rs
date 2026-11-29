@@ -1,0 +1,64 @@
+//! What `/v1/query` may run, in `sigiro serve` and in the Workers alike.
+//!
+//! Both run DuckDB with the [gatekeeper](https://github.com/nozzle/duckdb-gatekeeper)
+//! extension compiled in, and both configure it with [`install_sql`]: queries
+//! may read only the [`ALLOWED_TABLES`] in one catalog and call only
+//! gatekeeper's reviewed default functions; the configuration is then locked.
+//! Each connection that runs a query is enforced with [`ENFORCE_SQL`].
+
+/// The raw telemetry tables sigiro creates (src/schema.rs): all a query may
+/// read.
+pub const ALLOWED_TABLES: &[&str] = &[
+    "sigiro_spans",
+    "sigiro_logs",
+    "sigiro_metrics_gauge",
+    "sigiro_metrics_sum",
+    "sigiro_metrics_histogram",
+    "sigiro_metrics_exp_histogram",
+    "sigiro_profiles",
+    "sigiro_span_values",
+];
+
+/// The gatekeeper release both builds compile in. A bump can change which
+/// functions are allowed, so each build checks the loaded version against it.
+pub const GATEKEEPER_VERSION: &str = "v0.4.5";
+
+/// Makes the connection it runs on refuse every statement the policy denies,
+/// for good. Run it on a fresh connection, outside a transaction.
+pub const ENFORCE_SQL: &str = "CALL gatekeeper_enforce();";
+
+/// Configure the policy on a DuckDB instance and lock its configuration.
+///
+/// `catalog` is where the [`ALLOWED_TABLES`] are, in its schema `main`;
+/// gatekeeper matches a table by its resolved identity, whatever name the
+/// query used. `settable` lists the settings the host still changes after the
+/// lock (an enforced connection can't run `SET` at all).
+pub fn install_sql(catalog: &str, settable: &[&str]) -> String {
+    let tables: Vec<String> = ALLOWED_TABLES
+        .iter()
+        .map(|table| format!("{{catalog: '{catalog}', schema_path: ['main'], 'table': '{table}'}}"))
+        .collect();
+    let settable: Vec<String> = settable.iter().map(|name| format!("'{name}'")).collect();
+    format!(
+        "SET autoload_known_extensions = false;
+         SET autoinstall_known_extensions = false;
+         CALL gatekeeper_configure(allowed_tables := [{}]);
+         SET allowed_configs = [{}];
+         SET lock_configuration = true;",
+        tables.join(", "),
+        settable.join(", ")
+    )
+}
+
+/// The decision for one statement, from `gatekeeper_validate`, bound as the
+/// one parameter so the text is never parsed as a statement of its own: one
+/// row of `allowed`, `code`, `error_message` and the violated rules joined
+/// into one line. Run it on an unenforced connection that resolves names like
+/// the connection that will run the query.
+pub const VALIDATE_SQL: &str = "SELECT allowed, code, error_message, \
+     array_to_string(list_transform(violations, lambda v: \
+         v.rule || ': ' || v.message || \
+         CASE WHEN v.\"table\" <> '' \
+              THEN ' (' || array_to_string(list_append(v.schema_path, v.\"table\"), '.') || ')' \
+              ELSE '' END), '; ') \
+     FROM gatekeeper_validate(?)";
