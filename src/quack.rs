@@ -7,10 +7,10 @@
 //! Two independent guards, both required:
 //! - [`load_and_pin`]: refuses to serve an unpinned/unexpected quack build.
 //! - [`install_authorization_gate`]: the actual security boundary — a Rust
-//!   scalar UDF that runs the SAME [`sigiro_segments::validate_read_only`]
-//!   firewall `/v1/query` enforces (SELECT-only + `sigiro_*` table allowlist
-//!   + reader-function denylist), fail-closed.
-
+//!   scalar UDF that asks gatekeeper ([`crate::query_policy::check`]) about
+//!   every query, the same policy `/v1/query` enforces, fail-closed. Quack
+//!   runs each remote session on a connection it creates itself, which
+//!   `gatekeeper_enforce` never reaches, so the check is the boundary here.
 use anyhow::{Context, Result};
 use duckdb::Connection;
 use duckdb::core::{DataChunkHandle, LogicalTypeHandle, LogicalTypeId};
@@ -18,6 +18,8 @@ use duckdb::ffi::duckdb_string_t;
 use duckdb::types::DuckString;
 use duckdb::vscalar::{ScalarFunctionSignature, VScalar};
 use duckdb::vtab::arrow::WritableVector;
+use parking_lot::Mutex;
+use std::sync::Arc;
 
 /// Pinned quack extension build. Asserted on every load (see
 /// [`load_and_pin`]) so a silent quack upgrade can never change
@@ -78,41 +80,32 @@ pub(crate) fn load_and_pin(conn: &Connection) -> Result<()> {
 /// Signature: `sigiro_quack_authorize(connection_id VARCHAR, query VARCHAR) ->
 /// BOOLEAN` — matches quack's authorization-callback contract exactly.
 /// `connection_id` is ignored: sigiro's guard is per-query, not
-/// per-connection. Returns `true` iff [`sigiro_segments::validate_read_only`]
-/// — the SAME firewall `/v1/query` enforces — accepts `query`: SELECT-only,
-/// `sigiro_*` table allowlist, reader-function denylist.
+/// per-connection. Returns `true` iff [`crate::query_policy::check`] accepts
+/// `query` on [`QuackValidator`]'s connection: the `/v1/query` policy.
 ///
 /// Fails closed on every edge:
-/// - a NULL `query` row this function's OWN `row_is_null` check sees is
-///   denied without ever calling into the validator. In practice, per-row
-///   NULL propagation happens a level ABOVE this: this crate's `VScalar` has
-///   no hook to opt into DuckDB's "special" null handling (see
-///   `self_test_authorization_gate`'s doc comment below), so DuckDB's
-///   DEFAULT null handling intercepts any row where `query` is NULL and
-///   substitutes SQL NULL as that row's output directly — `invoke` is never
-///   called for it at all. Either way (SQL NULL from DuckDB's own
-///   interception, or this function explicitly returning `false`) the
-///   authorization result for that row is something other than the SQL
-///   literal `TRUE`, and quack's authorization callback contract treats
-///   `TRUE` as the ONLY value that authorizes a query — `FALSE` and `NULL`
-///   are both denials. So a query whose `query` argument is NULL is denied
-///   either way; this function's own `row_is_null` branch is redundant
-///   defense-in-depth (for any duckdb-crate version/build where that
-///   default-null-interception assumption doesn't hold), not the sole guard;
-/// - `DuckString::as_str` lossily replaces invalid UTF-8 rather than
-///   erroring — the resulting mangled text simply fails to parse as valid
-///   SQL, which `validate_read_only` already rejects, so no special case is
-///   needed for it;
-/// - the validator call is wrapped in `catch_unwind` — a panic must never
-///   unwind across the DuckDB FFI boundary (undefined behavior), so one is
-///   converted into a denial instead.
+/// - a NULL `query` is denied. DuckDB's default null handling returns NULL for
+///   the row without calling `invoke` (this crate's `VScalar` cannot opt out),
+///   and quack authorizes only the literal `TRUE`; the `row_is_null` branch
+///   below is defense in depth;
+/// - `DuckString::as_str` lossily replaces invalid UTF-8; the mangled text
+///   fails to parse, and gatekeeper refuses what it cannot parse;
+/// - the check is wrapped in `catch_unwind` — a panic must never unwind across
+///   the DuckDB FFI boundary (undefined behavior), so one is a denial.
 struct QuackAuthorizeScalar;
 
+/// The connection the gate checks queries on: a fresh, unenforced clone of the
+/// served instance (an enforced connection may not call `gatekeeper_validate`).
+/// It has no `USE lake`, like the connections quack creates for each session,
+/// so a name resolves in the check exactly as it does when the query runs.
+#[derive(Clone)]
+struct QuackValidator(Arc<Mutex<Connection>>);
+
 impl VScalar for QuackAuthorizeScalar {
-    type State = ();
+    type State = QuackValidator;
 
     fn invoke(
-        _: &Self::State,
+        validator: &Self::State,
         input: &mut DataChunkHandle,
         output: &mut dyn WritableVector,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -128,8 +121,10 @@ impl VScalar for QuackAuthorizeScalar {
                 false
             } else {
                 let query = DuckString::new(&mut { *ptr }).as_str().to_string();
-                std::panic::catch_unwind(|| sigiro_segments::validate_read_only(&query).is_ok())
-                    .unwrap_or(false)
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::query_policy::check(&validator.0.lock(), &query).is_ok()
+                }))
+                .unwrap_or(false)
             };
         }
         Ok(())
@@ -146,93 +141,38 @@ impl VScalar for QuackAuthorizeScalar {
     }
 }
 
-/// Boot-time self-test: invoke the just-registered gate directly by SQL name
-/// (not over the quack wire — quack isn't serving yet) with one known-good
-/// and one known-bad query, and refuse to serve if either misbehaves. This
-/// catches a registration mistake (wrong resolvable name, wrong signature)
-/// before quack ever binds a port, rather than discovering it as a silent
-/// "Authorization failed" on every real client request.
+/// Boot-time self-test: invoke the just-registered gate by its SQL name (not
+/// over the quack wire — quack isn't serving yet) with known-good and
+/// known-bad queries, and refuse to serve if any misbehaves. This catches a
+/// registration mistake (wrong resolvable name, wrong signature) before quack
+/// binds a port, rather than as a silent "Authorization failed" on every
+/// request.
 ///
-/// Uses a non-NULL placeholder for `connection_id` (never literal SQL
-/// `NULL`, and never something a real quack call would send): the
-/// `duckdb` crate's `VScalar` API has no hook for DuckDB's
-/// "special" null handling, so a registered scalar UDF gets DEFAULT null
-/// handling — DuckDB substitutes SQL NULL as the *whole row's output*
-/// whenever ANY argument is NULL, without ever calling into
-/// [`QuackAuthorizeScalar::invoke`]. A literal NULL connection_id here
-/// previously made every self-test call return NULL instead of a boolean
-/// (`row.get::<_, bool>(0)` then failed with "Invalid column type Null"),
-/// regardless of whether `query` was good or bad — a self-test bug, not a
-/// gate bug: quack's real authorization callback always sends a real
-/// per-connection id, never NULL.
+/// `connection_id` is a non-NULL placeholder: with DuckDB's default null
+/// handling a NULL argument makes the whole row NULL without calling the UDF.
 fn self_test_authorization_gate(conn: &Connection) -> Result<()> {
-    let allowed: bool = conn
-        .query_row(
-            &format!(
-                "SELECT {AUTH_FUNCTION_NAME}('self-test', 'SELECT 1 FROM sigiro_spans LIMIT 1')"
-            ),
-            [],
-            |row| row.get(0),
-        )
-        .context("authorization gate self-test: failed to invoke the gate on a known-good query")?;
-    anyhow::ensure!(
-        allowed,
-        "authorization gate self-test FAILED: a known-good SELECT against an \
-         allowlisted table was DENIED — refusing to serve the quack query surface"
-    );
-
-    let denied: bool = conn
-        .query_row(
-            &format!("SELECT {AUTH_FUNCTION_NAME}('self-test', 'DROP TABLE sigiro_spans')"),
-            [],
-            |row| row.get(0),
-        )
-        .context("authorization gate self-test: failed to invoke the gate on a known-bad query")?;
-    anyhow::ensure!(
-        !denied,
-        "authorization gate self-test FAILED: a known-bad DROP TABLE was ALLOWED — \
-         refusing to serve the quack query surface"
-    );
-
-    // A syntactically valid, structurally allowlisted `SELECT` (no relation
-    // to reject, no blocked keyword) that leaks process/DuckDB config via a
-    // scalar function call — the exact hole `AllowlistVisitor`'s scalar
-    // allowlist (`server::SCALAR_FUNCTIONS`) closes. Catches a regression
-    // where the gate's function-call check is missing or misregistered
-    // before quack ever binds a port.
-    let getenv_denied: bool = conn
-        .query_row(
-            &format!(
-                "SELECT {AUTH_FUNCTION_NAME}('self-test', 'SELECT getenv(''AWS_SECRET_ACCESS_KEY'')')"
-            ),
-            [],
-            |row| row.get(0),
-        )
-        .context(
-            "authorization gate self-test: failed to invoke the gate on a known-bad getenv query",
-        )?;
-    anyhow::ensure!(
-        !getenv_denied,
-        "authorization gate self-test FAILED: a known-bad SELECT getenv(...) was ALLOWED — \
-         refusing to serve the quack query surface"
-    );
-
-    let current_setting_denied: bool = conn
-        .query_row(
-            &format!(
-                "SELECT {AUTH_FUNCTION_NAME}('self-test', 'SELECT current_setting(''extension_directory'')')"
-            ),
-            [],
-            |row| row.get(0),
-        )
-        .context(
-            "authorization gate self-test: failed to invoke the gate on a known-bad current_setting query",
-        )?;
-    anyhow::ensure!(
-        !current_setting_denied,
-        "authorization gate self-test FAILED: a known-bad SELECT current_setting(...) was \
-         ALLOWED — refusing to serve the quack query surface"
-    );
+    for (query, expected) in [
+        ("SELECT 1 FROM lake.sigiro_spans LIMIT 1", true),
+        ("DROP TABLE lake.sigiro_spans", false),
+        ("SELECT getenv('AWS_SECRET_ACCESS_KEY')", false),
+        ("SELECT current_setting('extension_directory')", false),
+    ] {
+        let allowed: bool = conn
+            .query_row(
+                &format!("SELECT {AUTH_FUNCTION_NAME}('self-test', ?)"),
+                [query],
+                |row| row.get(0),
+            )
+            .with_context(|| {
+                format!("authorization gate self-test: failed to invoke the gate on {query:?}")
+            })?;
+        anyhow::ensure!(
+            allowed == expected,
+            "authorization gate self-test FAILED: {query:?} was {} — refusing to serve the \
+             quack query surface",
+            if allowed { "ALLOWED" } else { "DENIED" }
+        );
+    }
     Ok(())
 }
 
@@ -242,22 +182,23 @@ fn self_test_authorization_gate(conn: &Connection) -> Result<()> {
 /// from anything a previous run may have left behind, so a stale/tampered
 /// definition can never survive a restart.
 pub(crate) fn install_authorization_gate(conn: &Connection) -> Result<()> {
-    conn.register_scalar_function::<QuackAuthorizeScalar>(AUTH_FUNCTION_NAME)
-        .context("failed to register the quack authorization scalar UDF")?;
+    let validator = conn
+        .try_clone()
+        .context("failed to clone the quack authorization gate's validator connection")?;
+    conn.register_scalar_function_with_state::<QuackAuthorizeScalar>(
+        AUTH_FUNCTION_NAME,
+        &QuackValidator(Arc::new(Mutex::new(validator))),
+    )
+    .context("failed to register the quack authorization scalar UDF")?;
 
     self_test_authorization_gate(conn)
         .context("quack authorization gate self-test failed immediately after registration")?;
 
     // Quack's authorization callback runs in a fresh, transient server-side
     // connection per call (per quack's own docs) — NOT the connection this
-    // gate is installed from. Empirically proved by a since-deleted spike
-    // (tests/spike_quack_udf_authz.rs): unlike the SQL-macro gate this
-    // replaces — which needed catalog-qualifying as `memory.main.<name>` to
-    // resolve from that transient connection — a Rust-registered scalar UDF
-    // resolves from its UNQUALIFIED name instead; `memory.main.<name>` does
-    // NOT resolve for a UDF (only for a macro). Qualifying it here would
-    // silently break every authorization check exactly the way the
-    // unqualified macro once did.
+    // gate is installed from. A Rust-registered scalar UDF resolves there by
+    // its UNQUALIFIED name; `memory.main.<name>` does NOT resolve for a UDF
+    // (only for a macro), so qualifying it would break every check.
     conn.execute_batch(&format!(
         "SET GLOBAL quack_authorization_function = '{AUTH_FUNCTION_NAME}';"
     ))
@@ -265,9 +206,8 @@ pub(crate) fn install_authorization_gate(conn: &Connection) -> Result<()> {
 
     tracing::info!(
         function = AUTH_FUNCTION_NAME,
-        "quack authorization gate installed — Rust scalar UDF running sigiro's \
-         validate_read_only firewall (SELECT-only + sigiro_* table allowlist + \
-         reader-function denylist), fail-closed, self-tested"
+        "quack authorization gate installed — gatekeeper checks every query, fail-closed, \
+         self-tested"
     );
     Ok(())
 }

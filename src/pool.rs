@@ -697,8 +697,8 @@ impl ProjectPool {
     /// queries). This is NOT a gap for untrusted queries in S3 mode: with
     /// `enable_external_access` left on, `/v1/query` is still held to the
     /// gatekeeper policy (`crate::query_policy`, which grants no file or network
-    /// reader), and the quack query surface's authorization gate still runs
-    /// `sigiro_segments::validate_read_only` on every query (see
+    /// reader), and the quack query surface's authorization gate checks every
+    /// query against that policy (see
     /// `crate::quack::install_authorization_gate`), whether or not this
     /// engine-level lockdown ran.
     ///

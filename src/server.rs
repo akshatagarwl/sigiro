@@ -253,8 +253,8 @@ impl AppState {
 //   Therefore `/v1/query` runs on reader connections that DuckDB's gatekeeper extension
 //   holds to a read-only policy, after the same policy has checked the text
 //   (see `crate::query_policy`). `conn.prepare()` only handles one statement.
-//   The quack edge, which gatekeeper cannot enforce, keeps the sqlparser firewall
-//   in `sigiro_segments::read_only_sql`.
+//   The quack edge, whose connections gatekeeper cannot enforce, checks every
+//   query with the same policy (`crate::quack::install_authorization_gate`).
 
 /// The public spec: everything `ApiDoc` describes, minus `/admin`.
 ///
@@ -808,12 +808,11 @@ pub async fn run_servers(
     // Serving over an S3-backed distributed "default" project (SIGIRO_CATALOG_URL
     // set + SIGIRO_S3_BUCKET set) is supported here with NO extra guard: the
     // filesystem lockdown (`pool::lock_filesystem`) is what's skipped in that
-    // mode, not the security boundary — `validate_read_only` (SELECT-only +
-    // sigiro_* table allowlist + reader-function denylist + positive
-    // scalar-function allowlist + WITH-ban) IS the boundary, in every storage
-    // mode, and does not depend on the filesystem lockdown at all (see
-    // `crate::quack::install_authorization_gate`, which wraps this same
-    // validator). `enable_external_access` staying on in S3 mode is required
+    // mode, not the security boundary — the gatekeeper policy
+    // (`crate::query_policy`) IS the boundary, in every storage mode, and does
+    // not depend on the filesystem lockdown at all (see
+    // `crate::quack::install_authorization_gate`, which checks every query
+    // against it). `enable_external_access` staying on in S3 mode is required
     // for DuckLake itself to reach S3, not a hole left open for user queries.
     let quack_shutdown_tx = if let Some(bind) = edge_bind {
         let port = crate::config::QUACK_PORT
