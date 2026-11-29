@@ -293,7 +293,7 @@ mod tests {
     }
 
     /// The queries from #236: a µs window over `timestamp`, and span length
-    /// as `end_timestamp - timestamp`, pass the `/v1/query` firewall and run.
+    /// as `end_timestamp - timestamp`, pass the `/v1/query` policy and run.
     #[test]
     fn a_span_window_and_length_need_no_cast() {
         let conn = crate::pool::open_duckdb().unwrap();
