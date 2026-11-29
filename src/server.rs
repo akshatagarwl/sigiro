@@ -1397,11 +1397,7 @@ fn query_sql_contract() -> String {
          file/network readers, settings, secrets, catalog metadata such as \
          information_schema, and dynamic SQL are refused. Use DESCRIBE <table> \
          to see a table's columns.",
-        ALLOWED_TABLES
-            .iter()
-            .map(|t| t.to_lowercase())
-            .collect::<Vec<_>>()
-            .join(", "),
+        ALLOWED_TABLES.join(", "),
         crate::storage::EXPECTED_GATEKEEPER_VERSION
     )
 }
