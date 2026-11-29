@@ -17,10 +17,8 @@ pub mod profile_export;
 mod profiles;
 pub use profiles::transform_otlp_profiles;
 pub mod query_policy;
-pub mod read_only_sql;
 pub mod span_values;
 pub use query_policy::ALLOWED_TABLES;
-pub use read_only_sql::{validate_read_only, validate_read_only_with};
 mod proto;
 
 pub use otlp::{
