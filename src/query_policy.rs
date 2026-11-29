@@ -23,9 +23,9 @@
 //! timeout (`SIGIRO_QUERY_TIMEOUT_SECS`) interrupts it. It filters no rows or
 //! columns either; a project's tables are the project's own.
 //!
-//! The quack edge (`crate::quack`) does not use this: quack runs each remote
-//! session on a connection it creates itself, which nothing here enforces, so
-//! the edge keeps authorizing queries with `sigiro_segments::validate_read_only`.
+//! The quack edge (`crate::quack`) runs each remote session on a connection
+//! quack creates itself, which [`enforce`] never reaches, so its authorization
+//! function calls [`check`] on every query instead: one policy for both.
 
 use anyhow::{Context, Result};
 use duckdb::Connection;
@@ -207,28 +207,31 @@ mod tests {
     #[test]
     fn everything_outside_the_telemetry_tables_is_refused() {
         let (_dir, _pool, readers) = project();
-        for sql in [
-            // A CTE named like an allowed table must not unlock another table.
-            "WITH sigiro_logs AS (SELECT * FROM memory.main.secrets) SELECT * FROM sigiro_logs",
-            "SELECT * FROM memory.main.secrets",
-            "SELECT table_name FROM information_schema.tables",
-            "SELECT * FROM __ducklake_metadata_lake.ducklake_snapshot",
-            "SELECT current_setting('threads')",
-            "SELECT getenv('HOME')",
-            "SELECT * FROM read_csv('/etc/passwd')",
-            "SELECT * FROM '/etc/passwd'",
-            "SELECT * FROM query('SELECT * FROM memory.main.secrets')",
-            "SELECT * FROM duckdb_settings()",
-            "SET threads = 1",
-            "COPY sigiro_logs TO 'out.csv'",
-            "ATTACH ':memory:' AS other",
-            "INSTALL httpfs",
-            "DELETE FROM sigiro_logs",
-            "SELECT 1 FROM sigiro_logs; SELECT 2 FROM sigiro_logs",
-        ] {
+        for sql in REFUSED {
             assert!(readers.check(sql).is_err(), "{sql} was allowed");
         }
     }
+
+    /// What `/v1/query` refuses, also refused over quack.
+    const REFUSED: [&str; 16] = [
+        // A CTE named like an allowed table must not unlock another table.
+        "WITH sigiro_logs AS (SELECT * FROM memory.main.secrets) SELECT * FROM sigiro_logs",
+        "SELECT * FROM memory.main.secrets",
+        "SELECT table_name FROM information_schema.tables",
+        "SELECT * FROM __ducklake_metadata_lake.ducklake_snapshot",
+        "SELECT current_setting('threads')",
+        "SELECT getenv('HOME')",
+        "SELECT * FROM read_csv('/etc/passwd')",
+        "SELECT * FROM '/etc/passwd'",
+        "SELECT * FROM query('SELECT * FROM memory.main.secrets')",
+        "SELECT * FROM duckdb_settings()",
+        "SET threads = 1",
+        "COPY sigiro_logs TO 'out.csv'",
+        "ATTACH ':memory:' AS other",
+        "INSTALL httpfs",
+        "DELETE FROM sigiro_logs",
+        "SELECT 1 FROM sigiro_logs; SELECT 2 FROM sigiro_logs",
+    ];
 
     #[test]
     fn a_pragma_is_refused_before_duckdb_evaluates_its_arguments() {
@@ -260,7 +263,7 @@ mod tests {
     }
 
     /// The federated `sigiro query` path: an edge serves its locked instance
-    /// over quack, and its own authorization gate decides what runs.
+    /// over quack, and its authorization gate refuses what `/v1/query` refuses.
     #[test]
     fn a_locked_project_still_serves_quack() {
         let (_dir, pool, _readers) = project();
@@ -277,16 +280,20 @@ mod tests {
         let client = crate::pool::open_duckdb().unwrap();
         client.execute_batch("LOAD httpfs; LOAD quack;").unwrap();
         let remote = |sql: &str| {
+            let sql = sql.replace('\'', "''");
             client.query_row(
                 &format!("SELECT * FROM quack_query('quack://127.0.0.1:{port}', '{sql}', token := 'test-token')"),
                 [],
-                |r| r.get::<_, i64>(0),
+                |r| r.get::<_, duckdb::types::Value>(0),
             )
         };
-        let served = remote("SELECT count(*) FROM lake.sigiro_logs");
-        let refused = remote("SELECT count(*) FROM memory.main.secrets");
+        let served = remote("WITH l AS (SELECT * FROM lake.sigiro_logs) SELECT count(*) FROM l");
+        let refused: Vec<_> = REFUSED.iter().map(|sql| (sql, remote(sql))).collect();
         crate::quack::stop_server(&edge, &uri).unwrap();
-        assert_eq!(served.unwrap(), 2);
-        assert!(refused.is_err());
+        assert_eq!(served.unwrap(), duckdb::types::Value::BigInt(2));
+        for (sql, outcome) in refused {
+            let error = outcome.expect_err(sql).to_string();
+            assert!(error.contains("uthoriz"), "{sql}: {error}");
+        }
     }
 }
