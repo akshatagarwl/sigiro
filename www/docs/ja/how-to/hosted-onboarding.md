@@ -160,9 +160,7 @@ claude mcp add sigiro -- sigiro mcp
 
 各ファミリーが何を測定しているか、また自信に満ちた誤答を生む唯一の名前の衝突については、[テーブルについて](/docs/explanation/tables) をお読みください。
 
-**許可される SQL:** `sigiro_*` テーブルに対する `SELECT` のみです。sigiro は書き込みと DDL を拒否します。また、ファイル、URL、S3 のリーダー（`read_csv`、`read_parquet`、`glob` など）もブロックします。JOIN、ウィンドウ関数、集計関数、`json_extract` はいずれも動作します。
-
-**CTE は拒否されます。** `WITH` 句は、その内容にかかわらず検証に失敗します。派生テーブルのサブクエリとして書き換えてください: `SELECT ... FROM (SELECT ...) t`。ホスト型サービスでは、1 つの共有カタログがすべてのテナントを保持しているため、`information_schema` もブロックされます。
+**許可される SQL:** セルフホストの `sigiro serve` と同じポリシーで、DuckDB の gatekeeper 拡張（v0.4.5）が適用します。クエリは `sigiro_*` テーブルに対する読み取り専用の文 1 つ（`SELECT`、`WITH RECURSIVE` を含む `WITH`、`DESCRIBE`、`SUMMARIZE`、`PIVOT`）で、gatekeeper がレビュー済みのデフォルト一覧にある関数を呼び出せます。JOIN、ウィンドウ関数、集計関数、`string_agg`、`list_distinct`、`json_extract`、`json_valid` はいずれも動作します。sigiro は書き込みと DDL、ファイル・URL・S3 のリーダー（`read_csv`、`read_parquet`、`glob` など）、設定、環境変数、`information_schema` などのカタログメタデータを拒否します。テーブルの列は `DESCRIBE <table>` で一覧できます。拒否されたクエリは、違反したルールとともに 400 `query rejected` を返します。
 
 **例:**
 

@@ -52,13 +52,13 @@ pub fn install_sql(catalog: &str, settable: &[&str]) -> String {
 
 /// The decision for one statement, from `gatekeeper_validate`, bound as the
 /// one parameter so the text is never parsed as a statement of its own: one
-/// row of `allowed`, `code`, `error_message` and the violated rules joined
-/// into one line. Run it on an unenforced connection that resolves names like
+/// row of `allowed`, `code`, `error_message` and `detail`, the violated rules
+/// joined into one line. Run it on an unenforced connection that resolves names like
 /// the connection that will run the query.
 pub const VALIDATE_SQL: &str = "SELECT allowed, code, error_message, \
      array_to_string(list_transform(violations, lambda v: \
          v.rule || ': ' || v.message || \
          CASE WHEN v.\"table\" <> '' \
               THEN ' (' || array_to_string(list_append(v.schema_path, v.\"table\"), '.') || ')' \
-              ELSE '' END), '; ') \
+              ELSE '' END), '; ') AS detail \
      FROM gatekeeper_validate(?)";

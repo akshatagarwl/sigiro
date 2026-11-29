@@ -1,6 +1,7 @@
 import { DuckDB, init, type Connection } from "@ducklings/workers";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
+import type { QueryPolicy } from "../../vendor/segments-wasm/sigiro_segments_wasm.js";
 import wasmModule from "../vendor/duckdb-workers.wasm";
 
 export type ViewSource = { keys: string[]; empty: Uint8Array };
@@ -8,10 +9,15 @@ export type QueryPlan = {
   sql: string;
   maxRows: number;
   views: Record<string, ViewSource>;
+  policy: QueryPolicy;
 };
 export type QueryOutcome =
   | { ok: true; rows: Record<string, unknown>[]; truncated: boolean }
-  | { ok: false; kind: "memory" | "scan_limit" | "execution"; detail: string };
+  | {
+      ok: false;
+      kind: "rejected" | "memory" | "scan_limit" | "execution";
+      detail: string;
+    };
 
 type Env = {
   SEGMENTS: R2Bucket;
@@ -67,18 +73,27 @@ export class Query extends WorkerEntrypoint<Env> {
     const host = `https://q${crypto.randomUUID().replaceAll("-", "")}.segments.invalid`;
     const urls: string[] = [];
     try {
-      const sources = await this.prefetch(plan.views, host, urls);
+      const { policy } = plan;
+      const db = await this.database(policy);
+      const empty = registerEmpty(plan.views, host, urls);
+      const validator = db.connect();
+      try {
+        await createViews(validator, empty);
+        const rejected = await validate(validator, policy, plan.sql);
+        if (rejected !== undefined) {
+          return { ok: false, kind: "rejected", detail: rejected };
+        }
+      } finally {
+        validator.close();
+      }
+      const sources = await this.prefetch(plan.views, host, urls, empty);
       if (!sources.ok) {
         return sources;
       }
-      const connection = (await this.database()).connect();
+      const connection = db.connect();
       try {
-        for (const [view, paths] of Object.entries(sources.views)) {
-          const list = paths.map((path) => `'${path}'`).join(", ");
-          await connection.execute(
-            `CREATE TEMP VIEW ${view} AS SELECT * FROM read_parquet([${list}])`
-          );
-        }
+        await createViews(connection, sources.views);
+        await connection.execute(policy.enforce);
         return await runQuery(connection, plan);
       } finally {
         connection.close();
@@ -92,15 +107,31 @@ export class Query extends WorkerEntrypoint<Env> {
     }
   }
 
-  private async database(): Promise<DuckDB> {
+  private async database(policy: QueryPolicy): Promise<DuckDB> {
     if (database === undefined) {
       await init({ wasmModule });
-      database = new DuckDB({
+      const db = new DuckDB({
+        lockConfiguration: false,
         customConfig: {
           memory_limit: this.env.QUERY_MEMORY_LIMIT ?? "64MB",
           threads: "1",
         },
       });
+      const setup = db.connect();
+      try {
+        const [gatekeeper] = await setup.query<{ extension_version: string }>(
+          "SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'gatekeeper' AND loaded"
+        );
+        if (gatekeeper?.extension_version !== policy.gatekeeperVersion) {
+          throw new Error(
+            `gatekeeper version mismatch: loaded ${gatekeeper?.extension_version}, expected ${policy.gatekeeperVersion}`
+          );
+        }
+        await setup.execute(policy.install);
+      } finally {
+        setup.close();
+      }
+      database = db;
     }
     return database;
   }
@@ -108,7 +139,8 @@ export class Query extends WorkerEntrypoint<Env> {
   private async prefetch(
     views: Record<string, ViewSource>,
     host: string,
-    urls: string[]
+    urls: string[],
+    empty: Record<string, string[]>
   ): Promise<
     | { ok: true; views: Record<string, string[]> }
     | { ok: false; kind: "scan_limit"; detail: string }
@@ -142,15 +174,68 @@ export class Query extends WorkerEntrypoint<Env> {
     }
     const resolved: Record<string, string[]> = {};
     for (const [view, source] of Object.entries(views)) {
-      const empty = `${host}/${view}.parquet`;
-      files.set(empty, new Uint8Array(source.empty));
-      urls.push(empty);
       resolved[view] = [
-        empty,
+        ...(empty[view] ?? []),
         ...source.keys.flatMap((key) => byKey.get(key) ?? []),
       ];
     }
     return { ok: true, views: resolved };
+  }
+}
+
+function registerEmpty(
+  views: Record<string, ViewSource>,
+  host: string,
+  urls: string[]
+): Record<string, string[]> {
+  const empty: Record<string, string[]> = {};
+  for (const [view, source] of Object.entries(views)) {
+    const url = `${host}/${view}.parquet`;
+    files.set(url, new Uint8Array(source.empty));
+    urls.push(url);
+    empty[view] = [url];
+  }
+  return empty;
+}
+
+async function createViews(
+  connection: Connection,
+  views: Record<string, string[]>
+): Promise<void> {
+  for (const [view, paths] of Object.entries(views)) {
+    const list = paths.map((path) => `'${path}'`).join(", ");
+    await connection.execute(
+      `CREATE TEMP VIEW ${view} AS SELECT * FROM read_parquet([${list}])`
+    );
+  }
+}
+
+async function validate(
+  connection: Connection,
+  policy: QueryPolicy,
+  sql: string
+): Promise<string | undefined> {
+  const statement = connection.prepare(policy.validate);
+  try {
+    statement.bindString(1, sql);
+    const [decision] = await statement.run<{
+      allowed: boolean;
+      code: string;
+      error_message: string | null;
+      detail: string | null;
+    }>();
+    if (decision?.allowed === true && decision.code === "ok") {
+      return undefined;
+    }
+    return (
+      [decision?.detail, decision?.error_message].find(
+        (text) => typeof text === "string" && text !== ""
+      ) ?? "denied"
+    );
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  } finally {
+    statement.close();
   }
 }
 

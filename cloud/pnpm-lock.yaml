@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@ducklings/workers':
-        specifier: 2.0.0
-        version: 2.0.0
+        specifier: link:vendor/ducklings-workers
+        version: link:vendor/ducklings-workers
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261028.1
@@ -18,6 +18,9 @@ importers:
       '@types/node':
         specifier: 24.19.2
         version: 24.19.2
+      miniflare:
+        specifier: 5.20261023.1-beta
+        version: 5.20261023.1-beta(@types/node@24.19.2)
       tsx:
         specifier: 4.23.15
         version: 4.23.15
@@ -79,15 +82,6 @@ packages:
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
-
-  '@ducklings/workers@2.0.0':
-    resolution: {integrity: sha512-GPP1tqpvSBWqEtTVtAMzaN4f6J1ocN5E9u4YkLlDMuWpp432JtIOBUEXhQqUiSDUMwedGTf9tbMfZfyND7LC3Q==}
-    engines: {node: '>=22.0.0'}
-    peerDependencies:
-      vite: ^5.0.0 || ^6.0.0 || ^7.0.0
-    peerDependenciesMeta:
-      vite:
-        optional: true
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -715,9 +709,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@uwdata/flechette@2.6.0':
-    resolution: {integrity: sha512-DOQYsAmAjYhwAdTCgsBYuD7lCiW/kQSIyrBuz7yt2A6fF6sLaVp74QZPUWJJ20MB6mWghP5X7xU46QUlEChPMg==}
-
   blake3-wasm@2.1.5:
     resolution: {integrity: sha512-F1+K8EbfOZE49dtoPtmxUQrpXaBIl3ICvasLh+nJta0xkz+9kF/7uet9fLnwKqhDrmj6g+6K3Tw9yQPUg2ka5g==}
 
@@ -865,10 +856,6 @@ snapshots:
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
-
-  '@ducklings/workers@2.0.0':
-    dependencies:
-      '@uwdata/flechette': 2.6.0
 
   '@emnapi/runtime@1.11.3':
     dependencies:
@@ -1225,8 +1212,6 @@ snapshots:
 
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
-
-  '@uwdata/flechette@2.6.0': {}
 
   blake3-wasm@2.1.5: {}
 

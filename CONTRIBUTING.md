@@ -37,6 +37,11 @@ Install JavaScript dependencies from the repository root with
 `pnpm -C dashboard install --frozen-lockfile`. Run installs explicitly; package
 scripts do not install dependencies. `cloud/` imports a generated WASM module,
 so run `pnpm -C cloud run build:wasm` once before `pnpm -C cloud run check`.
+Its query worker's DuckDB, `@ducklings/workers` with the gatekeeper extension
+compiled in, is the flake's `ducklings-workers` package, linked from
+`cloud/vendor/`: run `pnpm -C cloud run build:query` before installing
+`cloud/`'s dependencies. `pnpm -C cloud run test:query` then runs the query
+worker in workerd and checks it refuses what `sigiro serve` refuses.
 
 For a complete binary with embedded dashboard and docs, use `nix run . -- serve`.
 For frontend editing, use `pnpm -C dashboard run dev` or `pnpm -C www run dev`.

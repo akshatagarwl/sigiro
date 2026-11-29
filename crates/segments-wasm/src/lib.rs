@@ -162,10 +162,33 @@ fn error(message: &str) -> JsValue {
     JsValue::from_str(message)
 }
 
-#[wasm_bindgen]
-pub fn validate_read_only(sql: &str) -> Result<(), JsValue> {
-    sigiro_segments::validate_read_only_with(sql, false).map_err(|error| JsValue::from_str(&error))
+/// The `/v1/query` policy (`sigiro_segments::query_policy`) for a DuckDB
+/// whose allowed tables are views in `catalog`: the SQL that configures and
+/// locks it (`install`), enforces a connection (`enforce`) and validates one
+/// statement, bound as its parameter (`validate`), and the gatekeeper
+/// version the DuckDB must report (`gatekeeperVersion`).
+#[wasm_bindgen(unchecked_return_type = "QueryPolicy")]
+pub fn query_policy(catalog: &str) -> Result<Object, JsValue> {
+    use sigiro_segments::query_policy as policy;
+    let out = Object::new();
+    for (key, value) in [
+        ("install", policy::install_sql(catalog, &[])),
+        ("enforce", policy::ENFORCE_SQL.to_string()),
+        ("validate", policy::VALIDATE_SQL.to_string()),
+        ("gatekeeperVersion", policy::GATEKEEPER_VERSION.to_string()),
+    ] {
+        Reflect::set(&out, &JsValue::from_str(key), &JsValue::from_str(&value))?;
+    }
+    Ok(out)
 }
+
+#[wasm_bindgen(typescript_custom_section)]
+const QUERY_POLICY_TYPE: &str = "export interface QueryPolicy {
+  install: string;
+  enforce: string;
+  validate: string;
+  gatekeeperVersion: string;
+}";
 
 #[wasm_bindgen]
 pub fn empty_segment(table: &str) -> Result<Vec<u8>, JsValue> {

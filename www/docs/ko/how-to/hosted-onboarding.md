@@ -160,9 +160,7 @@ claude mcp add sigiro -- sigiro mcp
 
 각 계열이 무엇을 측정하는지, 그리고 확신에 찬 오답을 만드는 유일한 이름 충돌에 대해서는 [테이블 이해하기](/docs/explanation/tables)를 읽으십시오.
 
-**허용되는 SQL:** `sigiro_*` 테이블에 대한 `SELECT`만 허용됩니다. sigiro는 쓰기와 DDL을 거부합니다. 파일, URL, S3 리더(`read_csv`, `read_parquet`, `glob` 등)도 차단합니다. 조인, 윈도 함수, 집계, `json_extract`는 모두 동작합니다.
-
-**CTE는 거부됩니다.** `WITH` 절은 내용과 상관없이 검증에 실패합니다. 파생 테이블 서브쿼리로 다시 쓰십시오: `SELECT ... FROM (SELECT ...) t`. 공유 카탈로그 하나가 모든 테넌트를 담고 있으므로 호스팅 서비스는 `information_schema`도 차단합니다.
+**허용되는 SQL:** 셀프 호스팅 `sigiro serve`와 같은 정책이며, DuckDB의 gatekeeper 확장(v0.4.5)이 적용합니다. 쿼리는 `sigiro_*` 테이블에 대한 읽기 전용 문 하나(`SELECT`, `WITH RECURSIVE`를 포함한 `WITH`, `DESCRIBE`, `SUMMARIZE`, `PIVOT`)이며, gatekeeper가 검토한 기본 목록의 함수를 호출할 수 있습니다. 조인, 윈도 함수, 집계, `string_agg`, `list_distinct`, `json_extract`, `json_valid`는 모두 동작합니다. sigiro는 쓰기와 DDL, 파일·URL·S3 리더(`read_csv`, `read_parquet`, `glob` 등), 설정, 환경 변수, `information_schema` 같은 카탈로그 메타데이터를 거부합니다. 테이블의 열은 `DESCRIBE <table>`로 볼 수 있습니다. 거부된 쿼리는 어긴 규칙과 함께 400 `query rejected`를 반환합니다.
 
 **예시:**
 

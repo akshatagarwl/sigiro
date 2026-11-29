@@ -10,7 +10,7 @@ import initWasm, {
   manifest_empty,
   manifest_live,
   manifest_register,
-  validate_read_only,
+  query_policy,
 } from "../vendor/segments-wasm/sigiro_segments_wasm.js";
 import { type CellState, cellStep, flushPass } from "./cell";
 import { reconcile, type Schema, type SchemaStore } from "./schema";
@@ -32,6 +32,8 @@ function sqlStore(storage: DurableObjectStorage): SchemaStore {
 import wasmModule from "../vendor/segments-wasm/sigiro_segments_wasm_bg.wasm";
 
 await initWasm(wasmModule);
+
+const queryPolicy = query_policy("temp");
 
 type Signal = "traces" | "logs" | "metrics" | "profiles";
 type Format = "protobuf" | "json";
@@ -425,11 +427,6 @@ async function queryRoute(request: Request, env: Env): Promise<Response> {
     );
   }
   const sql = await request.text();
-  try {
-    validate_read_only(sql);
-  } catch (error) {
-    return problem(400, "query rejected", String(error));
-  }
   const outcome = await runQuery(env, auth.tenant, sql, referencedViews(sql));
   if (!outcome.ok) {
     return problem(400, "query rejected", outcome.detail);
@@ -531,6 +528,7 @@ async function runQuery(
     sql,
     maxRows: numberVar(env.SIGIRO_MAX_RESULT_ROWS, defaultMaxResultRows),
     views: sources,
+    policy: queryPolicy,
   });
 }
 
