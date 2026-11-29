@@ -1,0 +1,17 @@
+[
+  "SELECT count(*) FROM sigiro_logs",
+  "DESCRIBE sigiro_spans",
+  "SUMMARIZE sigiro_logs",
+  "WITH errors AS (SELECT * FROM sigiro_logs WHERE severity_number >= 17) SELECT count(*) FROM errors",
+  "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT sum(n) FROM r",
+  "SELECT string_agg(body, ',' ORDER BY body) FROM sigiro_logs",
+  "SELECT list_distinct(list(service_name)) FROM sigiro_logs",
+  "SELECT json_valid(body), left(body, 2), md5(body) FROM sigiro_logs",
+  "SELECT log_attributes::JSON->>'k', epoch_us(timestamp) FROM sigiro_logs",
+  "SELECT body, lag(body) OVER (ORDER BY timestamp) FROM sigiro_logs",
+  "SELECT body, lead(severity_number, 1, 0) OVER (PARTITION BY service_name ORDER BY timestamp) FROM sigiro_logs",
+  "SELECT row_number() OVER (PARTITION BY service_name ORDER BY timestamp DESC) AS rn, body FROM sigiro_logs QUALIFY rn = 1",
+  "SELECT rank() OVER w, dense_rank() OVER w, first_value(body) OVER w, last_value(body) OVER w FROM sigiro_logs WINDOW w AS (ORDER BY severity_number)",
+  "SELECT avg(severity_number) OVER (ORDER BY timestamp ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM sigiro_logs",
+  "SELECT ntile(2) OVER (ORDER BY timestamp), percent_rank() OVER (ORDER BY timestamp), cume_dist() OVER (ORDER BY timestamp) FROM sigiro_logs"
+]
