@@ -160,9 +160,7 @@ claude mcp add sigiro -- sigiro mcp
 
 每类表测量的是什么，以及那个会导致自信却错误答案的命名冲突，请阅读[数据表说明](/docs/explanation/tables)。
 
-**允许的 SQL：** 仅限针对 `sigiro_*` 表的 `SELECT`。sigiro 会拒绝写入和 DDL。sigiro 还会屏蔽文件、URL 和 S3 读取函数（`read_csv`、`read_parquet`、`glob` 等）。连接、窗口函数、聚合和 `json_extract` 都可以使用。
-
-**CTE 会被拒绝。** 无论 `WITH` 子句里写了什么，它都无法通过校验。请改写为派生表子查询：`SELECT ... FROM (SELECT ...) t`。由于一个共享目录存放了所有租户，托管服务也会屏蔽 `information_schema`。
+**允许的 SQL：** 与自托管的 `sigiro serve` 使用同一策略，由 DuckDB 的 gatekeeper 扩展（v0.4.5）执行。一条查询是针对 `sigiro_*` 表的单条只读语句（`SELECT`、包括 `WITH RECURSIVE` 在内的 `WITH`、`DESCRIBE`、`SUMMARIZE` 或 `PIVOT`），可以调用 gatekeeper 审核过的默认函数列表中的函数。连接、窗口函数、聚合、`string_agg`、`list_distinct`、`json_extract` 和 `json_valid` 都可以使用。sigiro 会拒绝写入和 DDL、文件/URL/S3 读取函数（`read_csv`、`read_parquet`、`glob` 等）、设置、环境变量，以及 `information_schema` 等目录元数据；用 `DESCRIBE <table>` 列出表的列。被拒绝的查询返回 400 `query rejected`，并说明违反的规则。
 
 **示例：**
 

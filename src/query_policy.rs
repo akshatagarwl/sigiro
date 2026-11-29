@@ -173,31 +173,20 @@ mod tests {
     #[test]
     fn everything_outside_the_telemetry_tables_is_refused() {
         let (_dir, _pool, readers) = project();
-        for sql in REFUSED {
-            assert!(readers.check(sql).is_err(), "{sql} was allowed");
+        for sql in refused() {
+            assert!(readers.check(&sql).is_err(), "{sql} was allowed");
         }
     }
 
-    /// What `/v1/query` refuses, also refused over quack.
-    const REFUSED: [&str; 16] = [
-        // A CTE named like an allowed table must not unlock another table.
-        "WITH sigiro_logs AS (SELECT * FROM memory.main.secrets) SELECT * FROM sigiro_logs",
-        "SELECT * FROM memory.main.secrets",
-        "SELECT table_name FROM information_schema.tables",
-        "SELECT * FROM __ducklake_metadata_lake.ducklake_snapshot",
-        "SELECT current_setting('threads')",
-        "SELECT getenv('HOME')",
-        "SELECT * FROM read_csv('/etc/passwd')",
-        "SELECT * FROM '/etc/passwd'",
-        "SELECT * FROM query('SELECT * FROM memory.main.secrets')",
-        "SELECT * FROM duckdb_settings()",
-        "SET threads = 1",
-        "COPY sigiro_logs TO 'out.csv'",
-        "ATTACH ':memory:' AS other",
-        "INSTALL httpfs",
-        "DELETE FROM sigiro_logs",
-        "SELECT 1 FROM sigiro_logs; SELECT 2 FROM sigiro_logs",
-    ];
+    /// What `/v1/query` refuses, also refused over quack and by the Workers
+    /// (tests/cloud/query-policy.test.ts reads the same file). The first: a
+    /// CTE named like an allowed table must not unlock another table.
+    fn refused() -> Vec<String> {
+        serde_json::from_str(include_str!(
+            "../crates/segments/tests/refused-queries.json"
+        ))
+        .unwrap()
+    }
 
     #[test]
     fn a_pragma_is_refused_before_duckdb_evaluates_its_arguments() {
@@ -254,11 +243,17 @@ mod tests {
             )
         };
         let served = remote("WITH l AS (SELECT * FROM lake.sigiro_logs) SELECT count(*) FROM l");
-        let refused: Vec<_> = REFUSED.iter().map(|sql| (sql, remote(sql))).collect();
+        let refused: Vec<_> = refused()
+            .into_iter()
+            .map(|sql| {
+                let outcome = remote(&sql);
+                (sql, outcome)
+            })
+            .collect();
         crate::quack::stop_server(&edge, &uri).unwrap();
         assert_eq!(served.unwrap(), duckdb::types::Value::BigInt(2));
         for (sql, outcome) in refused {
-            let error = outcome.expect_err(sql).to_string();
+            let error = outcome.expect_err(&sql).to_string();
             assert!(error.contains("uthoriz"), "{sql}: {error}");
         }
     }

@@ -21,6 +21,14 @@
     # sigiro links it with the same static toolchain and C++ runtime.
     duckdb-static.url = "github:akshatagarwl/duckdb-static";
     nixpkgs.follows = "duckdb-static/nixpkgs";
+    # The hosted Query worker's DuckDB (cloud/query): @ducklings/workers with
+    # the gatekeeper extension compiled in, so the Workers enforce the same
+    # query policy as `sigiro serve`. `pnpm run build:query` builds it.
+    # Tracks feat/gatekeeper (akshatagarwl/ducklings#1) until that merges.
+    ducklings = {
+      url = "github:akshatagarwl/ducklings/feat/gatekeeper";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     crane.url = "github:ipetkov/crane";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
@@ -40,6 +48,7 @@
       self,
       nixpkgs,
       duckdb-static,
+      ducklings,
       crane,
       rust-overlay,
       nix2container,
@@ -197,6 +206,7 @@
               docs
               duckdb
               ;
+            ducklings-workers = ducklings.packages.${system}.workers-gatekeeper;
             inherit (rust) openapi unbundled;
             cache-client = pkgs.cachix;
             # CI's secret scan; the pre-commit hook uses the same build.

@@ -13,19 +13,21 @@
     "lint": "../node_modules/.bin/oxlint --config ../oxlint.config.ts --disable-nested-config .",
     "deploy:dry-run": "wrangler deploy --dry-run && wrangler deploy --dry-run --config query/wrangler.jsonc",
     "test:e2e": "node --import tsx ../tests/cloud/ingest.e2e.ts && node --import tsx ../tests/cloud/query.e2e.ts && node --import tsx ../tests/cloud/upgrade.e2e.ts",
-    "build:query": "mkdir -p query/vendor && cp node_modules/@ducklings/workers/dist/wasm/duckdb-workers.wasm query/vendor/",
+    "build:query": "nix build ..#ducklings-workers -o vendor/ducklings-workers && mkdir -p query/vendor && cp -f vendor/ducklings-workers/dist/wasm/duckdb-workers.wasm query/vendor/",
     "test:e2e:ingest": "node --import tsx ../tests/cloud/ingest.e2e.ts",
     "test:e2e:query": "node --import tsx ../tests/cloud/query.e2e.ts",
-    "test:e2e:upgrade": "node --import tsx ../tests/cloud/upgrade.e2e.ts"
+    "test:e2e:upgrade": "node --import tsx ../tests/cloud/upgrade.e2e.ts",
+    "test:query": "node --import tsx --test ../tests/cloud/query-policy.test.ts"
   },
   "dependencies": {
-    "@ducklings/workers": "2.0.0"
+    "@ducklings/workers": "link:vendor/ducklings-workers"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261028.1",
     "@types/node": "24.19.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "wrangler": "4.154.0"
+    "wrangler": "4.154.0",
+    "miniflare": "5.20261023.1-beta"
   }
 }

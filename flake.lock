@@ -33,6 +33,27 @@
         "type": "github"
       }
     },
+    "ducklings": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795987352,
+        "narHash": "sha256-10JOZPc4wjURXQcWtA8yYh3RatbDtGyb38JrUIDp8E0=",
+        "owner": "akshatagarwl",
+        "repo": "ducklings",
+        "rev": "8041d24c4c56cb784975f36c851138c461a685c0",
+        "type": "github"
+      },
+      "original": {
+        "owner": "akshatagarwl",
+        "ref": "feat/gatekeeper",
+        "repo": "ducklings",
+        "type": "github"
+      }
+    },
     "nix2container": {
       "inputs": {
         "nixpkgs": [
@@ -74,6 +95,7 @@
       "inputs": {
         "crane": "crane",
         "duckdb-static": "duckdb-static",
+        "ducklings": "ducklings",
         "nix2container": "nix2container",
         "nixpkgs": [
           "duckdb-static",

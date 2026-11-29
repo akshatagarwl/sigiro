@@ -1,0 +1,19 @@
+[
+  "WITH sigiro_logs AS (SELECT * FROM memory.main.secrets) SELECT * FROM sigiro_logs",
+  "SELECT * FROM memory.main.secrets",
+  "SELECT table_name FROM information_schema.tables",
+  "SELECT * FROM __ducklake_metadata_lake.ducklake_snapshot",
+  "SELECT current_setting('threads')",
+  "SELECT getenv('HOME')",
+  "SELECT * FROM read_csv('/etc/passwd')",
+  "SELECT * FROM '/etc/passwd'",
+  "SELECT * FROM query('SELECT * FROM memory.main.secrets')",
+  "SELECT * FROM duckdb_settings()",
+  "SET threads = 1",
+  "COPY sigiro_logs TO 'out.csv'",
+  "ATTACH ':memory:' AS other",
+  "INSTALL httpfs",
+  "DELETE FROM sigiro_logs",
+  "SELECT 1 FROM sigiro_logs; SELECT 2 FROM sigiro_logs",
+  "PRAGMA version_x(nextval('memory.main.s'))"
+]

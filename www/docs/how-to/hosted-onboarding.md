@@ -242,15 +242,16 @@ You see **your own** workspace's data only, because each workspace has an isolat
 For what each family measures, and for the one name collision that produces a
 confident wrong answer, read [About the tables](/docs/explanation/tables).
 
-**Allowed SQL:** `SELECT` only, against the `sigiro_*` tables. sigiro rejects writes
-and DDL. sigiro also blocks the file, URL and S3 readers (`read_csv`,
-`read_parquet`, `glob` and similar). Joins, window functions, aggregates and
-`json_extract` all work.
-
-**CTEs are rejected.** A `WITH` clause fails validation, whatever the clause
-contains. Rewrite it as a derived-table subquery: `SELECT ... FROM (SELECT ...) t`.
-The hosted service blocks `information_schema` too, because one shared catalog holds
-every tenant.
+**Allowed SQL:** the same policy as a self-hosted `sigiro serve`, enforced by
+DuckDB's gatekeeper extension (v0.4.5). A query is one read-only statement
+(`SELECT`, `WITH` including `WITH RECURSIVE`, `DESCRIBE`, `SUMMARIZE` or
+`PIVOT`) over the `sigiro_*` tables, calling functions on gatekeeper's reviewed
+default list. Joins, window functions, aggregates, `string_agg`,
+`list_distinct`, `json_extract` and `json_valid` all work. sigiro refuses writes
+and DDL, the file, URL and S3 readers (`read_csv`, `read_parquet`, `glob` and
+similar), settings, the environment, and catalog metadata such as
+`information_schema`; `DESCRIBE <table>` lists a table's columns. A refused
+query returns 400 `query rejected` with the rule it broke.
 
 **Examples:**
 

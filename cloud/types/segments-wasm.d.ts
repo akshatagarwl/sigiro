@@ -23,7 +23,12 @@ declare module "../vendor/segments-wasm/sigiro_segments_wasm.js" {
     stored: string[]
   ): string[];
   export function empty_segment(table: string): Uint8Array;
-  export function validate_read_only(sql: string): void;
+  export function query_policy(catalog: string): {
+    install: string;
+    enforce: string;
+    validate: string;
+    gatekeeperVersion: string;
+  };
 }
 
 declare module "*.wasm" {
