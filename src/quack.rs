@@ -49,21 +49,15 @@ const AUTH_FUNCTION_NAME: &str = "sigiro_quack_authorize";
 pub(crate) struct QuackToken(String);
 
 /// Load the statically linked `quack` DuckDB extension on `conn`, then
-/// assert the loaded build matches [`EXPECTED_QUACK_VERSION`]. Fails loud on
+/// assert the linked build matches [`EXPECTED_QUACK_VERSION`]. Fails loud on
 /// a mismatch — refuses to serve rather than trust an unpinned extension.
+///
+/// Works on a connection whose filesystem is already locked down (#232).
 pub(crate) fn load_and_pin(conn: &Connection) -> Result<()> {
     conn.execute_batch("LOAD quack;")
         .context("failed to load the quack extension")?;
 
-    let installed_version: String = conn
-        .query_row(
-            "SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'quack'",
-            [],
-            |row| row.get(0),
-        )
-        .context(
-            "failed to read quack's extension_version from duckdb_extensions() — is quack loaded?",
-        )?;
+    let installed_version = linked_version()?;
 
     anyhow::ensure!(
         installed_version == EXPECTED_QUACK_VERSION,
@@ -73,6 +67,34 @@ pub(crate) fn load_and_pin(conn: &Connection) -> Result<()> {
     );
     tracing::info!(version = %installed_version, "quack extension loaded and version-pinned");
     Ok(())
+}
+
+/// The quack build compiled into this binary, read once per process.
+///
+/// `duckdb_extensions()` scans the extension directory, which fails once
+/// `enable_external_access` is off, and that lockdown is instance-global. So
+/// the version is read on a fresh in-memory instance that is never locked.
+/// quack is statically linked, so every instance in the process runs this
+/// same build.
+fn linked_version() -> Result<String> {
+    static VERSION: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    VERSION
+        .get_or_init(|| {
+            let read = || -> Result<String> {
+                let scratch = crate::pool::open_duckdb()?;
+                scratch.execute_batch("LOAD quack;")?;
+                Ok(scratch.query_row(
+                    "SELECT extension_version FROM duckdb_extensions() \
+                     WHERE extension_name = 'quack' AND loaded",
+                    [],
+                    |row| row.get(0),
+                )?)
+            };
+            read().map_err(|e| format!("{e:#}"))
+        })
+        .clone()
+        .map_err(anyhow::Error::msg)
+        .context("failed to read the linked quack extension's version")
 }
 
 /// Fail-closed Rust scalar UDF backing `quack_authorization_function`.

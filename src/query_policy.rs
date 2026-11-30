@@ -238,7 +238,9 @@ mod tests {
     fn a_locked_project_still_serves_quack() {
         let (_dir, pool, _readers) = project();
         let edge = pool.clone_connection("p").unwrap();
-        edge.execute_batch("LOAD httpfs; LOAD quack;").unwrap();
+        edge.execute_batch("LOAD httpfs;").unwrap();
+        // The same calls as `sigiro serve`'s quack startup, after the lockdown.
+        crate::quack::load_and_pin(&edge).unwrap();
         crate::quack::install_authorization_gate(&edge).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
