@@ -19,7 +19,7 @@ const url = (path = "", query = "") =>
   `${origin}/dashboard/${path}${query ? "?" + query : ""}`;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const bounds = (sql) =>
-  [...sql.matchAll(/timestamp (?:>=|<) make_timestamp\((\d+)\)/g)]
+  [...sql.matchAll(/timestamp (?:>=|<) make_timestamptz\((\d+)\)/g)]
     .slice(0, 2)
     .map((x) => Number(x[1]));
 const rowSql = (sql) =>

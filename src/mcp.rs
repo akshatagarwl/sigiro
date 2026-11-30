@@ -258,8 +258,9 @@ if service count exceeds SIGIRO_MAX_RESULT_ROWS."
     #[tool(
         description = "Execute read-only SQL against allowlisted telemetry tables: one \
 SELECT, WITH, DESCRIBE or SUMMARIZE statement. On a self-hosted server, `DESCRIBE sigiro_spans` \
-lists a table's columns (information_schema is not readable). Every `*timestamp` column is a TIMESTAMP (UTC): bound it with `TIMESTAMP '2026-01-01 00:00:00'`, \
-`make_timestamp(<microseconds>)` or `now() - INTERVAL '1 hour'`, never a bare integer. Result \
+lists a table's columns (information_schema is not readable). Every `*timestamp` column is a TIMESTAMPTZ and the session time zone is UTC: bound it with \
+`now() - INTERVAL '1 hour'`, `TIMESTAMPTZ '2026-01-01 00:00:00+00'` or \
+`make_timestamptz(<microseconds>)`, never a bare integer. Result \
 rows render timestamps as microseconds since the Unix epoch, and `duration` and intervals \
 (such as `end_timestamp - timestamp`) in microseconds."
     )]
@@ -285,7 +286,7 @@ impl ServerHandler for SigiroMcp {
         info.instructions = Some(
             "Observability tools over a sigiro server. Use `list_services` to find a \
 service, then `run_query` to inspect its raw telemetry. Bound every query by \
-`timestamp` with TIMESTAMP values (`now() - INTERVAL '1 hour'`, or `make_timestamp(<µs>)`); \
+`timestamp` with TIMESTAMPTZ values (`now() - INTERVAL '1 hour'`, or `make_timestamptz(<µs>)`); \
 comparing it to a bare integer fails. Query results render timestamps, `duration` and \
 intervals in MICROSECONDS."
                 .to_string(),

@@ -16,7 +16,7 @@
 //! that day that refer to it.
 
 use arrow::array::{StringBuilder, TimestampMicrosecondBuilder};
-use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
+use arrow::datatypes::{DataType, Field, Schema};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use serde_json::{Map, Value as JsonValue};
@@ -43,11 +43,7 @@ pub fn value_hash(json: &str) -> String {
 
 pub fn span_values_schema() -> Schema {
     Schema::new(vec![
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        crate::timestamp_field("timestamp"),
         Field::new("hash", DataType::Utf8, false),
         Field::new("value", DataType::Utf8, false),
     ])
@@ -99,7 +95,7 @@ impl SpanValueBuilders {
         RecordBatch::try_new(
             Arc::new(span_values_schema()),
             vec![
-                Arc::new(self.timestamp.finish()),
+                Arc::new(self.timestamp.finish().with_timezone(crate::TIME_ZONE)),
                 Arc::new(self.hash.finish()),
                 Arc::new(self.value.finish()),
             ],

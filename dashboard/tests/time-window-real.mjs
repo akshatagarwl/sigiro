@@ -212,7 +212,7 @@ try {
     if (Number(logs[0].n) === 6 && Number(profiles[0].n) > 0) break;
     await pause(500);
   }
-  const where = `timestamp >= make_timestamp(${start * 1000}) AND timestamp < make_timestamp(${end * 1000})`;
+  const where = `timestamp >= make_timestamptz(${start * 1000}) AND timestamp < make_timestamptz(${end * 1000})`;
   assert.equal(
     Number(
       (await query(`SELECT count(*) AS n FROM sigiro_logs WHERE ${where}`))[0].n

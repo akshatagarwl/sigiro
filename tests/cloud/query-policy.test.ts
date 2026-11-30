@@ -132,6 +132,28 @@ test("the Query worker runs what sigiro serve runs", async () => {
   }
 });
 
+// #242: the same instants and the same UTC output as sigiro serve's
+// every_connection_runs_in_utc_whatever_the_host_zone.
+test("the Query worker computes time as sigiro serve does", async () => {
+  const outcome = await run(
+    `SELECT date_trunc('hour', make_timestamptz(1796010057317000))::VARCHAR AS trunc_h,
+       time_bucket(INTERVAL 5 MINUTE, make_timestamptz(1796010057317000))::VARCHAR AS bucket,
+       TIMESTAMP '2026-11-30 03:00:00' = make_timestamptz(1796007600000000) AS naive_is_utc,
+       make_timestamptz(epoch_us(now()) - 60000000) > now() - INTERVAL 2 HOUR AS recent,
+       (SELECT count(*) FROM sigiro_spans WHERE timestamp > now() - INTERVAL 1 HOUR) AS spans`
+  );
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(outcome.rows, [
+    {
+      trunc_h: "2026-11-30 03:00:00+00",
+      bucket: "2026-11-30 03:40:00+00",
+      naive_is_utc: true,
+      recent: true,
+      spans: 0,
+    },
+  ]);
+});
+
 test("the Query worker refuses what sigiro serve refuses", async () => {
   for (const sql of refused) {
     const outcome = await run(sql);

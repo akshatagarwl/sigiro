@@ -1431,38 +1431,22 @@ fn query_sql_contract() -> String {
 /// `forbidden: function: function is not allowed: current_setting`. A
 /// recursive CTE runs until the query timeout stops it.
 ///
-/// ## Bound `timestamp` with a literal, not `now()`
+/// ## Bound `timestamp` directly
 ///
-/// Statistics pruning only happens when the comparison value is a constant the
-/// planner can fold. `now()` is volatile, so any predicate built from it is
-/// evaluated per row and every file in the table is opened.
+/// Every `*timestamp` column is a `TIMESTAMPTZ`, the same type `now()`
+/// returns, and every connection's time zone is UTC. Compare a column with
+/// `now()` or a literal without casting the column, so DuckDB can skip files
+/// whose time range is outside the bound:
 ///
 /// ```sql
-/// -- prunes: the planner folds the constant and skips whole files
-/// WHERE timestamp > TIMESTAMP '2026-08-31 08:00:00'
-///
-/// -- does not prune: opens every file, then filters
-/// WHERE timestamp > (now() - INTERVAL 1 HOUR)::TIMESTAMP
+/// WHERE timestamp > now() - INTERVAL 1 HOUR
+/// WHERE timestamp > TIMESTAMPTZ '2026-08-31 08:00:00+00'
+/// WHERE timestamp > TIMESTAMP '2026-08-31 08:00:00'   -- read as UTC
+/// WHERE timestamp > make_timestamptz(1788163200000000)  -- microseconds
 /// ```
 ///
-/// Compute the bound in your client and send it as a literal.
-///
-/// ## If you must use `now()`, cast it
-///
-/// The `timestamp` columns are `TIMESTAMP` (no timezone) and `now()` returns
-/// `TIMESTAMPTZ`. Comparing them directly makes DuckDB cast the **column**,
-/// which adds a per-row conversion on top of the missing pruning. Measured
-/// against production on 2026-08-31, same table and window:
-///
-/// | predicate | result |
-/// |---|---|
-/// | `timestamp > TIMESTAMP '2026-08-31 08:00:00'` | 200 in 2.48s |
-/// | `timestamp > (now() - INTERVAL 5 MINUTE)::TIMESTAMP` | 200 in 0.65s |
-/// | `timestamp > now() - INTERVAL 5 MINUTE` | 400 `INTERRUPT` at 10.98s |
-/// | `timestamp > TIMESTAMPTZ '2026-08-31 08:00:00+00'` | 400 `INTERRUPT` at 10.65s |
-///
-/// So the cast is worth having, but it is a mitigation and not the fix: the
-/// literal is.
+/// Casting the column (`timestamp::DATE`, `timestamp::TIMESTAMP`) converts
+/// every row and opens every file.
 #[utoipa::path(
     post,
     path = "/v1/query",
@@ -1800,7 +1784,7 @@ async fn restore_span_values(
     }
     let days = days
         .iter()
-        .map(|day| format!("make_timestamp({day})"))
+        .map(|day| format!("make_timestamptz({day})"))
         .collect::<Vec<_>>()
         .join(", ");
     let hashes = hashes

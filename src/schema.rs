@@ -39,11 +39,11 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     // Traces: 25 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_spans (
-            timestamp             TIMESTAMP NOT NULL,
-            -- Every point in time is a TIMESTAMP (microseconds, UTC); every
+            timestamp             TIMESTAMPTZ NOT NULL,
+            -- Every point in time is a TIMESTAMPTZ (microseconds); every
             -- length of time, like duration, is a BIGINT count of microseconds.
             -- Ingest truncates OTLP nanoseconds to microseconds.
-            end_timestamp         TIMESTAMP NOT NULL,
+            end_timestamp         TIMESTAMPTZ NOT NULL,
             duration              BIGINT NOT NULL,
             trace_id              VARCHAR,
             span_id               VARCHAR,
@@ -77,7 +77,7 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     // the value, so retention keeps it as long as any of them.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_span_values (
-            timestamp             TIMESTAMP NOT NULL,
+            timestamp             TIMESTAMPTZ NOT NULL,
             hash                  VARCHAR NOT NULL,
             value                 VARCHAR NOT NULL
         )"
@@ -87,8 +87,8 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     // Logs — OTLP fields plus DRAIN classification stored on the same row.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_logs (
-            timestamp             TIMESTAMP NOT NULL,
-            observed_timestamp    TIMESTAMP NOT NULL,
+            timestamp             TIMESTAMPTZ NOT NULL,
+            observed_timestamp    TIMESTAMPTZ NOT NULL,
             trace_id              VARCHAR,
             span_id               VARCHAR,
             event_name            VARCHAR,
@@ -113,8 +113,8 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     // Gauge: 16 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_gauge (
-            timestamp             TIMESTAMP NOT NULL,
-            start_timestamp       TIMESTAMP,
+            timestamp             TIMESTAMPTZ NOT NULL,
+            start_timestamp       TIMESTAMPTZ,
             metric_name           VARCHAR NOT NULL,
             metric_description    VARCHAR,
             metric_unit           VARCHAR,
@@ -136,8 +136,8 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     // Sum: 18 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_sum (
-            timestamp                  TIMESTAMP NOT NULL,
-            start_timestamp            TIMESTAMP,
+            timestamp                  TIMESTAMPTZ NOT NULL,
+            start_timestamp            TIMESTAMPTZ,
             metric_name                VARCHAR NOT NULL,
             metric_description         VARCHAR,
             metric_unit                VARCHAR,
@@ -161,8 +161,8 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     // Histogram: 22 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_histogram (
-            timestamp                  TIMESTAMP NOT NULL,
-            start_timestamp            TIMESTAMP,
+            timestamp                  TIMESTAMPTZ NOT NULL,
+            start_timestamp            TIMESTAMPTZ,
             metric_name                VARCHAR NOT NULL,
             metric_description         VARCHAR,
             metric_unit                VARCHAR,
@@ -190,8 +190,8 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     // ExpHistogram: 27 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_exp_histogram (
-            timestamp                  TIMESTAMP NOT NULL,
-            start_timestamp            TIMESTAMP,
+            timestamp                  TIMESTAMPTZ NOT NULL,
+            start_timestamp            TIMESTAMPTZ,
             metric_name                VARCHAR NOT NULL,
             metric_description         VARCHAR,
             metric_unit                VARCHAR,
@@ -229,7 +229,7 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
             trace_id              VARCHAR,
             span_id               VARCHAR,
             service_name          VARCHAR NOT NULL,
-            timestamp             TIMESTAMP NOT NULL,
+            timestamp             TIMESTAMPTZ NOT NULL,
             profile_type          VARCHAR,
             stack_trace           VARCHAR[],
             value                 BIGINT,
@@ -270,18 +270,19 @@ mod tests {
         assert!(!tables.iter().any(|name| name == "sigiro_anomalies"));
     }
 
-    /// One time type everywhere (#236): a point in time is a `TIMESTAMP` and
-    /// is named `*timestamp`, so `/v1/query` compares and subtracts any two of
-    /// them without a cast.
+    /// One time type everywhere (#236, #242): a point in time is a
+    /// `TIMESTAMPTZ` and is named `*timestamp`, so `/v1/query` compares and
+    /// subtracts any two of them, and compares them with `now()`, without a
+    /// cast.
     #[test]
-    fn every_point_in_time_is_a_timestamp() {
+    fn every_point_in_time_is_a_timestamptz() {
         let conn = crate::pool::open_duckdb().unwrap();
         create_tables(&conn, "").unwrap();
         let columns = columns(&conn, "memory").unwrap();
         let mismatched: Vec<_> = columns
             .iter()
             .filter(|(_, column, data_type)| {
-                column.ends_with("timestamp") != (data_type == "TIMESTAMP")
+                column.ends_with("timestamp") != (data_type == "TIMESTAMP WITH TIME ZONE")
             })
             .collect();
         assert!(mismatched.is_empty(), "{mismatched:?}");
@@ -300,13 +301,13 @@ mod tests {
         create_tables(&conn, "").unwrap();
         conn.execute_batch(
             "INSERT INTO sigiro_spans (timestamp, end_timestamp, duration, span_name, service_name, span_kind, status_code) \
-             VALUES (make_timestamp(1795604408000000), make_timestamp(1795604408250000), 250000, 'GET /', 'web', 2, 0)",
+             VALUES (make_timestamptz(1795604408000000), make_timestamptz(1795604408250000), 250000, 'GET /', 'web', 2, 0)",
         )
         .unwrap();
         let sql = "SELECT end_timestamp - timestamp AS length, end_timestamp > timestamp AS ordered \
                    FROM sigiro_spans \
-                   WHERE timestamp >= make_timestamp(1795604408000000) \
-                   AND timestamp < make_timestamp(1795608008000000)";
+                   WHERE timestamp >= make_timestamptz(1795604408000000) \
+                   AND timestamp < make_timestamptz(1795608008000000)";
         conn.execute_batch(
             "LOAD gatekeeper; \
              CALL gatekeeper_configure(allowed_tables := [{schema_path: ['main'], 'table': 'sigiro_spans'}]);",

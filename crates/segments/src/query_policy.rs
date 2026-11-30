@@ -33,6 +33,11 @@ pub const ENFORCE_SQL: &str = "CALL gatekeeper_enforce();";
 /// gatekeeper matches a table by its resolved identity, whatever name the
 /// query used. `settable` lists the settings the host still changes after the
 /// lock (an enforced connection can't run `SET` at all).
+///
+/// Every connection's time zone is [`crate::TIME_ZONE`], whatever the host's:
+/// stored points in time are `TIMESTAMPTZ`, so filters on them are right in
+/// any zone, but `date_trunc`, `time_bucket` and text output use the session
+/// zone, and must not differ between hosts.
 pub fn install_sql(catalog: &str, settable: &[&str]) -> String {
     let tables: Vec<String> = ALLOWED_TABLES
         .iter()
@@ -42,9 +47,11 @@ pub fn install_sql(catalog: &str, settable: &[&str]) -> String {
     format!(
         "SET autoload_known_extensions = false;
          SET autoinstall_known_extensions = false;
+         SET GLOBAL TimeZone = '{}';
          CALL gatekeeper_configure(allowed_tables := [{}]);
          SET allowed_configs = [{}];
          SET lock_configuration = true;",
+        crate::TIME_ZONE,
         tables.join(", "),
         settable.join(", ")
     )

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use arrow::array::{Int64Array, ListBuilder, StringBuilder, TimestampMicrosecondArray};
-use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
+use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use prost::Message;
 use serde_json::{Map, Value as JsonValue};
@@ -35,11 +35,7 @@ pub(crate) fn profile_schema() -> Arc<Schema> {
         Field::new("trace_id", DataType::Utf8, true),
         Field::new("span_id", DataType::Utf8, true),
         Field::new("service_name", DataType::Utf8, false),
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        crate::timestamp_field("timestamp"),
         Field::new("profile_type", DataType::Utf8, true),
         Field::new(
             "stack_trace",
@@ -152,7 +148,10 @@ impl Rows {
                 Arc::new(self.trace_ids.finish()),
                 Arc::new(self.span_ids.finish()),
                 Arc::new(self.service_names.finish()),
-                Arc::new(TimestampMicrosecondArray::from(self.timestamps)),
+                Arc::new(
+                    TimestampMicrosecondArray::from(self.timestamps)
+                        .with_timezone(crate::TIME_ZONE),
+                ),
                 Arc::new(self.profile_types.finish()),
                 Arc::new(self.stack_traces.finish()),
                 Arc::new(Int64Array::from(self.values)),

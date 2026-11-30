@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use arrow::array::{Array, TimestampMicrosecondArray};
-use arrow::datatypes::{DataType, TimeUnit};
+use arrow::array::{Array, TimestampMicrosecondArray, TimestampMicrosecondBuilder};
+use arrow::datatypes::{DataType, Field, TimeUnit};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
@@ -84,12 +84,33 @@ pub enum SegmentWriteError {
     EmptyBatch,
     #[error("missing timestamp column")]
     MissingTimestamp,
-    #[error("timestamp column must be Timestamp(Microsecond, None)")]
+    #[error("timestamp column must be Timestamp(Microsecond, \"UTC\")")]
     UnsupportedTimestamp,
     #[error("unsupported segment schema")]
     UnsupportedSchema,
     #[error("parquet write error: {0}")]
     Parquet(#[from] ParquetError),
+}
+
+/// The time zone of every point in time sigiro stores. A timestamp with a
+/// zone is an instant: DuckDB reads it as `TIMESTAMPTZ`, so comparing it with
+/// `now()` or a zoned literal gives the same answer in every session time zone.
+pub const TIME_ZONE: &str = "UTC";
+
+/// The Arrow type of every point in time: microseconds since the Unix epoch,
+/// in [`TIME_ZONE`].
+pub fn timestamp_type() -> DataType {
+    DataType::Timestamp(TimeUnit::Microsecond, Some(TIME_ZONE.into()))
+}
+
+/// A non-null point-in-time column named `name`.
+pub(crate) fn timestamp_field(name: &str) -> Field {
+    Field::new(name, timestamp_type(), false)
+}
+
+/// A builder for a point-in-time column.
+pub(crate) fn timestamp_builder() -> TimestampMicrosecondBuilder {
+    TimestampMicrosecondBuilder::new().with_timezone(TIME_ZONE)
 }
 
 pub fn empty_segment(table: Table) -> Option<Vec<u8>> {
@@ -136,9 +157,8 @@ fn time_bounds_us(batch: &RecordBatch) -> Result<(i64, i64), SegmentWriteError> 
         .schema()
         .index_of("timestamp")
         .map_err(|_| SegmentWriteError::MissingTimestamp)?;
-    match batch.schema().field(index).data_type() {
-        DataType::Timestamp(TimeUnit::Microsecond, None) => {}
-        _ => return Err(SegmentWriteError::UnsupportedTimestamp),
+    if *batch.schema().field(index).data_type() != timestamp_type() {
+        return Err(SegmentWriteError::UnsupportedTimestamp);
     }
     let timestamps = batch
         .column(index)

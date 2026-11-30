@@ -9,7 +9,7 @@ sidebar:
 
 **1.0 前の互換性:** 列名・型・JSON の形は 1.0 までに変更される可能性があります。このページは DuckLake/Parquet のディスク形式の安定性、自動インプレース更新、ダウングレード対応を保証しません。ストレージ形式の検証と更新方針はまだ決まっていません。テーブルの現在の列は、`/v1/query` で `DESCRIBE sigiro_spans`（ほかのテーブルも同様）を実行すると一覧できます。
 
-時刻を表す列（`timestamp`、`end_timestamp`、`observed_timestamp`、メトリクスの `start_timestamp`）はすべてマイクロ秒精度・UTC の `TIMESTAMP` なので、キャストなしで比較や減算ができます。範囲は整数ではなく `TIMESTAMP '2026-01-01 00:00:00'` または `make_timestamp(<マイクロ秒>)` で指定します。時間の長さ（スパンの `duration`、および `end_timestamp - timestamp` のような間隔）は OTLP のナノ秒から変換した**マイクロ秒**です。`/v1/query` は時刻を Unix エポックからのマイクロ秒、間隔をマイクロ秒で返します。一方、`events_json` と `exemplars_json` 内の `time_unix_nano` は**ナノ秒**のままです。メトリクス値とヒストグラム境界の単位は送信元の `metric_unit`、プロファイル値は `unit` に従います。
+時刻を表す列（`timestamp`、`end_timestamp`、`observed_timestamp`、メトリクスの `start_timestamp`）はすべてマイクロ秒精度の `TIMESTAMPTZ` なので、キャストなしで互いに、また `now()` と比較や減算ができます。クエリはセルフホストでもクラウドでも UTC のタイムゾーンで実行されます。範囲は整数ではなく `now() - INTERVAL 1 HOUR`、`TIMESTAMP '2026-01-01 00:00:00'`（UTC として解釈）または `make_timestamptz(<マイクロ秒>)` で指定します。時間の長さ（スパンの `duration`、および `end_timestamp - timestamp` のような間隔）は OTLP のナノ秒から変換した**マイクロ秒**です。`/v1/query` は時刻を Unix エポックからのマイクロ秒、間隔をマイクロ秒で返します。一方、`events_json` と `exemplars_json` 内の `time_unix_nano` は**ナノ秒**のままです。メトリクス値とヒストグラム境界の単位は送信元の `metric_unit`、プロファイル値は `unit` に従います。
 
 属性と JSON 配列はネイティブ JSON 型ではなく、**JSON を含む `VARCHAR`** です。属性キーは `json_extract_string(column, 'key')` で参照してください。キーの集合は送信元ごとに異なります。DDL で nullable と宣言されていても、現在の取り込み処理が常に null を書くわけではありません。
 
