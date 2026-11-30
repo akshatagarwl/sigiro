@@ -24,6 +24,7 @@ Nothing here touches sigiro's code. All runs use the official DuckDB 2.0.1 CLI
 | [`matrix.sh`](matrix.sh) | Runs every target and workload `REPS` times (default 3). |
 | [`summary.sql`](summary.sql) | Takes medians from `results.tsv`. |
 | [`checks.sh`](checks.sh) | Checks space reclamation, retention, a second writer and the filesystem lockdown. |
+| [`multinode.sh`](multinode.sh) | Runs separate processes against one S3 bucket, the way separate nodes would: reader lag, writer takeover, many projects in one reader, and quack. |
 
 Targets:
 
@@ -118,8 +119,7 @@ The `checks.sh` run with `IDLE=960`:
 5. **Safety:** a second writer isn't refused, but it fences the first, so a
    stale process fails its commits instead of corrupting data. sigiro's
    lockdown can be kept with three `allowed_paths` entries per database.
-6. **Not covered:** real S3/R2 latency, readers in other processes (README:
-   about 10 s stale), long-running retention and disk use under a sustained
+6. **Not covered:** real S3/R2 latency, long-running retention and disk use under a sustained
    soak, and memory use (512 MiB block cache plus 128 MiB metadata cache by
    default, per filesystem). The hosted Worker can't use objfs either, since
    there's no WASM build, so `/v1/query` on R2 still needs Parquet.
@@ -129,3 +129,58 @@ would. In S3 mode it would replace DuckLake's catalog and Parquet with one
 store, but every acknowledged write would then wait on the object store.
 Deciding on S3 mode needs one more measurement: commit latency against real
 R2 from the deployment region.
+
+## Multi-node (`multinode.sh`)
+
+**Question:** can several sigiro nodes share one bucket, with one writer per
+project and readers on other nodes, and how does that fit with federation?
+Every check runs separate DuckDB processes against loopback RustFS, the same
+setup as above. Raw outputs stay in `~/.cache/objfs-run/multinode/`.
+
+```sh
+./rustfs.sh &
+./multinode.sh lag 0         # DUR=120 for the longer runs below
+./multinode.sh lag 2         # writer checkpoints every 2 s
+./multinode.sh takeover
+./multinode.sh fanout 50
+./multinode.sh quack
+```
+
+| Check | Result |
+| --- | --- |
+| Reader lag: writer commits every 100 ms; a reader in another process re-attaches `READ_ONLY` and polls each second | Age of the newest visible row: p50 5.0–5.1 s, p90 9.0–9.1 s, max 10.1 s. Same with checkpoints every 2 s or 10 s, and without them. 5 runs, 478 polls. This is SlateDB's 10 s manifest poll. |
+| Reader that stays attached | Never sees a new row: the count stayed at what it was at `ATTACH` (lag grew to 118 s in a 120 s run). A reader must re-attach to see new data. |
+| Reader during writer checkpoints | 1 of 299 re-attaches with checkpoints running failed with `Data Corruption Error: Failure while replaying WAL file "duckdb_objfs://p.db.wal": Corrupt WAL file … checksum … does not match`. The next poll worked. Not seen in 240 polls with checkpoints every 2 s, so it's rare, but readers need a retry. Cause not investigated. |
+| Takeover: A commits every 50 ms; after 10 s, B attaches read-write | 3 runs. B's attach saw every row A had acknowledged (191, 193, 193). A's next commit failed with `detected newer DB client`, then every statement failed with `database has been invalidated`, so A stops instead of carrying on. A fresh reader found exactly A's acknowledged rows plus B's 100 rows. No acknowledged row was lost, and A's failed commit was not stored. 2–6 of A's commits were acknowledged after B started attaching, but before B finished, and B saw all of them. |
+| Fan-out: one new process attaches N projects of 100,000 rows `READ_ONLY` and queries them with `UNION ALL` | N=1: attach 0.02 s, 92 MB RSS. N=10: 0.15 s, 115 MB. N=50: 0.82 s (about 16 ms each, attached one after another), 187 MB, count/avg over 5M rows 0.03 s, a filtered `GROUP BY` 0.01 s. Each attach made about 31 object-store requests (13 reads, 16 stats, 1 list, 1 write). The write is SlateDB's reader checkpoint in the project's manifest. |
+| Quack over objfs: a process attaches a project `READ_ONLY` and runs `quack_serve`; a plain DuckDB client calls `quack_query` | Works. A filtered `GROUP BY` over 1M rows came back in 28 ms and matched the same query run directly. Streaming all 1M rows took 70 ms. The SQL runs on the server, so filters run where the data is. |
+
+### What this shows for federation
+
+1. **Shared bucket: no federation layer needed.** Any node can attach any
+   number of projects read-only and run ordinary SQL across them (`UNION ALL`,
+   joins, any `GROUP BY`), without `src/federate.rs`'s grammar limits or the
+   partial-aggregate folding. The costs are freshness and attach time:
+   results are up to 10 s old, and each query has to re-attach (about 31
+   requests per project; 16 ms each on loopback, likely tens of milliseconds
+   per request on R2, unmeasured).
+2. **One writer per project needs a lease.** objfs doesn't refuse a second
+   writer, it fences the first one. In these runs that was safe: no
+   acknowledged write was lost and the old writer stopped. sigiro would still
+   need a lease (for example a conditional-write object per project) so that
+   two nodes don't keep taking the project from each other.
+3. **Edges with their own data keep quack.** quack serves an objfs database
+   the same way it serves DuckLake, so `sigiro query` keeps working for edges
+   that don't share a bucket.
+4. **dentiny's other projects.** Duckherder
+   ([duckdb-distributed-execution](https://github.com/dentiny/duckdb-distributed-execution))
+   plans the same layout (one writer, read-only workers on object storage),
+   but its README calls it experimental: no auth or retries, only
+   single-table scans run on workers, `AVG` "can be incorrect", and snapshot
+   coordination is unfinished. It isn't used here. `duckdb_objfs_io_stats()`
+   already counts object-store requests, so `observefs` wasn't needed.
+   `cache_prewarm` and `query_condition_cache` have 2.0.1 builds and could
+   help readers later; they weren't tested.
+5. **Not covered:** R2 latency for attaches and commits, readers under
+   sustained write load, a reader attached while GC deletes files it holds,
+   and lease handover after a writer crash.
