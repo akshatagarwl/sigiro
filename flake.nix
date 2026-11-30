@@ -17,17 +17,18 @@
 
   inputs = {
     # DuckDB with every extension sigiro uses compiled in, as one static
-    # archive. sigiro follows its nixpkgs: the archive is then a cache hit, and
-    # sigiro links it with the same static toolchain and C++ runtime.
-    duckdb-static.url = "github:akshatagarwl/duckdb-static";
+    # archive. sigiro follows its nixpkgs, so it links the archive with the
+    # same static toolchain and C++ runtime. Tracks
+    # feat/community-extensions-opt-in (akshatagarwl/duckdb-static#2) until
+    # that merges.
+    duckdb-static.url = "github:akshatagarwl/duckdb-static/feat/community-extensions-opt-in";
     nixpkgs.follows = "duckdb-static/nixpkgs";
-    # The hosted Query worker's DuckDB (cloud/query): @ducklings/workers with
-    # the gatekeeper extension compiled in, so the Workers enforce the same
-    # query policy as `sigiro serve`. `pnpm run build:query` builds it.
-    # Tracks feat/gatekeeper (akshatagarwl/ducklings#1) until that merges.
+    # The build script for the hosted Query worker's DuckDB (cloud/query,
+    # nix/ducklings-workers.nix). Tracks feat/gatekeeper
+    # (akshatagarwl/ducklings#1) until that merges.
     ducklings = {
       url = "github:akshatagarwl/ducklings/feat/gatekeeper";
-      inputs.nixpkgs.follows = "nixpkgs";
+      flake = false;
     };
     crane.url = "github:ipetkov/crane";
     rust-overlay = {
@@ -112,7 +113,17 @@
           };
           craneLib = (crane.mkLib pkgs).overrideToolchain (_: buildToolchain);
 
-          duckdb = duckdb-static.packages.${system}.default;
+          # The default archive plus gatekeeper, the extension that enforces
+          # sigiro's query policy (src/query_policy.rs). duckdb-static links it
+          # only on request, and caches only its default archive.
+          duckdb = nixpkgs.legacyPackages.${system}.pkgsStatic.callPackage duckdb-static.lib.package {
+            communityExtensions = [ "gatekeeper" ];
+          };
+          # The same DuckDB and gatekeeper for the hosted Query worker.
+          # `pnpm -C cloud run build:query` builds it.
+          ducklings-workers = pkgs.callPackage ./nix/ducklings-workers.nix {
+            inherit ducklings duckdb;
+          };
 
           rust = pkgs.callPackage ./nix/rust.nix { inherit craneLib duckdb version; };
           dashboard = pkgs.callPackage ./nix/dashboard.nix { inherit version; };
@@ -205,8 +216,8 @@
               dashboard
               docs
               duckdb
+              ducklings-workers
               ;
-            ducklings-workers = ducklings.packages.${system}.workers-gatekeeper;
             inherit (rust) openapi unbundled;
             cache-client = pkgs.cachix;
             # CI's secret scan; the pre-commit hook uses the same build.
@@ -251,7 +262,15 @@
               };
             }
             # NixOS VM tests need KVM, which GitHub offers only on x86_64 runners.
+            # The Workers module is WebAssembly, the same on every system: one
+            # system builds and tests it.
             // lib.optionalAttrs (system == "x86_64-linux") {
+              ducklings-workers =
+                pkgs.runCommand "ducklings-workers-smoke" { nativeBuildInputs = [ pkgs.nodejs_24 ]; }
+                  ''
+                    node ${./nix/ducklings-workers-smoke.mjs} ${ducklings-workers} ${ducklings-workers.gatekeeperVersion}
+                    touch "$out"
+                  '';
               nixos-module = pkgs.callPackage ./nix/nixos-test.nix {
                 module = self.nixosModules.default;
               };
