@@ -36,11 +36,11 @@
     "ducklings": {
       "flake": false,
       "locked": {
-        "lastModified": 1796006262,
-        "narHash": "sha256-fZ4ilvLOhlJTrnoYg0GlDFk/AqF47+ho+FmMM5GBATs=",
+        "lastModified": 1796013004,
+        "narHash": "sha256-ruc9gQH7DO3CkyT/acTxiEvDRmtVuzezt9rtiSExJDc=",
         "owner": "akshatagarwl",
         "repo": "ducklings",
-        "rev": "36caba48e27c0b8a36d34b2f6e05bb7ed29a81ae",
+        "rev": "1529265bc42b00523270d51bced7a25bc9e8fc56",
         "type": "github"
       },
       "original": {

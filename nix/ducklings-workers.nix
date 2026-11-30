@@ -1,6 +1,7 @@
 # The hosted Query worker's DuckDB (cloud/query): the @ducklings/workers
-# module, rebuilt with the gatekeeper extension compiled in, so the Workers
-# enforce the same query policy as `sigiro serve`.
+# module, rebuilt with the gatekeeper and icu extensions compiled in, so the
+# Workers enforce the same query policy as `sigiro serve` and handle
+# TIMESTAMPTZ the same way.
 #
 # Every pin it can share comes from the native archive (`duckdb`, built by
 # duckdb-static with `communityExtensions = [ "gatekeeper" ]`): the DuckDB and
@@ -102,6 +103,7 @@ stdenv.mkDerivation {
     DUCKLINGS_EMSDK_VERSION=${emscripten.version} \
     DUCKLINGS_SKIP_VCPKG=1 \
     DUCKLINGS_WORKERS_JSON=1 \
+    DUCKLINGS_WORKERS_ICU=1 \
     DUCKLINGS_EXTRA_EXTENSIONS="gatekeeper=$NIX_BUILD_TOP/gatekeeper@${gatekeeper.version}" \
     DUCKLINGS_BUILD_JOBS="$NIX_BUILD_CORES" \
       bash scripts/build-duckdb.sh workers
@@ -122,7 +124,7 @@ stdenv.mkDerivation {
   passthru.gatekeeperVersion = gatekeeper.version;
 
   meta = {
-    description = "DuckDB for Cloudflare Workers with the gatekeeper extension compiled in";
+    description = "DuckDB for Cloudflare Workers with the gatekeeper and icu extensions compiled in";
     homepage = "https://github.com/akshatagarwl/ducklings";
     license = lib.licenses.mit;
   };
