@@ -29,13 +29,13 @@ try {
     const data = queries.filter((q) => /timestamp\s*[<>]/.test(q));
     assert.ok(data.length > 0, `no scoped SQL on ${path}`);
     for (const sql of data) {
-      assert.ok(sql.includes(`make_timestamp(${start * 1000})`), sql);
-      assert.ok(sql.includes(`make_timestamp(${end * 1000})`), sql);
+      assert.ok(sql.includes(`make_timestamptz(${start * 1000})`), sql);
+      assert.ok(sql.includes(`make_timestamptz(${end * 1000})`), sql);
     }
     const refreshed = page.waitForRequest(
       (request) =>
         request.url().endsWith("/v1/query") &&
-        (request.postData() ?? "").includes(`make_timestamp(${start * 1000})`)
+        (request.postData() ?? "").includes(`make_timestamptz(${start * 1000})`)
     );
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await refreshed;
@@ -64,7 +64,7 @@ try {
   await page.waitForTimeout(400);
   assert.ok(
     queries.some((sql) =>
-      sql.includes(`make_timestamp(${(start - 1000) * 1000})`)
+      sql.includes(`make_timestamptz(${(start - 1000) * 1000})`)
     )
   );
   await page.reload();

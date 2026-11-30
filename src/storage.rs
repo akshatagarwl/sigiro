@@ -684,7 +684,7 @@ pub(crate) const TABLE_PREFIX: &str = "lake.";
 /// in a way an existing catalog cannot satisfy. A catalog with another
 /// version, or with telemetry but no version, is refused before sigiro
 /// accepts traffic.
-pub const STORAGE_FORMAT_VERSION: i32 = 2;
+pub const STORAGE_FORMAT_VERSION: i32 = 3;
 
 /// One-row table holding the catalog's storage-format version. Its name does
 /// not start with `sigiro_`, so the query surface cannot read it.

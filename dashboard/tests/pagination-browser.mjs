@@ -99,7 +99,7 @@ try {
   );
   assert(
     cursors[1].includes(
-      `(timestamp < make_timestamp(${data[49].timestamp}) OR (timestamp = make_timestamp(${data[49].timestamp}) AND `
+      `(timestamp < make_timestamptz(${data[49].timestamp}) OR (timestamp = make_timestamptz(${data[49].timestamp}) AND `
     ) && cursors[1].includes(`< '${data[49].sigiro_cursor_key}'))`),
     `second page resumes after (timestamp, key) of the last row: ${cursors[1]}`
   );

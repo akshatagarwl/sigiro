@@ -139,8 +139,12 @@ export const sqlString = (value: string) => `'${value.replaceAll("'", "''")}'`;
 /** `/v1/query` sends TIMESTAMP columns as epoch microseconds. */
 export const fromMicros = (value: Cell) => new Date(Number(value) / 1000);
 
-/** A TIMESTAMP literal for a JS date, microsecond precision. */
-export const ts = (date: Date) => `make_timestamp(${date.getTime() * 1000})`;
+/** A TIMESTAMPTZ for microseconds since the Unix epoch. */
+export const tsMicros = (micros: number | bigint | string) =>
+  `make_timestamptz(${micros})`;
+
+/** A TIMESTAMPTZ for a JS date, microsecond precision. */
+export const ts = (date: Date) => tsMicros(date.getTime() * 1000);
 
 export const num = (value: Cell | undefined) =>
   value === null || value === undefined ? 0 : Number(value);

@@ -3,13 +3,13 @@ use std::sync::Arc;
 use arrow::array::{
     Array, Float64Builder, Int32Builder, Int64Builder, StringBuilder, TimestampMicrosecondBuilder,
 };
-use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
+use arrow::datatypes::{DataType, Field, Schema};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use serde_json::Value as JsonValue;
 
 use crate::span_values::SpanValueBuilders;
-use crate::{SpanId, TraceId};
+use crate::{SpanId, TraceId, timestamp_builder, timestamp_field};
 
 #[inline]
 fn nanos_to_micros(nanos: i64) -> i64 {
@@ -121,8 +121,8 @@ impl TraceBuilders {
         Self {
             values: None,
             span_attribute_refs: StringBuilder::new(),
-            timestamp: TimestampMicrosecondBuilder::new(),
-            end_timestamp: TimestampMicrosecondBuilder::new(),
+            timestamp: timestamp_builder(),
+            end_timestamp: timestamp_builder(),
             duration: Int64Builder::new(),
             trace_id: StringBuilder::new(),
             span_id: StringBuilder::new(),
@@ -590,16 +590,8 @@ fn track_skipped_value(
 
 fn traces_schema() -> Schema {
     Schema::new(vec![
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
-        Field::new(
-            "end_timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        timestamp_field("timestamp"),
+        timestamp_field("end_timestamp"),
         Field::new("duration", DataType::Int64, false),
         Field::new("trace_id", DataType::Utf8, true),
         Field::new("span_id", DataType::Utf8, true),
@@ -628,16 +620,8 @@ fn traces_schema() -> Schema {
 
 fn logs_schema() -> Schema {
     Schema::new(vec![
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
-        Field::new(
-            "observed_timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        timestamp_field("timestamp"),
+        timestamp_field("observed_timestamp"),
         Field::new("trace_id", DataType::Utf8, true),
         Field::new("span_id", DataType::Utf8, true),
         Field::new("event_name", DataType::Utf8, false),
@@ -657,16 +641,8 @@ fn logs_schema() -> Schema {
 
 fn gauge_schema() -> Schema {
     Schema::new(vec![
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
-        Field::new(
-            "start_timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        timestamp_field("timestamp"),
+        timestamp_field("start_timestamp"),
         Field::new("metric_name", DataType::Utf8, false),
         Field::new("metric_description", DataType::Utf8, false),
         Field::new("metric_unit", DataType::Utf8, false),
@@ -686,16 +662,8 @@ fn gauge_schema() -> Schema {
 
 fn sum_schema() -> Schema {
     Schema::new(vec![
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
-        Field::new(
-            "start_timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        timestamp_field("timestamp"),
+        timestamp_field("start_timestamp"),
         Field::new("metric_name", DataType::Utf8, false),
         Field::new("metric_description", DataType::Utf8, false),
         Field::new("metric_unit", DataType::Utf8, false),
@@ -717,16 +685,8 @@ fn sum_schema() -> Schema {
 
 fn histogram_schema() -> Schema {
     Schema::new(vec![
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
-        Field::new(
-            "start_timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        timestamp_field("timestamp"),
+        timestamp_field("start_timestamp"),
         Field::new("metric_name", DataType::Utf8, false),
         Field::new("metric_description", DataType::Utf8, false),
         Field::new("metric_unit", DataType::Utf8, false),
@@ -752,16 +712,8 @@ fn histogram_schema() -> Schema {
 
 fn exp_histogram_schema() -> Schema {
     Schema::new(vec![
-        Field::new(
-            "timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
-        Field::new(
-            "start_timestamp",
-            DataType::Timestamp(TimeUnit::Microsecond, None),
-            false,
-        ),
+        timestamp_field("timestamp"),
+        timestamp_field("start_timestamp"),
         Field::new("metric_name", DataType::Utf8, false),
         Field::new("metric_description", DataType::Utf8, false),
         Field::new("metric_unit", DataType::Utf8, false),
@@ -963,8 +915,8 @@ pub struct LogBuilders {
 impl LogBuilders {
     pub(crate) fn new() -> Self {
         Self {
-            timestamp: TimestampMicrosecondBuilder::new(),
-            observed_timestamp: TimestampMicrosecondBuilder::new(),
+            timestamp: timestamp_builder(),
+            observed_timestamp: timestamp_builder(),
             trace_id: StringBuilder::new(),
             span_id: StringBuilder::new(),
             event_name: StringBuilder::new(),
@@ -1153,8 +1105,8 @@ struct GaugeBuilders {
 impl GaugeBuilders {
     fn new() -> Self {
         Self {
-            timestamp: TimestampMicrosecondBuilder::new(),
-            start_timestamp: TimestampMicrosecondBuilder::new(),
+            timestamp: timestamp_builder(),
+            start_timestamp: timestamp_builder(),
             metric_name: StringBuilder::new(),
             metric_description: StringBuilder::new(),
             metric_unit: StringBuilder::new(),
@@ -1288,8 +1240,8 @@ struct SumBuilders {
 impl SumBuilders {
     fn new() -> Self {
         Self {
-            timestamp: TimestampMicrosecondBuilder::new(),
-            start_timestamp: TimestampMicrosecondBuilder::new(),
+            timestamp: timestamp_builder(),
+            start_timestamp: timestamp_builder(),
             metric_name: StringBuilder::new(),
             metric_description: StringBuilder::new(),
             metric_unit: StringBuilder::new(),
@@ -1435,8 +1387,8 @@ struct HistogramBuilders {
 impl HistogramBuilders {
     fn new() -> Self {
         Self {
-            timestamp: TimestampMicrosecondBuilder::new(),
-            start_timestamp: TimestampMicrosecondBuilder::new(),
+            timestamp: timestamp_builder(),
+            start_timestamp: timestamp_builder(),
             metric_name: StringBuilder::new(),
             metric_description: StringBuilder::new(),
             metric_unit: StringBuilder::new(),
@@ -1603,8 +1555,8 @@ struct ExpHistogramBuilders {
 impl ExpHistogramBuilders {
     fn new() -> Self {
         Self {
-            timestamp: TimestampMicrosecondBuilder::new(),
-            start_timestamp: TimestampMicrosecondBuilder::new(),
+            timestamp: timestamp_builder(),
+            start_timestamp: timestamp_builder(),
             metric_name: StringBuilder::new(),
             metric_description: StringBuilder::new(),
             metric_unit: StringBuilder::new(),

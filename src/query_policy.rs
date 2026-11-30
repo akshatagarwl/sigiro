@@ -274,4 +274,36 @@ mod tests {
             assert!(error.contains("uthoriz"), "{sql}: {error}");
         }
     }
+
+    /// #242: on a host outside UTC, every connection still runs in UTC, so a
+    /// naive literal, `now()` and `date_trunc` mean the same as in the Workers.
+    #[test]
+    fn every_connection_runs_in_utc_whatever_the_host_zone() {
+        let conn = crate::pool::open_duckdb().unwrap();
+        crate::storage::load_extensions(&conn, crate::storage::LOCKDOWN_PRELOADED_EXTENSIONS)
+            .unwrap();
+        conn.execute_batch("LOAD gatekeeper; SET GLOBAL TimeZone = 'Asia/Kolkata';")
+            .unwrap();
+        conn.execute_batch(&sigiro_segments::query_policy::install_sql("memory", &[]))
+            .unwrap();
+        let reader = conn.try_clone().unwrap();
+        let now_us = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000;
+        let row: (String, String, bool, bool) = reader
+            .query_row(
+                &format!(
+                    "SELECT current_setting('TimeZone'), \
+                     date_trunc('hour', make_timestamptz(1796010057317000))::VARCHAR, \
+                     TIMESTAMP '2026-11-30 03:00:00' = make_timestamptz(1796007600000000), \
+                     make_timestamptz({}) > now() - INTERVAL 2 HOUR",
+                    now_us - 60_000_000
+                ),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            ("UTC".into(), "2026-11-30 03:00:00+00".into(), true, true)
+        );
+    }
 }

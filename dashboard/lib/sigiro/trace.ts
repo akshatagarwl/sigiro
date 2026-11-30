@@ -1,4 +1,4 @@
-import { num, query, sqlString, type Row } from "@/lib/sigiro/query";
+import { num, query, sqlString, tsMicros, type Row } from "@/lib/sigiro/query";
 
 export type Span = {
   id: string;
@@ -79,7 +79,7 @@ export async function restoreSpanValues(
   if (hashes.size === 0) return rows;
   const values = new Map<string, unknown>();
   for (const row of await query(
-    `SELECT hash, any_value(value) AS value FROM sigiro_span_values WHERE timestamp IN (${[...days].map((day) => `make_timestamp(${day})`).join(", ")}) AND hash IN (${[...hashes].map(sqlString).join(", ")}) GROUP BY hash`,
+    `SELECT hash, any_value(value) AS value FROM sigiro_span_values WHERE timestamp IN (${[...days].map(tsMicros).join(", ")}) AND hash IN (${[...hashes].map(sqlString).join(", ")}) GROUP BY hash`,
     signal
   ))
     values.set(String(row.hash), JSON.parse(String(row.value)));

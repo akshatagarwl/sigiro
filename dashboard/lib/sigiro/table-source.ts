@@ -8,7 +8,15 @@ import type {
 import type { PaginationStrategy, Transport } from "@/lib/data-table/transport";
 
 import { decodeKeyset, encodeKeyset } from "./explorer-state";
-import { bucketFor, num, query, type Row, sqlString, ts } from "./query";
+import {
+  bucketFor,
+  num,
+  query,
+  type Row,
+  sqlString,
+  ts,
+  tsMicros,
+} from "./query";
 
 /**
  * The data-table-filters blocks expect an HTTP endpoint that filters, facets,
@@ -99,7 +107,7 @@ export function sqlTransport<TRow extends { timestamp: Date }>(
     // The first page starts strictly before the anchor time; later pages
     // resume after the last (timestamp, key) pair they returned.
     const bound = after
-      ? `(timestamp ${newer ? ">" : "<"} make_timestamp(${after.micros}) OR (timestamp = make_timestamp(${after.micros}) AND ${source.key} ${newer ? ">" : "<"} ${sqlString(after.key)}))`
+      ? `(timestamp ${newer ? ">" : "<"} ${tsMicros(after.micros)} OR (timestamp = ${tsMicros(after.micros)} AND ${source.key} ${newer ? ">" : "<"} ${sqlString(after.key)}))`
       : `timestamp ${newer ? ">" : "<"} ${ts(cursor)}`;
     const page = `SELECT ${source.select}, ${source.key} AS sigiro_cursor_key ${where([...filters, bound])} ORDER BY timestamp DESC, sigiro_cursor_key DESC LIMIT ${newer ? 500 : size}`;
 
