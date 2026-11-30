@@ -18,16 +18,13 @@
   inputs = {
     # DuckDB with every extension sigiro uses compiled in, as one static
     # archive. sigiro follows its nixpkgs, so it links the archive with the
-    # same static toolchain and C++ runtime. Tracks
-    # feat/community-extensions-opt-in (akshatagarwl/duckdb-static#2) until
-    # that merges.
-    duckdb-static.url = "github:akshatagarwl/duckdb-static/feat/community-extensions-opt-in";
+    # same static toolchain and C++ runtime.
+    duckdb-static.url = "github:akshatagarwl/duckdb-static";
     nixpkgs.follows = "duckdb-static/nixpkgs";
     # The build script for the hosted Query worker's DuckDB (cloud/query,
-    # nix/ducklings-workers.nix). Tracks feat/gatekeeper
-    # (akshatagarwl/ducklings#1) until that merges.
+    # nix/ducklings-workers.nix).
     ducklings = {
-      url = "github:akshatagarwl/ducklings/feat/gatekeeper";
+      url = "github:akshatagarwl/ducklings";
       flake = false;
     };
     crane.url = "github:ipetkov/crane";

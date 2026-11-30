@@ -20,16 +20,15 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1796001453,
+        "lastModified": 1796006256,
         "narHash": "sha256-5WmzEXQ8X85X7TnzWIZBztfclXKQvTcm+wG245GVAT0=",
         "owner": "akshatagarwl",
         "repo": "duckdb-static",
-        "rev": "d484f2a106bf8508908fabee3387b03abf11da92",
+        "rev": "da06fd3bb8e9ff05a41aa6cfa71330828585586f",
         "type": "github"
       },
       "original": {
         "owner": "akshatagarwl",
-        "ref": "feat/community-extensions-opt-in",
         "repo": "duckdb-static",
         "type": "github"
       }
@@ -37,16 +36,15 @@
     "ducklings": {
       "flake": false,
       "locked": {
-        "lastModified": 1796001445,
+        "lastModified": 1796006262,
         "narHash": "sha256-fZ4ilvLOhlJTrnoYg0GlDFk/AqF47+ho+FmMM5GBATs=",
         "owner": "akshatagarwl",
         "repo": "ducklings",
-        "rev": "413d9eb38e073ce9071877bb5fc618e237951d20",
+        "rev": "36caba48e27c0b8a36d34b2f6e05bb7ed29a81ae",
         "type": "github"
       },
       "original": {
         "owner": "akshatagarwl",
-        "ref": "feat/gatekeeper",
         "repo": "ducklings",
         "type": "github"
       }
