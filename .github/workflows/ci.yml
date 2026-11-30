@@ -140,6 +140,7 @@ jobs:
           ./result/bin/sigiro --help
           ./result/bin/sigiro openapi > "$RUNNER_TEMP/openapi.json"
           nix run nixpkgs#jq --inputs-from . -- -e '(.paths | length > 0) and (.openapi | length > 0)' "$RUNNER_TEMP/openapi.json" > /dev/null
+          scripts/smoke-quack.sh ./result/bin/sigiro
 
       - name: development linkers
         if: runner.os == 'Linux'
