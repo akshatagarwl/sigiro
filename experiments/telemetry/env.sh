@@ -47,7 +47,7 @@ mkdir -p "$HOME"
 rc alias set tel http://127.0.0.1:39950 rustfsadmin rustfsadmin >/dev/null
 rc bucket create --ignore-existing tel/tel >/dev/null
 
-toxiproxy-cli -h 127.0.0.1:39953 create -l 127.0.0.1:39951 -u 127.0.0.1:39950 s3 >/dev/null
+toxiproxy-cli -h 127.0.0.1:39953 create --listen 127.0.0.1:39951 --upstream 127.0.0.1:39950 s3 >/dev/null
 if ((latency > 0)); then
   toxiproxy-cli -h 127.0.0.1:39953 toxic add -t latency -a "latency=$latency" -d s3 >/dev/null
   toxiproxy-cli -h 127.0.0.1:39953 toxic add -t latency -a "latency=$latency" -u s3 >/dev/null
