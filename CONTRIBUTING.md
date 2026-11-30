@@ -38,7 +38,8 @@ Install JavaScript dependencies from the repository root with
 scripts do not install dependencies. `cloud/` imports a generated WASM module,
 so run `pnpm -C cloud run build:wasm` once before `pnpm -C cloud run check`.
 Its query worker's DuckDB, `@ducklings/workers` with the gatekeeper extension
-compiled in, is the flake's `ducklings-workers` package, linked from
+compiled in, is the flake's `ducklings-workers` package
+(`nix/ducklings-workers.nix`, built with Emscripten), linked from
 `cloud/vendor/`: run `pnpm -C cloud run build:query` before installing
 `cloud/`'s dependencies. `pnpm -C cloud run test:query` then runs the query
 worker in workerd and checks it refuses what `sigiro serve` refuses.
@@ -96,9 +97,14 @@ from `Cargo.toml`.
   flake input: one static archive with every extension sigiro uses compiled
   in (core_functions, parquet, json, icu, ducklake, httpfs, postgres_scanner,
   quack) and their C dependencies. It updates itself and has its own binary
-  cache; sigiro follows its nixpkgs so the archive is a cache hit. sigiro
-  registers the extensions at startup (`src/pool.rs`) and never downloads or
-  loads an extension at run time. To pick up a new DuckDB, run
+  cache; sigiro follows its nixpkgs. duckdb-static links community extensions
+  only on request: `flake.nix` asks for gatekeeper, which enforces the query
+  policy. That archive is not in duckdb-static's cache, so it builds from
+  source when DuckDB or gatekeeper changes. The hosted query worker's DuckDB
+  (`nix/ducklings-workers.nix`) reuses the same DuckDB, httpfs and gatekeeper
+  sources, so both enforce the same gatekeeper release. sigiro registers the
+  extensions at startup (`src/pool.rs`) and never downloads or loads an
+  extension at run time. To pick up a new DuckDB, run
   `nix flake update duckdb-static` and update the version pins in
   `src/storage.rs` and `src/quack.rs` if they changed.
 * `rust.nix`: crane builds for nixpkgs' static platform: musl on Linux, so the

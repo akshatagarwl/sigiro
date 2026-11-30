@@ -49,7 +49,7 @@
       craneLib = (crane.mkLib pkgs).overrideToolchain (_: buildToolchain);
       rust = pkgs.callPackage "${sigiro}/nix/rust.nix" {
         inherit craneLib version;
-        duckdb = duckdb-static.packages.${system}.default;
+        duckdb = sigiro.packages.${system}.duckdb;
       };
 
       benchmark = pkgs.callPackage ./benchmark.nix {
