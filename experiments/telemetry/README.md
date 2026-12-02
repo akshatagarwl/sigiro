@@ -38,7 +38,7 @@ Postgres stays local, so `env.sh` is still needed. `LAYOUTS` picks a subset of
 | `tenants.sh DESIGN N BATCH COMMITS` | N projects writing at once |
 | `retention.sh DESIGN RUN` | delete the oldest half hour, run maintenance, storage reclaimed |
 | `crash.sh DESIGN` | SIGKILL a writer mid-ingest; acknowledged rows lost |
-| `tiered.sh HOT BATCH CYCLE CYCLES` | the tiered design: local commits, periodic move to S3 DuckLake |
+| `tiered.sh HOT BATCH CYCLE CYCLES` | the tiered design: local commits, periodic move to S3 DuckLake (or objfs with `COLD=objfs`) |
 
 Designs: `native` (one local DuckDB file), `lake-local` (DuckLake, local
 catalog, inlining 1,000 rows: sigiro's local mode), `lake-pg-s3` (DuckLake,
@@ -249,6 +249,48 @@ What changes on R2:
 The conclusion below holds, with a wider margin: R2 makes per-request
 commits about 10 times slower and small files 15–90 times slower to scan.
 
+### 8. objfs as the cold tier on R2 (`COLD=objfs tiered.sh`, `results/r2/cold*.tsv`)
+
+The same tiered writer (native hot store, acks local), but each move goes into
+one objfs database instead of DuckLake. 3 interleaved runs per cold store of
+5 moves × 100,000 spans (500,000 in all), then `query.sh` on the result in
+fresh processes:
+
+| Cold store | ack p50 / p99 ms | move p50 ms (3 runs) | PUTs / move | objects | MB on R2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DuckLake | 8 / 61–63 | 6,385, 7,317, 23,072 | 2 | 5 | 58.8 |
+| objfs | 7–8 / 62–73 | 5,941, 6,025, 36,472 | 3 | 28 | 52.5 |
+
+| Query (median of 3, ms) | DuckLake attach + query | objfs attach + query |
+| --- | ---: | ---: |
+| last 5 min by service | 47 + 1,483 | 4,684 + 784 |
+| trace, whole set | 49 + 853 | 3,817 + 1,510 |
+| trace, 2-min window | 46 + 586 | 3,926 + 756 |
+| errors of a service | 56 + 1,145 | 4,094 + 1,216 |
+| p99 by span name | 51 + 1,679 | 3,793 + 1,610 |
+| attribute substring | 44 + 4,899 | 3,801 + 4,786 |
+| count(*) | 47 + 28 | 3,786 + 0 |
+
+- Behind a local WAL, objfs writes as well as DuckLake: the same acks, 3
+  PUTs per move against 2, and 11% fewer bytes. The 940 B/row of table 1 came
+  from small commits; 100,000-row commits store about 105 B/row. Move times
+  follow the home uplink (6–36 s for the same 100,000 rows), not the store.
+- On 500,000 rows queries run about as fast as DuckLake, but every fresh
+  process pays 3.8–4.7 s to attach. A long-lived reader avoids that only by
+  staying attached, and then never sees new data (the multi-node section of
+  `experiments/objfs/README.md`); it must re-attach to refresh.
+- At 10M rows the gap opens. The objfs layout of section 7 was built the same
+  way (100 commits of 100,000 rows). Against DuckLake with 1M-span files, the
+  whole-hour trace took 13.8 s and 414 GETs against 1.7 s and 94 GETs (8×),
+  and errors and p99 took 1.4–1.7× as long.
+- Not changed by the WAL: retention only frees space after SlateDB's garbage
+  collection (section 4 and `experiments/objfs`), one writer per database
+  (a second fences the first), and no WASM build.
+
+So WAL+objfs fixes ack latency and write cost, but keeps the attach cost and
+slower reads at scale. It would save writing a manifest and compaction, at
+the cost of reads.
+
 ## Cost at scale
 
 Cloudflare R2 list prices: $0.015 per GB-month, Class A (PUT, LIST,
@@ -300,6 +342,9 @@ Rejected:
 - **objfs**: slowest writes on S3, 8× write amplification, 0.84 s attach per
   process, storage that never shrinks after retention, a single writer that
   fences others, readers that stay stale while attached, and no WASM build.
+  As the cold tier behind a local WAL (section 8) its writes match DuckLake,
+  but the 3.8–4.7 s attach on R2 and slower reads at 10M rows (trace 8×)
+  remain.
 - **Postgres inlining as the hot tier**: 5.6× the bytes, a 74k rows/s ceiling
   per writer, and scans of inlined rows run through Postgres. Worth keeping
   for tiny projects only.
