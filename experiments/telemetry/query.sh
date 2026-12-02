@@ -11,7 +11,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 design=$1 run=$2 label=${3:-$2}
-latency=$(curl -fs http://127.0.0.1:39953/proxies/s3/toxics | jq '[.[].attributes.latency] | add // 0')
+latency=$(tel_latency)
 out=${TEL_OUT:-$HOME/.cache/tel-out}/$run
 mkdir -p "$out"
 
@@ -31,7 +31,7 @@ reads() {
   if [[ $design == objfs* ]]; then
     echo "SELECT 'mark', request_count, coalesce(bytes, 0) FROM duckdb_objfs_io_stats() WHERE operation = 'read';"
   else
-    echo "SELECT 'mark', count(*), coalesce(sum(response.headers['content-length']::BIGINT), 0) FROM duckdb_logs_parsed('HTTP') WHERE request.type = 'GET';"
+    echo "SELECT 'mark', count(*), coalesce(sum(coalesce(response.headers['content-length'], response.headers['Content-Length'])::BIGINT), 0) FROM duckdb_logs_parsed('HTTP') WHERE request.type = 'GET';"
   fi
 }
 

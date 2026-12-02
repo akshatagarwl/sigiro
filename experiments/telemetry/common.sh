@@ -12,7 +12,32 @@ export S3_DIRECT=127.0.0.1:39950
 PG="dbname=lake host=127.0.0.1 port=39952 user=postgres"
 BUCKET=tel
 
+# TEL_TARGET=r2 points every design at a real Cloudflare R2 bucket instead of
+# RustFS behind toxiproxy. $TEL_R2_ENV (default ~/.cache/r2-run/r2.env) holds
+# R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ENDPOINT and R2_BUCKET. Postgres
+# stays local, so env.sh is still needed.
+if [[ ${TEL_TARGET:-} == r2 ]]; then
+  # shellcheck disable=SC1090
+  source "${TEL_R2_ENV:-$HOME/.cache/r2-run/r2.env}"
+  BUCKET=$R2_BUCKET
+fi
+
+# The latency label of a result row: the toxiproxy delay, or "r2".
+tel_latency() {
+  if [[ ${TEL_TARGET:-} == r2 ]]; then
+    echo r2
+  else
+    curl -fs http://127.0.0.1:39953/proxies/s3/toxics | jq '[.[].attributes.latency] | add // 0'
+  fi
+}
+
 s3_secret() {
+  if [[ ${TEL_TARGET:-} == r2 ]]; then
+    echo "LOAD httpfs;
+CREATE OR REPLACE SECRET tel (TYPE S3, KEY_ID '$R2_ACCESS_KEY_ID', SECRET '$R2_SECRET_ACCESS_KEY',
+  REGION 'auto', ENDPOINT '$R2_ENDPOINT', URL_STYLE 'path');"
+    return
+  fi
   echo "LOAD httpfs;
 CREATE OR REPLACE SECRET tel (TYPE S3, KEY_ID 'rustfsadmin', SECRET 'rustfsadmin',
   REGION 'us-east-1', ENDPOINT '${1:-$S3_PROXY}', USE_SSL false, URL_STYLE 'path');"

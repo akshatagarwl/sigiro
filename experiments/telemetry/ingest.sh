@@ -15,7 +15,7 @@ source "$(dirname "$0")/common.sh"
 
 design=$1 batch=$2 commits=$3
 run=${4:-$design-$batch-$(date +%s)-$$}
-latency=$(curl -fs http://127.0.0.1:39953/proxies/s3/toxics | jq '[.[].attributes.latency] | add // 0')
+latency=$(tel_latency)
 step=$((3600000000 / (batch * commits)))
 ((step > 0)) || step=1
 out=${TEL_OUT:-$HOME/.cache/tel-out}/$run

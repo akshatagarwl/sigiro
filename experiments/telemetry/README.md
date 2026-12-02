@@ -24,6 +24,12 @@ Start `env.sh` (RustFS, toxiproxy, Postgres) first; `latency.sh MS` changes
 the added latency. Results go to `~/.cache/tel-out`; the raw TSVs behind the
 tables below are in `results/` (run the summary SQL from there).
 
+`TEL_TARGET=r2` points every object-store design at a real Cloudflare R2
+bucket instead (credentials in `~/.cache/r2-run/r2.env`, or `$TEL_R2_ENV`:
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET`);
+Postgres stays local, so `env.sh` is still needed. `LAYOUTS` picks a subset of
+`query-matrix.sh`'s layouts. R2 results are in `results/r2/`.
+
 | Script | Measures |
 | --- | --- |
 | `ingest.sh DESIGN BATCH COMMITS` | commit latency, rows/s, object-store requests, bytes per row |
@@ -160,6 +166,89 @@ file. DuckDB cannot write two attached databases in one transaction, so the
 move is two commits; the flusher has to record the moved range in the cold
 commit and drop it from the hot store after a crash between the two.
 
+### 7. On real Cloudflare R2 (`TEL_TARGET=r2`, `results/r2/`)
+
+The same scripts against a fresh R2 bucket (Standard class, location hint
+APAC), from the same machine on a home connection in Delhi (Cloudflare edge
+`DEL`, 35–47 ms TCP connect). Postgres stays local. The link moved about
+4 MB/s up (97.5 MB in a 12-part multipart upload: about 23 s) and 9 MB/s down,
+so large transfers below measure this link; small requests measure R2.
+
+One request on a warm connection (`probe.csv`, 40 each, 1-row Parquet):
+
+| Request | p50 ms | p90 ms | p99 ms |
+| --- | ---: | ---: | ---: |
+| PUT | 497 | 572 | 643 |
+| GET | 282 | 464 | 564 |
+| HEAD | 216 | 232 | 240 |
+
+A write takes 12 times the 40 ms simulated in tables 1–6, and a read 5–7
+times.
+
+Writes (`ingest-summary.sql`, 3 runs):
+
+| Design | Batch | p50 ms | p99 ms | rows/s | S3 writes / commit | S3 reads / commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| lake-pg-s3-inline | 1,000 | 20 | 26 | 46,253 | 0 | 0 |
+| lake-pg-s3 | 1,000 | 549 | 795 | 1,733 | 1.0 | 0 |
+| objfs-s3 | 1,000 | 679 | 1,503 | 1,323 | 1.5 | 3.4 |
+| lake-pg-s3 | 10,000 | 790 | 1,277 | 11,072 | 1.0 | 0 |
+| objfs-s3 | 10,000 | 3,498 | 9,215 | 2,199 | 2.3 | 16.1 |
+| lake-pg-s3 | 100,000 | 6,951 | 7,780 | 14,202 | 4.0 | 0 |
+| objfs-s3 | 100,000 | 6,824 | 9,212 | 10,498 | 6.3 | 35.5 |
+| lake-pg-s3 | 1,000,000 | 49,817 | 49,817 | 19,858 | 16.0 | 0 |
+| objfs-s3 | 1,000,000 | 67,223 | 67,223 | 14,448 | 11.0 | 238.0 |
+
+Building the 10M-span hours for the reads: 1,000 commits of 10,000 spans to
+DuckLake had p50 776 ms and p99 4,033 ms; 100 commits of 100,000 spans to
+objfs had p50 7.1 s and p99 49 s.
+
+Reads (`query-summary.sql`; attach ms + query ms, GETs, MB read; medians of
+3, of 1 for the 1,000-file layout):
+
+| Query | lake, 1M-span files | lake, 1,000 files compacted | lake, 1,000 × 10k-span files | objfs |
+| --- | --- | --- | --- | --- |
+| last 5 min by service | 50+1,305, 17 GET, 5 MB | 47+1,302, 17, 5 MB | 48+13,870, 84 | 5,015+2,333, 33, 7 MB |
+| trace, 2-min window | 47+801, 8, 0 MB | 47+892, 7, 2 MB | 46+5,530, 34 | 4,757+2,080, 34, 7 MB |
+| trace, whole hour | 47+1,687, 94, 3 MB | 46+1,643, 86, 4 MB | 47+142,996, 1,000 | 4,894+13,780, 414, 105 MB |
+| errors of a service | 47+7,646, 310, 44 MB | 48+4,290, 127, 21 MB | 55+141,840, 1,000 | 4,732+13,252, 397, 100 MB |
+| p99 by span name | 46+9,374, 190, 59 MB | 50+8,251, 167, 59 MB | 50+143,563, 1,000 | 4,777+13,283, 419, 106 MB |
+| attribute substring | 47+71,319, 340, 626 MB | 46+78,944, 327, 626 MB | 46+146,276, 1,000 | 4,919+86,459, 261, 686 MB |
+| count(*) | 45+28 | 47+30 | 46+30 | 4,678+1 |
+
+The 1,000-file run did not record bytes (R2 capitalises `Content-Length`;
+`query.sh` now reads both); the simulated run read 1,182 MB per scan.
+Compacting it on R2 (`ducklake_merge_adjacent_files`, expire, cleanup) took
+260 s, 1,000 GETs and 146 PUTs, and left 3 files.
+
+Tiered (`tiered.sh`, native hot store, cold DuckLake on R2; 2 runs of 3
+moves):
+
+| Batch | Cycle | ack p50 ms | ack p99 ms | move p50 ms | PUTs / move |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 600 | 8 | 114–117 | 9,164–22,153 | 9 |
+| 10,000 | 60 | 30 | 638–660 | 17,719–25,787 | 9 |
+
+What changes on R2:
+
+- Per-request commits are about 10 times slower than simulated: 0.55 s per
+  1,000-span commit to DuckLake and 0.68 s to objfs at p50, so a writer that
+  waits on R2 manages 1,300–1,700 rows/s at small batches. objfs's tail is
+  worse still (p99 9.2 s at 10,000 rows, 49 s at 100,000 during the build).
+- File count dominates reads. On 1,000 small files every scan takes about
+  142 s against 1.6–9.4 s for the same hour in large files (15–90 times
+  slower; 4–5 times in the simulation). Only the zone-map-pruned queries stay
+  under 15 s.
+- objfs needs about 4.7–5.0 s to attach in every new process (0.84 s
+  simulated).
+- Inlining into Postgres does not touch R2, so its 20 ms ack is unchanged.
+- Tiered acks stay local (8–30 ms p50). A minute of spans (600,000 rows)
+  reaches R2 in 9–26 s with 9 PUTs, inside the 60 s cycle even over this
+  4 MB/s link.
+
+The conclusion below holds, with a wider margin: R2 makes per-request
+commits about 10 times slower and small files 15–90 times slower to scan.
+
 ## Cost at scale
 
 Cloudflare R2 list prices: $0.015 per GB-month, Class A (PUT, LIST,
@@ -184,7 +273,7 @@ design.
 
 | Measure | Commit to S3 | objfs | Postgres inlining | Tiered |
 | --- | --- | --- | --- | --- |
-| Ack latency | 59–130 ms, tracks S3 | 63–112 ms, tracks S3 | 21 ms at ≤1k rows | 8–35 ms, local |
+| Ack latency | 59–130 ms simulated, 0.55–0.79 s on R2 | 63–112 ms simulated, 0.68–3.5 s on R2 | 20–21 ms at ≤1k rows | 8–35 ms, local |
 | Writer throughput | 17k–190k rows/s | 15k–190k rows/s | ≤74k rows/s | 113k–441k rows/s |
 | Object writes | per commit | 1.5–11 per commit, 8× bytes | none until flush | per flush (5 per minute) |
 | Query layout | small files until compacted | DuckDB file, 0.84 s attach | 0.4–0.85 s per 1M inlined rows | large files |
@@ -222,8 +311,10 @@ project ownership needs leases and handover.
 
 ## Not covered
 
-1. Real R2 or S3: latency here is a fixed 40 or 100 ms with no tail, and
-   published R2 numbers include 255 ms PUT p50 from another region.
+1. R2 from inside a cloud region: section 7 ran on a home link in Delhi
+   against an APAC bucket, so it includes distance and a 4 MB/s uplink; a
+   server near the bucket should see lower per-request times and much faster
+   large transfers. AWS S3 and S3 Express are not measured.
 2. A remote, managed Postgres: every DuckLake commit makes several round
    trips, each adding about 1 ms in the same region.
 3. More than one machine: the many-projects test is limited by this

@@ -2,7 +2,7 @@
 -- Run beside query.tsv: duckdb -c ".read query-summary.sql"
 CREATE TEMP TABLE q AS
 SELECT * FROM read_csv('query.tsv', delim = '\t', header = false, columns = {
-  'layout': 'VARCHAR', 'design': 'VARCHAR', 'lat': 'INT', 'query': 'VARCHAR',
+  'layout': 'VARCHAR', 'design': 'VARCHAR', 'lat': 'VARCHAR', 'query': 'VARCHAR',
   'attach_ms': 'INT', 'query_ms': 'INT', 'gets': 'INT', 'get_mb': 'DOUBLE', 'rows': 'BIGINT'});
 
 PIVOT (

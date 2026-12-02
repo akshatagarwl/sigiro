@@ -30,18 +30,26 @@ query() { # label design run
   done
 }
 
-declare -A runs
-runs[lake-1s]=$(build lake-1s lake-pg-s3 10000 1000)
-runs[lake-flush]=$(build lake-flush lake-pg-s3 1000000 10)
-runs[objfs]=$(build objfs objfs-s3 100000 100)
-runs[lake-local]=$(build lake-local lake-local 10000 1000)
-runs[native]=$(build native native 1000000 10)
+# LAYOUTS picks a subset (lake-1s also gives lake-1s-compacted).
+layouts=${LAYOUTS:-lake-1s lake-flush objfs lake-local native}
+wants() { [[ " $layouts " == *" $1 "* ]]; }
 
-query lake-1s lake-pg-s3 "${runs[lake-1s]}"
-query lake-flush lake-pg-s3 "${runs[lake-flush]}"
-query objfs objfs-s3 "${runs[objfs]}"
-query lake-local lake-local "${runs[lake-local]}"
-query native native "${runs[native]}"
+declare -A runs
+wants lake-1s && runs[lake-1s]=$(build lake-1s lake-pg-s3 10000 1000)
+wants lake-flush && runs[lake-flush]=$(build lake-flush lake-pg-s3 1000000 10)
+wants objfs && runs[objfs]=$(build objfs objfs-s3 100000 100)
+wants lake-local && runs[lake-local]=$(build lake-local lake-local 10000 1000)
+wants native && runs[native]=$(build native native 1000000 10)
+
+wants lake-1s && query lake-1s lake-pg-s3 "${runs[lake-1s]}"
+wants lake-flush && query lake-flush lake-pg-s3 "${runs[lake-flush]}"
+wants objfs && query objfs objfs-s3 "${runs[objfs]}"
+wants lake-local && query lake-local lake-local "${runs[lake-local]}"
+wants native && query native native "${runs[native]}"
+wants lake-1s || {
+  echo finished
+  exit 0
+}
 
 # Compact lake-1s the way DuckLake maintenance would, and time it.
 run=${runs[lake-1s]}
