@@ -39,6 +39,8 @@ inefficient_to_string = "warn"
 unused_must_use = "deny"
 dead_code = "warn"
 unused_imports = "warn"
+# `cargo kani` sets `cfg(kani)` for its proof harnesses.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [dependencies]
 sigiro-core = { path = "crates/sigiro-core" }

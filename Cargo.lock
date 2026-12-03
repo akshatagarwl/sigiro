@@ -5044,8 +5044,10 @@ dependencies = [
  "drain3",
  "itertools 0.15.0",
  "regex",
+ "serde",
  "sha2 0.11.1",
  "tracing",
+ "utoipa",
 ]
 
 [[package]]

@@ -64,7 +64,7 @@ pub fn duckdb_value_to_json(val: duckdb::types::ValueRef<'_>) -> serde_json::Val
             months,
             days,
             nanos,
-        } => serde_json::json!(interval_micros(months, days, nanos)),
+        } => interval_micros(months, days, nanos),
         ValueRef::Text(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
         ValueRef::Blob(b) => serde_json::Value::String(format!("[blob {} bytes]", b.len())),
         // Containers (LIST, STRUCT, MAP, ...) convert through the owned value.
@@ -108,7 +108,7 @@ fn duckdb_owned_value_to_json(val: duckdb::types::Value) -> serde_json::Value {
             months,
             days,
             nanos,
-        } => serde_json::json!(interval_micros(months, days, nanos)),
+        } => interval_micros(months, days, nanos),
         Value::Struct(fields) => serde_json::Value::Object(
             fields
                 .iter()
@@ -158,10 +158,17 @@ fn time_of_day_to_json(micros: i64) -> serde_json::Value {
 }
 
 /// An INTERVAL in microseconds, counting a month as 30 days the way DuckDB's
-/// own `epoch_us(INTERVAL)` does.
-fn interval_micros(months: i32, days: i32, nanos: i64) -> i64 {
-    const MICROS_PER_DAY: i64 = 86_400_000_000;
-    (i64::from(months) * 30 + i64::from(days)) * MICROS_PER_DAY + nanos / 1_000
+/// own `epoch_us(INTERVAL)` does. A JSON number when it fits in `i64`, like
+/// the other integers; else exact text, like a large HUGEINT. Computed in
+/// `i128`, which no INTERVAL overflows.
+fn interval_micros(months: i32, days: i32, nanos: i64) -> serde_json::Value {
+    const MICROS_PER_DAY: i128 = 86_400_000_000;
+    let micros =
+        (i128::from(months) * 30 + i128::from(days)) * MICROS_PER_DAY + i128::from(nanos / 1_000);
+    match i64::try_from(micros) {
+        Ok(micros) => serde_json::json!(micros),
+        Err(_) => serde_json::Value::String(micros.to_string()),
+    }
 }
 
 /// `time::Date::from_julian_day(UNIX_EPOCH_JULIAN_DAY)` is 1970-01-01.
@@ -239,6 +246,17 @@ mod tests {
             [
                 serde_json::json!({"a": 1, "b": [1_000_000]}),
                 serde_json::json!([{"key": "k", "value": 2}]),
+            ]
+        );
+    }
+
+    #[test]
+    fn intervals_past_i64_microseconds_are_exact_text() {
+        assert_eq!(
+            row("SELECT INTERVAL 2147483647 DAY, -INTERVAL 2147483647 DAY"),
+            [
+                serde_json::json!("185542587100800000000"),
+                serde_json::json!("-185542587100800000000"),
             ]
         );
     }

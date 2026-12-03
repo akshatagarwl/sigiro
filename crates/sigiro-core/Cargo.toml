@@ -12,8 +12,10 @@ publish = false
 drain3 = "0.3.0"
 itertools = "0.15.0"
 regex = "1"
+serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 tracing = "0.1"
+utoipa = "6"
 
 [lints]
 workspace = true

@@ -39,6 +39,10 @@
       url = "github:akshatagarwl/nix2container/healthcheck";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Kani, the Rust model checker (`cargo kani`, `nix build .#checks.<system>.kani`),
+    # from NixOS/nixpkgs#596902 until it merges. Its own nixpkgs: Kani needs
+    # rustc 1.100, which sigiro's nixpkgs lacks. Switch to `nixpkgs.kani` then.
+    nixpkgs-kani.url = "github:Princemachiavelli/nixpkgs/3e7d2de8207ce81cd6a6d4a8a410a4fd1860bb3e";
   };
 
   outputs =
@@ -50,6 +54,7 @@
       crane,
       rust-overlay,
       nix2container,
+      nixpkgs-kani,
     }:
     let
       inherit (nixpkgs) lib;
@@ -123,6 +128,17 @@
           };
 
           rust = pkgs.callPackage ./nix/rust.nix { inherit craneLib duckdb version; };
+          # Kani on the systems NixOS/nixpkgs#596902 was tested on.
+          kani =
+            if
+              builtins.elem system [
+                "x86_64-linux"
+                "aarch64-darwin"
+              ]
+            then
+              nixpkgs-kani.legacyPackages.${system}.kani
+            else
+              null;
           dashboard = pkgs.callPackage ./nix/dashboard.nix { inherit version; };
           docs = pkgs.callPackage ./nix/docs.nix {
             inherit version;
@@ -140,16 +156,20 @@
           # gets rustc killed when CI compiles it (#233). Start it with
           # `nix run .#dev-services`.
           services = pkgs.callPackage ./nix/dev-services.nix { };
-          devPackages = javascriptPackages ++ [
-            services.test-postgres
-            devToolchain
-            # Must equal the locked wasm-bindgen crate; build-segments-wasm.sh checks it.
-            pkgs.wasm-bindgen-cli
-            # scripts/package-native-artifact.py, which sigiro-infra's release runs.
-            pkgs.python3
-            # Structural Rust lint (sgconfig.yml).
-            pkgs.ast-grep
-          ];
+          devPackages =
+            javascriptPackages
+            ++ [
+              services.test-postgres
+              devToolchain
+              # Must equal the locked wasm-bindgen crate; build-segments-wasm.sh checks it.
+              pkgs.wasm-bindgen-cli
+              # scripts/package-native-artifact.py, which sigiro-infra's release runs.
+              pkgs.python3
+              # Structural Rust lint (sgconfig.yml).
+              pkgs.ast-grep
+            ]
+            # `cargo kani`: the proof harnesses (nix/kani-check.nix).
+            ++ lib.optional (kani != null) kani;
           devEnv = rust.targetEnv // {
             CARGO_PROFILE_DEV_INCREMENTAL = "true";
             CARGO_PROFILE_TEST_INCREMENTAL = "true";
@@ -246,6 +266,12 @@
                 wwwDeps = docs.pnpmDeps;
               };
               portable = rust.portable sigiro;
+            }
+            // lib.optionalAttrs (kani != null) {
+              kani = pkgs.callPackage ./nix/kani-check.nix {
+                inherit craneLib kani version;
+                inherit (rust) src;
+              };
               home-manager-module = pkgs.callPackage ./nix/home-manager-check.nix {
                 module = self.homeManagerModules.default;
               };

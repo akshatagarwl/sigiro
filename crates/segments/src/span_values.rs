@@ -31,9 +31,10 @@ pub const LARGE_VALUE_BYTES: usize = 1024;
 
 const DAY_US: i64 = 86_400_000_000;
 
-/// The last microsecond of the UTC day containing `timestamp_us`.
+/// The last microsecond of the UTC day containing `timestamp_us`, or
+/// `i64::MAX` when that day ends past it.
 pub fn day_end_us(timestamp_us: i64) -> i64 {
-    (timestamp_us.div_euclid(DAY_US) + 1) * DAY_US - 1
+    timestamp_us.saturating_add(DAY_US - 1 - timestamp_us.rem_euclid(DAY_US))
 }
 
 /// Hex of the first 16 bytes of the SHA-256 of a value's JSON encoding.
@@ -141,6 +142,8 @@ mod tests {
         assert_eq!(day_end_us(DAY_US - 1), DAY_US - 1);
         assert_eq!(day_end_us(DAY_US), 2 * DAY_US - 1);
         assert_eq!(day_end_us(-1), -1);
+        assert_eq!(day_end_us(i64::MAX), i64::MAX);
+        assert_eq!(day_end_us(i64::MIN), -106_751_991 * DAY_US - 1);
     }
 
     #[test]
