@@ -113,14 +113,12 @@ sigiro를 다시 시작하십시오.
 | `--edge <NAME=HOST:PORT>` | 반복 가능   | 없음   |
 | `--full-scan`             | 플래그      | 꺼짐   |
 
-엣지는 다음 순서로 확인합니다. `SIGIRO_EDGES`(쉼표로 구분한 `name=host:port`)와 `--edge`는
-그대로 사용되며, 둘 중 하나라도 있으면 탐색을 건너뜁니다. 둘 다 없으면 sigiro는
-`tailscale status --json`을 실행하고 `tag:sigiro-edge` 태그가 붙은 모든 피어를 사용합니다.
-확인된 엣지가 하나도 없으면 아무것도 없는 대상에 실행하지 않고 명령이 실패합니다.
+엣지는 `SIGIRO_EDGES`(쉼표로 구분한 `name=host:port`)와 모든 `--edge`를 그대로 사용합니다.
+탐색은 하지 않습니다. 엣지가 하나도 없으면 아무것도 없는 대상에 실행하지 않고 명령이 실패합니다.
 
 따라서 `sigiro query`는 호스팅 `sigiro.com`이나 일반 로컬 서버에서는 **동작하지 않습니다**.
-엣지는 `SIGIRO_QUERY_SURFACE=quack`으로 데이터를 제공해야 하고, `--edge`로 지정하거나
-tailnet에서 찾을 수 있어야 합니다. 호스팅 sigiro나 로컬 서버 하나에 SQL을 실행하려면
+엣지는 `SIGIRO_QUERY_SURFACE=quack`으로 데이터를 제공해야 하고, `--edge` 또는
+`SIGIRO_EDGES`로 지정해야 합니다. 호스팅 sigiro나 로컬 서버 하나에 SQL을 실행하려면
 [`sigiro mcp`](#mcp)의 `run_query` 도구를 사용하거나 SQL을 `/v1/query`로 POST하십시오.
 
 ```bash

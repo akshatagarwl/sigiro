@@ -103,12 +103,11 @@ sigiro 在内部使用官方的 Agent Auth 实现，不提供第二个用于注�
 | `--edge <NAME=HOST:PORT>` | 可重复 | 无     |
 | `--full-scan`             | 开关   | 关     |
 
-边缘节点按以下顺序解析。`SIGIRO_EDGES`（逗号分隔的 `name=host:port`）和 `--edge` 会被原样使用，
-任一项存在都会跳过发现。两者都未设置时，sigiro 会运行 `tailscale status --json`，并使用所有带
-`tag:sigiro-edge` 标签的节点。一个边缘节点都没解析到时，命令会直接失败，而不是对空目标运行。
+边缘节点就是 `SIGIRO_EDGES`（逗号分隔的 `name=host:port`）加上所有 `--edge`，原样使用，
+不做任何发现。一个边缘节点都没有时，命令会直接失败，而不是对空目标运行。
 
 因此，`sigiro query` 对托管版 `sigiro.com` 或普通的本地服务器**不起作用**。边缘节点必须以
-`SIGIRO_QUERY_SURFACE=quack` 提供数据，并且你必须用 `--edge` 指定它，或者能在 tailnet 上找到它。
+`SIGIRO_QUERY_SURFACE=quack` 提供数据，并且你必须用 `--edge` 或 `SIGIRO_EDGES` 指定它。
 要对托管版 sigiro 或单台本地服务器运行 SQL，请使用 [`sigiro mcp`](#mcp) 的 `run_query` 工具，或者把 SQL
 POST 到 `/v1/query`：
 

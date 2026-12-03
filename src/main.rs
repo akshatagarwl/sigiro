@@ -54,14 +54,13 @@ enum Command {
     /// This is a coordinator: an embedded DuckDB plans the query, pushes a
     /// per-edge partial to each resolved edge over the `quack` wire protocol
     /// (SIGIRO_QUERY_SURFACE=quack on the edge), and folds the results
-    /// (never avg-of-avgs — see `sigiro::federate`). Edges are resolved from
-    /// the tailnet (peers tagged tag:sigiro-edge) unless overridden.
+    /// (never avg-of-avgs — see `sigiro::federate`). Edges come from `--edge`
+    /// and SIGIRO_EDGES.
     Query {
         /// SQL statement to execute
         sql: String,
-        /// Edge override: name=host:port. Repeatable. Also settable via
-        /// SIGIRO_EDGES (comma-separated). When either is given, tailnet
-        /// discovery is skipped entirely.
+        /// Edge to query: name=host:port. Repeatable. Added to the edges in
+        /// SIGIRO_EDGES (comma-separated).
         #[arg(long = "edge", value_name = "NAME=HOST:PORT")]
         edge: Vec<String>,
         /// Allow a query with no WHERE bound on the timestamp column — the

@@ -532,10 +532,8 @@ pub(crate) fn quack_token() -> Result<Option<crate::quack::QuackToken>> {
         .map_err(|error| anyhow::anyhow!("invalid SIGIRO_QUACK_TOKEN: {error}"))
 }
 
-/// Federated query coordinator (`sigiro query`) edge override: comma-separated
-/// `name=host:port` entries. When set (together with any `--edge` CLI flags),
-/// used verbatim and tailnet discovery (peers tagged `tag:sigiro-edge`) is
-/// skipped entirely. Empty (the default) means: discover from the tailnet.
+/// Federated query coordinator (`sigiro query`) edges: comma-separated
+/// `name=host:port` entries, used verbatim together with any `--edge` flags.
 pub(crate) static EDGES: Envar<String> =
     Envar::on_demand("SIGIRO_EDGES", || EnvarDef::Default(String::new()));
 

@@ -117,14 +117,12 @@ Parquet に書き出し、小さなファイルをまとめます。失敗した
 | `--edge <NAME=HOST:PORT>` | 繰り返し可 | なし   |
 | `--full-scan`             | フラグ     | オフ   |
 
-エッジは次の順序で解決します。`SIGIRO_EDGES`（カンマ区切りの `name=host:port`）と `--edge` は
-そのまま使われ、どちらか一方があれば探索は行いません。どちらも設定されていない場合、sigiro は
-`tailscale status --json` を実行し、`tag:sigiro-edge` タグの付いたすべてのピアを使います。
-解決されたエッジが 0 個の場合、何もない相手に対して実行するのではなく、コマンドは失敗します。
+エッジは `SIGIRO_EDGES`（カンマ区切りの `name=host:port`）とすべての `--edge` をそのまま使います。
+探索は行いません。エッジが 0 個の場合、何もない相手に対して実行するのではなく、コマンドは失敗します。
 
 したがって `sigiro query` は、ホスト型の `sigiro.com` や通常のローカルサーバーに対しては
 **動作しません**。エッジは `SIGIRO_QUERY_SURFACE=quack` でデータを提供する必要があり、
-`--edge` で指定するか tailnet 上で見つけられる必要があります。ホスト型 sigiro や 1 台のローカル
+`--edge` または `SIGIRO_EDGES` で指定する必要があります。ホスト型 sigiro や 1 台のローカル
 サーバーに対して SQL を実行するには、[`sigiro mcp`](#mcp) の `run_query` ツールを使うか、
 SQL を `/v1/query` に POST してください。
 

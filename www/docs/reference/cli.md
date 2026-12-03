@@ -121,16 +121,14 @@ partials into one answer.
 | `--edge <NAME=HOST:PORT>` | repeatable | none    |
 | `--full-scan`             | flag       | off     |
 
-Edge resolution has this order. `SIGIRO_EDGES` (comma-separated
-`name=host:port`) and `--edge` are used verbatim, and either one skips discovery.
-With neither set, sigiro runs `tailscale status --json` and takes every peer
-tagged `tag:sigiro-edge`. With zero edges resolved, the command fails rather
-than runs against nothing.
+The edges are `SIGIRO_EDGES` (comma-separated `name=host:port`) plus every
+`--edge`, used verbatim. There is no discovery. With zero edges, the command
+fails rather than runs against nothing.
 
 Therefore `sigiro query` does **not** work against hosted `sigiro.com` or
 against a plain local server. An edge
 must serve its data with `SIGIRO_QUERY_SURFACE=quack`, and you must name it with
-`--edge` or find it on a tailnet. To run SQL against hosted sigiro or one local server,
+`--edge` or `SIGIRO_EDGES`. To run SQL against hosted sigiro or one local server,
 use the `run_query` tool of [`sigiro mcp`](#mcp), or post the SQL to `/v1/query`:
 
 ```bash

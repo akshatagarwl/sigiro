@@ -54,12 +54,10 @@ pub struct Edge {
 
 /// Resolve the edge list. `cli_edges` are `--edge name=host:port` flags.
 ///
-/// Precedence: if `SIGIRO_EDGES` (comma-separated `name=host:port`) is set,
-/// or `--edge` was passed, those are used VERBATIM and tailnet discovery is
-/// skipped entirely. Otherwise, peers tagged `tag:sigiro-edge` are
-/// discovered via the local `tailscaled` (`tailscale status --json`).
+/// The edges are `SIGIRO_EDGES` (comma-separated `name=host:port`) plus every
+/// `--edge`, used verbatim. There is no discovery.
 ///
-/// Fails loud if zero edges resolve either way — a federated query coordinator
+/// Fails loud if zero edges are given — a federated query coordinator
 /// silently running against nothing is a worse failure mode than refusing to run.
 pub(crate) fn resolve_edges(cli_edges: &[String]) -> Result<Vec<Edge>> {
     let env_edges = crate::config::EDGES
@@ -73,22 +71,16 @@ pub(crate) fn resolve_edges(cli_edges: &[String]) -> Result<Vec<Edge>> {
         .collect();
     specs.extend(cli_edges.iter().cloned());
 
-    let edges = if specs.is_empty() {
-        discover_tailnet_edges()?
-    } else {
-        specs
-            .iter()
-            .map(|s| parse_edge_spec(s))
-            .collect::<Result<Vec<_>>>()?
-    };
+    let edges = specs
+        .iter()
+        .map(|s| parse_edge_spec(s))
+        .collect::<Result<Vec<_>>>()?;
 
     anyhow::ensure!(
         !edges.is_empty(),
-        "no edges resolved for the federated query: no --edge/SIGIRO_EDGES override was \
-         given, and tailnet discovery found no peer tagged tag:sigiro-edge. Refusing to run \
-         a federated query against zero edges — pass --edge name=host:port, set SIGIRO_EDGES, \
-         or tag a tailnet peer tag:sigiro-edge. `sigiro query` only federates self-hosted \
-         edges; to query hosted sigiro.com or one local server, use `sigiro mcp` or POST \
+        "no edges given for the federated query. Refusing to run a federated query \
+         against zero edges — pass --edge name=host:port or set SIGIRO_EDGES. \
+         `sigiro query` only federates self-hosted edges; to query hosted sigiro.com or one local server, use `sigiro mcp` or POST \
          the SQL to /v1/query (see https://sigiro.com/docs/reference/cli#query)."
     );
 
@@ -145,69 +137,6 @@ fn parse_edge_spec(spec: &str) -> Result<Edge> {
         host: host.to_string(),
         port,
     })
-}
-
-/// Discover edges from the tailnet: peers (and self) tagged `tag:sigiro-edge`,
-/// using their first Tailscale IP and the configured default quack port
-/// (`SIGIRO_QUACK_PORT`, default 7777 — the coordinator has no way to know an
-/// individual edge's actual bound port, so all discovered edges are assumed
-/// to use the same default).
-fn discover_tailnet_edges() -> Result<Vec<Edge>> {
-    let output = std::process::Command::new("tailscale")
-        .args(["status", "--json"])
-        .output()
-        .context(
-            "failed to run `tailscale status --json` — is tailscale installed and running? \
-             (use --edge/SIGIRO_EDGES to bypass tailnet discovery for testing)",
-        )?;
-    anyhow::ensure!(
-        output.status.success(),
-        "`tailscale status --json` exited with {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let status: Value = serde_json::from_slice(&output.stdout)
-        .context("failed to parse `tailscale status --json` output as JSON")?;
-    let default_port = crate::config::QUACK_PORT.value()?;
-
-    let mut candidates: Vec<&Value> = Vec::new();
-    if let Some(self_node) = status.get("Self") {
-        candidates.push(self_node);
-    }
-    if let Some(peers) = status.get("Peer").and_then(Value::as_object) {
-        candidates.extend(peers.values());
-    }
-
-    let mut edges = Vec::new();
-    for node in candidates {
-        let tagged = node
-            .get("Tags")
-            .and_then(Value::as_array)
-            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("tag:sigiro-edge")));
-        if !tagged {
-            continue;
-        }
-        let host = node
-            .get("TailscaleIPs")
-            .and_then(Value::as_array)
-            .and_then(|ips| ips.first())
-            .and_then(Value::as_str)
-            .with_context(|| {
-                format!("tailnet peer tagged tag:sigiro-edge has no TailscaleIPs: {node}")
-            })?
-            .to_string();
-        let name = node
-            .get("HostName")
-            .and_then(Value::as_str)
-            .unwrap_or(&host)
-            .to_string();
-        edges.push(Edge {
-            name,
-            host,
-            port: default_port,
-        });
-    }
-    Ok(edges)
 }
 
 // ---------------------------------------------------------------------------
@@ -1169,8 +1098,7 @@ fn build_final_sql(parsed: &ParsedQuery, part_tables: &[String]) -> String {
 // Scatter / gather orchestration.
 // ---------------------------------------------------------------------------
 
-// Keep the coordinator's fanout bounded even when edge discovery returns a
-// large tailnet. These are deliberately simple process-wide limits: the
+// Keep the coordinator's fanout bounded even for a long edge list. These are deliberately simple process-wide limits: the
 // query timeout still bounds each individual edge request.
 const MAX_FEDERATED_EDGES: usize = 64;
 const MAX_IN_FLIGHT_EDGE_FETCHES: usize = 8;
