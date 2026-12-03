@@ -25,7 +25,6 @@ curl -fsSL https://sigiro.com/install | sh
 export PATH="$HOME/.local/bin:$PATH"
 
 export SIGIRO_DATA_DIR="$HOME/.local/share/sigiro-agent-debug"
-unset SIGIRO_CATALOG_URL
 unset SIGIRO_S3_BUCKET SIGIRO_S3_ENDPOINT SIGIRO_S3_REGION
 unset SIGIRO_S3_KEY_ID SIGIRO_S3_SECRET
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
@@ -33,9 +32,8 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 sigiro serve
 ```
 
-With `SIGIRO_CATALOG_URL` unset, sigiro stores telemetry in local Parquet files
-and keeps their metadata in a local DuckDB catalog. It does not use PostgreSQL or
-S3. The explicit data directory keeps this experiment separate from other local
+With the `SIGIRO_S3_*` variables unset, sigiro stores telemetry in local Parquet
+files and keeps their metadata in a local DuckDB catalog. It does not use S3. The explicit data directory keeps this experiment separate from other local
 telemetry.
 
 In another terminal, wait for readiness:

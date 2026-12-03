@@ -150,23 +150,19 @@
             pkgs.git
             pkgs.gh
           ];
-          # `dev-services` and `test-postgres` (nix/dev-services.nix). Only
-          # `test-postgres` is on the shell's PATH: `dev-services` carries RustFS,
-          # which cache.nixos.org does not always have for aarch64-linux and which
-          # gets rustc killed when CI compiles it (#233). Start it with
-          # `nix run .#dev-services`.
+          # `dev-services` (nix/dev-services.nix) is not on the shell's PATH: it
+          # carries RustFS, which cache.nixos.org does not always have for
+          # aarch64-linux and which gets rustc killed when CI compiles it (#233).
+          # Start it with `nix run .#dev-services`.
           services = pkgs.callPackage ./nix/dev-services.nix { };
           devPackages =
             javascriptPackages
             ++ [
-              services.test-postgres
               devToolchain
               # Must equal the locked wasm-bindgen crate; build-segments-wasm.sh checks it.
               pkgs.wasm-bindgen-cli
               # scripts/package-native-artifact.py, which sigiro-infra's release runs.
               pkgs.python3
-              # Structural Rust lint (sgconfig.yml).
-              pkgs.ast-grep
             ]
             # `cargo kani`: the proof harnesses (nix/kani-check.nix).
             ++ lib.optional (kani != null) kani;
@@ -240,7 +236,7 @@
             # CI's secret scan; the pre-commit hook uses the same build.
             inherit (pkgs) gitleaks;
             inherit pre-commit;
-            inherit (services) dev-services test-postgres;
+            inherit (services) dev-services;
             rust-deps = rust.binArtifacts;
             rust-workspace-deps = rust.workspaceArtifacts;
             rust-wasm-deps = rust.wasmArtifacts;
@@ -259,7 +255,6 @@
             rust.checks
             // {
               inherit sigiro pre-commit;
-              ast-grep = pkgs.callPackage ./nix/ast-grep-check.nix { };
               javascript = pkgs.callPackage ./nix/javascript-check.nix {
                 inherit version;
                 dashboardDeps = dashboard.pnpmDeps;

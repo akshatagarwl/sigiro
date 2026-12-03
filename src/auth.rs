@@ -512,14 +512,13 @@ pub enum DashboardAuthConfig {
 }
 
 impl AuthMode {
-    /// Build auth for the current storage mode.
+    /// Build auth from the environment.
     ///
-    /// Local no-catalog and quack edge deployments remain Open. Distributed
-    /// storage is hosted-only and must have a complete Better Auth resource
-    /// server configuration; there is no legacy key fallback.
+    /// A complete Better Auth resource server configuration (`SIGIRO_AUTH_*`)
+    /// is what makes this a hosted node, and hosted nodes require JWTs. Self-
+    /// hosted and quack edge deployments are Open.
     pub async fn from_runtime_config(
         query_surface: crate::config::QuerySurface,
-        storage_mode: &crate::storage::StorageMode,
         ingest_keys: crate::ingest_keys::IngestKeys,
     ) -> anyhow::Result<Self> {
         if query_surface == crate::config::QuerySurface::Quack {
@@ -534,7 +533,6 @@ impl AuthMode {
                 ingest_keys,
             });
         }
-        ensure_open_mode_allowed(storage_mode)?;
         tracing::warn!(
             "sigiro running in OPEN auth mode — no per-request authentication; protect the network perimeter"
         );
@@ -660,14 +658,6 @@ async fn authenticate_ingest_key(
         scopes: HashSet::from([TELEMETRY_INGEST_SCOPE.to_owned()]),
         kind: CredentialKind::IngestKey,
     })
-}
-
-fn ensure_open_mode_allowed(storage_mode: &crate::storage::StorageMode) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !storage_mode.is_distributed(),
-        "distributed/PostgreSQL storage requires SIGIRO_AUTH_ISSUER, SIGIRO_AUTH_AUDIENCE, and SIGIRO_AUTH_JWKS_URL"
-    );
-    Ok(())
 }
 
 /// Extract bearer token from Authorization header.

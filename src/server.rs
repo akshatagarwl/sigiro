@@ -210,7 +210,7 @@ pub(crate) fn rate_limit_error_response(
 
 pub struct AppState {
     pub pool: Arc<ProjectPool>,
-    /// Local SQLite or hosted PostgreSQL control state.
+    /// SQLite control state.
     pub admin_conn: Arc<Mutex<admin::AdminConnection>>,
     pub alerts: crate::alerts::AlertStore,
     pub http_client: reqwest::Client,
@@ -673,9 +673,7 @@ pub async fn run_servers(
 
     let query_surface = crate::config::query_surface()?;
     let ingest_keys = crate::ingest_keys::IngestKeys::new(alerts.admin_connection());
-    let auth_mode =
-        crate::auth::AuthMode::from_runtime_config(query_surface, pool.storage_mode(), ingest_keys)
-            .await?;
+    let auth_mode = crate::auth::AuthMode::from_runtime_config(query_surface, ingest_keys).await?;
 
     // The bind address enforced for EVERY listener (HTTP, OTLP-HTTP, gRPC, and
     // quack itself) when this node is a quack edge — resolved once here so
@@ -805,8 +803,8 @@ pub async fn run_servers(
     // lock — see crate::quack module docs). `query_surface == None` (the
     // default) changes nothing: no extension load, no server, no new port.
     //
-    // Serving over an S3-backed distributed "default" project (SIGIRO_CATALOG_URL
-    // set + SIGIRO_S3_BUCKET set) is supported here with NO extra guard: the
+    // Serving over an S3-backed "default" project (SIGIRO_S3_BUCKET set) is
+    // supported here with NO extra guard: the
     // filesystem lockdown (`pool::lock_filesystem`) is what's skipped in that
     // mode, not the security boundary — the gatekeeper policy
     // (`crate::query_policy`) IS the boundary, in every storage mode, and does
@@ -2180,10 +2178,8 @@ async fn admin_status(
     _path: AdminStatusPath,
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<Json<AdminStatusResponse>> {
-    // The hosted admin client is the sync `postgres` client, whose internal
-    // block_on aborts the process when reached from a runtime thread. Take the
-    // lock inside spawn_blocking so both the wait and the query stay off the
-    // async worker.
+    // Take the lock inside spawn_blocking so both the wait and the SQLite
+    // query stay off the async worker.
     let admin_conn = Arc::clone(&state.admin_conn);
     let mut map = tokio::task::spawn_blocking(move || {
         let mut guard = admin_conn.lock();

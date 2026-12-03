@@ -197,8 +197,8 @@ impl IngestKeys {
         F: FnOnce(&mut AdminConnection) -> Result<T> + Send + 'static,
         T: Send + 'static,
     {
-        // The hosted connection is the sync `postgres` client, which must not
-        // run on a runtime thread (see `admin::with_admin_blocking`).
+        // SQLite blocks on disk I/O; keep it off the runtime threads (see
+        // `admin::with_admin_blocking`).
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || f(&mut conn.lock()))
             .await
@@ -320,19 +320,11 @@ impl IngestKeys {
 }
 
 fn count_active(conn: &mut AdminConnection, project: &str) -> Result<usize> {
-    let count: i64 = match conn {
-        AdminConnection::Local(conn) => conn.query_row(
-            "SELECT count(*) FROM ingest_keys WHERE project_id = ?1 AND revoked_at_us IS NULL",
-            [project],
-            |row| row.get(0),
-        )?,
-        AdminConnection::Hosted(client) => client
-            .query_one(
-                "SELECT count(*) FROM sigiro_admin.ingest_keys WHERE project_id = $1 AND revoked_at_us IS NULL",
-                &[&project],
-            )?
-            .get(0),
-    };
+    let count: i64 = conn.query_row(
+        "SELECT count(*) FROM ingest_keys WHERE project_id = ?1 AND revoked_at_us IS NULL",
+        [project],
+        |row| row.get(0),
+    )?;
     Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
@@ -344,78 +336,39 @@ fn insert(conn: &mut AdminConnection, project: &str, row: &KeyRow, hash: &str) -
         created_at_us,
         ..
     } = row;
-    match conn {
-        AdminConnection::Local(conn) => {
-            conn.execute(
-                "INSERT INTO ingest_keys (key_id, project_id, name, key_hash, created_by, created_at_us)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![id, project, name, hash, created_by, created_at_us],
-            )?;
-        }
-        AdminConnection::Hosted(client) => {
-            client.execute(
-                "INSERT INTO sigiro_admin.ingest_keys (key_id, project_id, name, key_hash, created_by, created_at_us)
-                 VALUES ($1, $2, $3, $4, $5, $6)",
-                &[&id, &project, &name, &hash, &created_by, &created_at_us],
-            )?;
-        }
-    }
+    conn.execute(
+        "INSERT INTO ingest_keys (key_id, project_id, name, key_hash, created_by, created_at_us)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![id, project, name, hash, created_by, created_at_us],
+    )?;
     Ok(())
 }
 
 fn list(conn: &mut AdminConnection, project: &str) -> Result<Vec<KeyRow>> {
     const COLUMNS: &str = "key_id, name, created_by, created_at_us, last_used_at_us, revoked_at_us";
-    match conn {
-        AdminConnection::Local(conn) => {
-            let mut statement = conn.prepare(&format!(
-                "SELECT {COLUMNS} FROM ingest_keys WHERE project_id = ?1 ORDER BY created_at_us DESC, key_id"
-            ))?;
-            let rows = statement.query_map([project], |row| {
-                Ok(KeyRow {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    created_by: row.get(2)?,
-                    created_at_us: row.get(3)?,
-                    last_used_at_us: row.get(4)?,
-                    revoked_at_us: row.get(5)?,
-                })
-            })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-                .context("failed to read ingest keys")
-        }
-        AdminConnection::Hosted(client) => Ok(client
-            .query(
-                &format!(
-                    "SELECT {COLUMNS} FROM sigiro_admin.ingest_keys WHERE project_id = $1 ORDER BY created_at_us DESC, key_id"
-                ),
-                &[&project],
-            )?
-            .into_iter()
-            .map(|row| KeyRow {
-                id: row.get(0),
-                name: row.get(1),
-                created_by: row.get(2),
-                created_at_us: row.get(3),
-                last_used_at_us: row.get(4),
-                revoked_at_us: row.get(5),
-            })
-            .collect()),
-    }
+    let mut statement = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM ingest_keys WHERE project_id = ?1 ORDER BY created_at_us DESC, key_id"
+    ))?;
+    let rows = statement.query_map([project], |row| {
+        Ok(KeyRow {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            created_by: row.get(2)?,
+            created_at_us: row.get(3)?,
+            last_used_at_us: row.get(4)?,
+            revoked_at_us: row.get(5)?,
+        })
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .context("failed to read ingest keys")
 }
 
 fn revoke(conn: &mut AdminConnection, project: &str, id: &str, now_us: i64) -> Result<bool> {
-    let changed = match conn {
-        AdminConnection::Local(conn) => conn.execute(
-            "UPDATE ingest_keys SET revoked_at_us = COALESCE(revoked_at_us, ?3)
-             WHERE project_id = ?1 AND key_id = ?2",
-            rusqlite::params![project, id, now_us],
-        )? as u64,
-        AdminConnection::Hosted(client) => client.execute(
-            "UPDATE sigiro_admin.ingest_keys SET revoked_at_us = COALESCE(revoked_at_us, $3)
-             WHERE project_id = $1 AND key_id = $2",
-            &[&project, &id, &now_us],
-        )?,
-    };
+    let changed = conn.execute(
+        "UPDATE ingest_keys SET revoked_at_us = COALESCE(revoked_at_us, ?3)
+         WHERE project_id = ?1 AND key_id = ?2",
+        rusqlite::params![project, id, now_us],
+    )?;
     Ok(changed > 0)
 }
 
@@ -423,38 +376,20 @@ type Lookup = Option<(String, String, Option<i64>)>;
 
 fn lookup(conn: &mut AdminConnection, id: &str) -> Result<Lookup> {
     use rusqlite::OptionalExtension;
-    Ok(match conn {
-        AdminConnection::Local(conn) => conn
-            .query_row(
-                "SELECT project_id, key_hash, revoked_at_us FROM ingest_keys WHERE key_id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?,
-        AdminConnection::Hosted(client) => client
-            .query_opt(
-                "SELECT project_id, key_hash, revoked_at_us FROM sigiro_admin.ingest_keys WHERE key_id = $1",
-                &[&id],
-            )?
-            .map(|row| (row.get(0), row.get(1), row.get(2))),
-    })
+    Ok(conn
+        .query_row(
+            "SELECT project_id, key_hash, revoked_at_us FROM ingest_keys WHERE key_id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
 }
 
 fn touch(conn: &mut AdminConnection, id: &str, now_us: i64) -> Result<()> {
-    match conn {
-        AdminConnection::Local(conn) => {
-            conn.execute(
-                "UPDATE ingest_keys SET last_used_at_us = ?2 WHERE key_id = ?1",
-                rusqlite::params![id, now_us],
-            )?;
-        }
-        AdminConnection::Hosted(client) => {
-            client.execute(
-                "UPDATE sigiro_admin.ingest_keys SET last_used_at_us = $2 WHERE key_id = $1",
-                &[&id, &now_us],
-            )?;
-        }
-    }
+    conn.execute(
+        "UPDATE ingest_keys SET last_used_at_us = ?2 WHERE key_id = ?1",
+        rusqlite::params![id, now_us],
+    )?;
     Ok(())
 }
 
@@ -469,15 +404,6 @@ pub(crate) const SQLITE_TABLES: &[DeclaredTable] = &[DeclaredTable {
         created_at_us INTEGER NOT NULL,
         last_used_at_us INTEGER,
         revoked_at_us INTEGER)",
-    indexes: &["CREATE INDEX ingest_keys_project ON {table} (project_id, created_at_us)"],
-}];
-
-pub(crate) const POSTGRES_TABLES: &[DeclaredTable] = &[DeclaredTable {
-    name: "ingest_keys",
-    create: "CREATE TABLE {table} (
-        key_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL,
-        key_hash TEXT NOT NULL, created_by TEXT NOT NULL, created_at_us BIGINT NOT NULL,
-        last_used_at_us BIGINT, revoked_at_us BIGINT)",
     indexes: &["CREATE INDEX ingest_keys_project ON {table} (project_id, created_at_us)"],
 }];
 
@@ -521,10 +447,7 @@ mod tests {
         let created = keys.create(&tenant("acme"), "k", "user-1").await.unwrap();
         let secret = created.key.rsplit('_').next().unwrap().to_owned();
         let stored: Vec<String> = {
-            let mut conn = keys.conn.lock();
-            let AdminConnection::Local(conn) = &mut *conn else {
-                unreachable!()
-            };
+            let conn = keys.conn.lock();
             let mut statement = conn.prepare("SELECT * FROM ingest_keys").unwrap();
             let width = statement.column_count();
             statement

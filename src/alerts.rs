@@ -123,8 +123,8 @@ struct AlertRow {
 
 /// Lifecycle of one alert fingerprint. "No row yet" is `Option::None`.
 ///
-/// Every transition lives in [`step`]; SQLite and PostgreSQL only load and
-/// save this value, so the two backends cannot disagree about the rules.
+/// Every transition lives in [`step`]; storage only loads and saves this
+/// value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AlertState {
     /// A recover arrived before any fire it could close. OTLP batches from
@@ -358,7 +358,7 @@ pub(crate) fn step(state: Option<AlertState>, input: AlertInput) -> AlertStep {
 }
 
 /// The storage a backend must offer the alert machine. Implemented by a
-/// SQLite and a PostgreSQL transaction; neither holds any transition logic.
+/// SQLite transaction, which holds no transition logic.
 trait AlertPersistence {
     /// Record the occurrence; `false` means it was already seen (dedupe).
     fn record_occurrence(&mut self, event: &AlertEvent, fingerprint: &str) -> Result<bool>;
@@ -472,68 +472,6 @@ impl AlertPersistence for rusqlite::Transaction<'_> {
     }
 }
 
-impl AlertPersistence for postgres::Transaction<'_> {
-    fn record_occurrence(&mut self, event: &AlertEvent, fingerprint: &str) -> Result<bool> {
-        let inserted = self.execute(
-            "INSERT INTO sigiro_admin.alert_occurrences (project_id, occurrence_key, fingerprint, observed_at_us) VALUES ($1, $2, $3, $4) ON CONFLICT (project_id, occurrence_key) DO NOTHING",
-            &[&event.project_id, &occurrence_key(event), &fingerprint, &event.timestamp_us],
-        )?;
-        Ok(inserted == 1)
-    }
-
-    fn load(&mut self, project_id: &str, fingerprint: &str) -> Result<Option<AlertState>> {
-        self.query_opt(
-            "SELECT status, starts_at_us, ends_at_us, occurrence_count, recovered_ahead_us FROM sigiro_admin.alert_instances WHERE project_id = $1 AND fingerprint = $2",
-            &[&project_id, &fingerprint],
-        )
-        .context("failed to read alert state")?
-        .map(|row| AlertState::decode(row.get::<_, &str>(0), row.get(1), row.get(2), row.get(3), row.get(4)))
-        .transpose()
-    }
-
-    fn save(&mut self, event: &AlertEvent, fingerprint: &str, state: AlertState) -> Result<()> {
-        let (starts_at_us, ends_at_us) = state.bounds();
-        let count =
-            i64::try_from(state.occurrence_count()).context("alert occurrence count overflow")?;
-        self.execute(
-            "INSERT INTO sigiro_admin.alert_instances (project_id, fingerprint, rule_id, status, service_name, container_name, starts_at_us, ends_at_us, occurrence_count, updated_at_us, recovered_ahead_us)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-             ON CONFLICT (project_id, fingerprint) DO UPDATE SET status = excluded.status, service_name = excluded.service_name,
-               container_name = excluded.container_name, starts_at_us = excluded.starts_at_us, ends_at_us = excluded.ends_at_us,
-               occurrence_count = excluded.occurrence_count, updated_at_us = excluded.updated_at_us,
-               recovered_ahead_us = excluded.recovered_ahead_us",
-            &[
-                &event.project_id,
-                &fingerprint,
-                &OOM_RULE_ID,
-                &state.status(),
-                &event.service_name,
-                &event.container_name,
-                &starts_at_us,
-                &ends_at_us,
-                &count,
-                &event.timestamp_us,
-                &state.recovered_ahead_us(),
-            ],
-        )?;
-        Ok(())
-    }
-
-    fn enqueue(
-        &mut self,
-        event: &AlertEvent,
-        fingerprint: &str,
-        transition: &str,
-        payload: &str,
-    ) -> Result<()> {
-        self.execute(
-            "INSERT INTO sigiro_admin.alert_outbox (project_id, fingerprint, transition, payload_json, next_attempt_at_us, enqueued_at_us) VALUES ($1, $2, $3, $4, $5, $5)",
-            &[&event.project_id, &fingerprint, &transition, &payload, &now_us()],
-        )?;
-        Ok(())
-    }
-}
-
 impl AlertStore {
     pub fn new(conn: Arc<Mutex<AdminConnection>>) -> Result<Self> {
         Ok(Self {
@@ -555,10 +493,7 @@ impl AlertStore {
     }
 
     pub(crate) fn process_events(&self, events: &[AlertEvent]) -> Result<ProcessResult> {
-        match &mut *self.conn.lock() {
-            AdminConnection::Local(conn) => process_events_sqlite(conn, events),
-            AdminConnection::Hosted(client) => process_events_postgres(client, events),
-        }
+        process_events_sqlite(&mut self.conn.lock(), events)
     }
 
     pub(crate) fn list(
@@ -566,40 +501,23 @@ impl AlertStore {
         project_id: &str,
         status: Option<&str>,
     ) -> Result<Vec<AlertInstance>> {
-        match &mut *self.conn.lock() {
-            AdminConnection::Local(conn) => list_sqlite(conn, project_id, status),
-            AdminConnection::Hosted(client) => list_postgres(client, project_id, status),
-        }
+        list_sqlite(&self.conn.lock(), project_id, status)
     }
 
     pub(crate) fn next_due(&self, now_us: i64) -> Result<Option<PendingNotification>> {
-        match &mut *self.conn.lock() {
-            AdminConnection::Local(conn) => conn.query_row(
-                "SELECT id, payload_json FROM alert_outbox WHERE sent_at_us IS NULL AND dead_at_us IS NULL AND next_attempt_at_us <= ?1 ORDER BY id LIMIT 1",
-                [now_us],
-                |row| Ok(PendingNotification { id: row.get(0)?, payload: row.get(1)? }),
-            ).optional().context("failed to read alert outbox"),
-            AdminConnection::Hosted(client) => Ok(client.query_opt(
-                "SELECT id, payload_json FROM sigiro_admin.alert_outbox WHERE sent_at_us IS NULL AND dead_at_us IS NULL AND next_attempt_at_us <= $1 ORDER BY id LIMIT 1",
-                &[&now_us],
-            ).context("failed to read alert outbox")?.map(|row| PendingNotification {
-                id: row.get(0), payload: row.get(1),
-            })),
-        }
+        self.conn.lock().query_row(
+            "SELECT id, payload_json FROM alert_outbox WHERE sent_at_us IS NULL AND dead_at_us IS NULL AND next_attempt_at_us <= ?1 ORDER BY id LIMIT 1",
+            [now_us],
+            |row| Ok(PendingNotification { id: row.get(0)?, payload: row.get(1)? }),
+        ).optional().context("failed to read alert outbox")
     }
 
     pub(crate) fn mark_sent(&self, id: i64, sent_at_us: i64) -> Result<()> {
         let mut conn = self.conn.lock();
-        let changed = match &mut *conn {
-            AdminConnection::Local(conn) => conn.execute(
-                "UPDATE alert_outbox SET sent_at_us = ?2, last_error = NULL WHERE id = ?1 AND sent_at_us IS NULL AND dead_at_us IS NULL",
-                params![id, sent_at_us],
-            )? as u64,
-            AdminConnection::Hosted(client) => client.execute(
-                "UPDATE sigiro_admin.alert_outbox SET sent_at_us = $2, last_error = NULL WHERE id = $1 AND sent_at_us IS NULL AND dead_at_us IS NULL",
-                &[&id, &sent_at_us],
-            )?,
-        };
+        let changed = conn.execute(
+            "UPDATE alert_outbox SET sent_at_us = ?2, last_error = NULL WHERE id = ?1 AND sent_at_us IS NULL AND dead_at_us IS NULL",
+            params![id, sent_at_us],
+        )? as u64;
         ensure_was_queued(&mut conn, id, changed)
     }
 
@@ -612,35 +530,21 @@ impl AlertStore {
         outcome: DeliveryOutcome,
     ) -> Result<DeliveryStep> {
         let mut conn = self.conn.lock();
-        let attempts: i32 = match &mut *conn {
-            AdminConnection::Local(conn) => conn.query_row(
-                "SELECT attempts FROM alert_outbox WHERE id = ?1",
-                [id],
-                |row| row.get(0),
-            )?,
-            AdminConnection::Hosted(client) => client
-                .query_one(
-                    "SELECT attempts FROM sigiro_admin.alert_outbox WHERE id = $1",
-                    &[&id],
-                )?
-                .get(0),
-        };
+        let attempts: i32 = conn.query_row(
+            "SELECT attempts FROM alert_outbox WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
         let step = delivery_step(attempts, outcome, now_us);
         let (next_attempt_at_us, dead_at_us) = match step {
             DeliveryStep::Retry { next_attempt_at_us } => (next_attempt_at_us, None),
             DeliveryStep::Dead => (now_us, Some(now_us)),
         };
         let error = outcome.error_class();
-        let changed = match &mut *conn {
-            AdminConnection::Local(conn) => conn.execute(
-                "UPDATE alert_outbox SET attempts = attempts + 1, next_attempt_at_us = ?2, dead_at_us = ?3, last_error = ?4 WHERE id = ?1 AND sent_at_us IS NULL AND dead_at_us IS NULL",
-                params![id, next_attempt_at_us, dead_at_us, error],
-            )? as u64,
-            AdminConnection::Hosted(client) => client.execute(
-                "UPDATE sigiro_admin.alert_outbox SET attempts = attempts + 1, next_attempt_at_us = $2, dead_at_us = $3, last_error = $4 WHERE id = $1 AND sent_at_us IS NULL AND dead_at_us IS NULL",
-                &[&id, &next_attempt_at_us, &dead_at_us, &error],
-            )?,
-        };
+        let changed = conn.execute(
+            "UPDATE alert_outbox SET attempts = attempts + 1, next_attempt_at_us = ?2, dead_at_us = ?3, last_error = ?4 WHERE id = ?1 AND sent_at_us IS NULL AND dead_at_us IS NULL",
+            params![id, next_attempt_at_us, dead_at_us, error],
+        )? as u64;
         ensure_was_queued(&mut conn, id, changed)?;
         Ok(step)
     }
@@ -648,47 +552,26 @@ impl AlertStore {
     /// Put every `Dead` row of a project back in the queue, due now, with a
     /// fresh attempt budget. Returns how many rows were replayed.
     pub(crate) fn replay_dead(&self, project_id: &str, now_us: i64) -> Result<u64> {
-        Ok(match &mut *self.conn.lock() {
-            AdminConnection::Local(conn) => conn.execute(
-                "UPDATE alert_outbox SET dead_at_us = NULL, attempts = 0, next_attempt_at_us = ?2 WHERE project_id = ?1 AND dead_at_us IS NOT NULL AND sent_at_us IS NULL",
-                params![project_id, now_us],
-            )? as u64,
-            AdminConnection::Hosted(client) => client.execute(
-                "UPDATE sigiro_admin.alert_outbox SET dead_at_us = NULL, attempts = 0, next_attempt_at_us = $2 WHERE project_id = $1 AND dead_at_us IS NOT NULL AND sent_at_us IS NULL",
-                &[&project_id, &now_us],
-            )?,
-        })
+        Ok(self.conn.lock().execute(
+            "UPDATE alert_outbox SET dead_at_us = NULL, attempts = 0, next_attempt_at_us = ?2 WHERE project_id = ?1 AND dead_at_us IS NOT NULL AND sent_at_us IS NULL",
+            params![project_id, now_us],
+        )? as u64)
     }
 
     /// Queue depth and dead count, for one project or (None) every project.
     pub(crate) fn delivery_summary(&self, project_id: Option<&str>) -> Result<DeliverySummary> {
         let (queued, dead, oldest, last_error): (i64, i64, Option<i64>, Option<String>) =
-            match &mut *self.conn.lock() {
-                AdminConnection::Local(conn) => conn.query_row(
-                    "SELECT
-                       count(*) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NULL),
-                       count(*) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NOT NULL),
-                       min(enqueued_at_us) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NULL),
-                       (SELECT last_error FROM alert_outbox d WHERE d.dead_at_us IS NOT NULL AND d.sent_at_us IS NULL
-                          AND (?1 IS NULL OR d.project_id = ?1) ORDER BY d.dead_at_us DESC LIMIT 1)
-                     FROM alert_outbox WHERE ?1 IS NULL OR project_id = ?1",
-                    [project_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )?,
-                AdminConnection::Hosted(client) => {
-                    let row = client.query_one(
-                        "SELECT
-                           count(*) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NULL),
-                           count(*) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NOT NULL),
-                           min(enqueued_at_us) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NULL),
-                           (SELECT last_error FROM sigiro_admin.alert_outbox d WHERE d.dead_at_us IS NOT NULL AND d.sent_at_us IS NULL
-                              AND ($1::TEXT IS NULL OR d.project_id = $1) ORDER BY d.dead_at_us DESC LIMIT 1)
-                         FROM sigiro_admin.alert_outbox WHERE $1::TEXT IS NULL OR project_id = $1",
-                        &[&project_id],
-                    )?;
-                    (row.get(0), row.get(1), row.get(2), row.get(3))
-                }
-            };
+            self.conn.lock().query_row(
+                "SELECT
+                   count(*) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NULL),
+                   count(*) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NOT NULL),
+                   min(enqueued_at_us) FILTER (WHERE sent_at_us IS NULL AND dead_at_us IS NULL),
+                   (SELECT last_error FROM alert_outbox d WHERE d.dead_at_us IS NOT NULL AND d.sent_at_us IS NULL
+                      AND (?1 IS NULL OR d.project_id = ?1) ORDER BY d.dead_at_us DESC LIMIT 1)
+                 FROM alert_outbox WHERE ?1 IS NULL OR project_id = ?1",
+                [project_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
         Ok(DeliverySummary {
             queued: u64::try_from(queued).unwrap_or(0),
             dead: u64::try_from(dead).unwrap_or(0),
@@ -748,21 +631,13 @@ pub struct DeliverySummary {
 }
 
 fn outbox_state(conn: &mut AdminConnection, id: i64) -> Result<Option<OutboxState>> {
-    let columns: Option<(Option<i64>, Option<i64>)> = match conn {
-        AdminConnection::Local(conn) => conn
-            .query_row(
-                "SELECT sent_at_us, dead_at_us FROM alert_outbox WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?,
-        AdminConnection::Hosted(client) => client
-            .query_opt(
-                "SELECT sent_at_us, dead_at_us FROM sigiro_admin.alert_outbox WHERE id = $1",
-                &[&id],
-            )?
-            .map(|row| (row.get(0), row.get(1))),
-    };
+    let columns: Option<(Option<i64>, Option<i64>)> = conn
+        .query_row(
+            "SELECT sent_at_us, dead_at_us FROM alert_outbox WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
     Ok(columns.map(|(sent, dead)| OutboxState::of(sent, dead)))
 }
 
@@ -782,18 +657,6 @@ fn process_events_sqlite(
     events: &[AlertEvent],
 ) -> Result<ProcessResult> {
     let mut tx = conn
-        .transaction()
-        .context("failed to start alert transaction")?;
-    let result = apply_events(&mut tx, events)?;
-    tx.commit().context("failed to commit alert transaction")?;
-    Ok(result)
-}
-
-fn process_events_postgres(
-    client: &mut postgres::Client,
-    events: &[AlertEvent],
-) -> Result<ProcessResult> {
-    let mut tx = client
         .transaction()
         .context("failed to start alert transaction")?;
     let result = apply_events(&mut tx, events)?;
@@ -876,31 +739,6 @@ fn list_sqlite(
     .collect()
 }
 
-fn list_postgres(
-    client: &mut postgres::Client,
-    project_id: &str,
-    status: Option<&str>,
-) -> Result<Vec<AlertInstance>> {
-    let rows = match status {
-        Some(status) => client.query("SELECT fingerprint, rule_id, status, service_name, container_name, starts_at_us, ends_at_us, occurrence_count FROM sigiro_admin.alert_instances WHERE project_id = $1 AND status = $2 ORDER BY updated_at_us DESC", &[&project_id, &status])?,
-        None => client.query("SELECT fingerprint, rule_id, status, service_name, container_name, starts_at_us, ends_at_us, occurrence_count FROM sigiro_admin.alert_instances WHERE project_id = $1 AND status IN ('firing', 'resolved') ORDER BY updated_at_us DESC", &[&project_id])?,
-    };
-    rows.into_iter()
-        .map(|row| {
-            alert_instance(AlertRow {
-                fingerprint: row.get(0),
-                rule_id: row.get(1),
-                status: row.get(2),
-                service_name: row.get(3),
-                container_name: row.get(4),
-                starts_at_us: row.get(5),
-                ends_at_us: row.get(6),
-                occurrence_count: row.get(7),
-            })
-        })
-        .collect()
-}
-
 /// Deliver persisted notifications. A crash after HTTP success and before
 /// `mark_sent` can repeat a request, so receivers must deduplicate by fingerprint.
 pub async fn run_delivery(store: AlertStore, config: DeliveryConfig) {
@@ -921,9 +759,8 @@ pub async fn run_delivery(store: AlertStore, config: DeliveryConfig) {
         interval.tick().await;
         let mut attempted = 0;
         loop {
-            // Every AlertStore call below reaches the sync postgres client,
-            // whose internal block_on ABORTS the process from a runtime thread.
-            // This loop is async, so each call moves to a blocking thread.
+            // Every AlertStore call below blocks on SQLite. This loop is
+            // async, so each call moves to a blocking thread.
             let due = spawn_blocking_store(&store, |store| store.next_due(now_us())).await;
             let notification = match due {
                 Ok(Some(notification)) => notification,
@@ -1051,34 +888,6 @@ pub(crate) const SQLITE_TABLES: &[DeclaredTable] = &[
         indexes: &[
             "CREATE INDEX alert_outbox_due ON {table} (sent_at_us, dead_at_us, next_attempt_at_us, id)",
         ],
-    },
-];
-
-pub(crate) const POSTGRES_TABLES: &[DeclaredTable] = &[
-    DeclaredTable {
-        name: "alert_instances",
-        create: "CREATE TABLE {table} (
-            project_id TEXT NOT NULL, fingerprint TEXT NOT NULL, rule_id TEXT NOT NULL,
-            status TEXT NOT NULL, service_name TEXT NOT NULL, container_name TEXT NOT NULL,
-            starts_at_us BIGINT NOT NULL, ends_at_us BIGINT, occurrence_count BIGINT NOT NULL,
-            updated_at_us BIGINT NOT NULL, recovered_ahead_us BIGINT, PRIMARY KEY (project_id, fingerprint))",
-        indexes: &["CREATE INDEX alert_instances_project_status ON {table} (project_id, status, updated_at_us)"],
-    },
-    DeclaredTable {
-        name: "alert_occurrences",
-        create: "CREATE TABLE {table} (
-            project_id TEXT NOT NULL, occurrence_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
-            observed_at_us BIGINT NOT NULL, PRIMARY KEY (project_id, occurrence_key))",
-        indexes: &[],
-    },
-    DeclaredTable {
-        name: "alert_outbox",
-        create: "CREATE TABLE {table} (
-            id BIGSERIAL PRIMARY KEY, project_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-            transition TEXT NOT NULL, payload_json TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-            next_attempt_at_us BIGINT NOT NULL, sent_at_us BIGINT, last_error TEXT,
-            dead_at_us BIGINT, enqueued_at_us BIGINT)",
-        indexes: &["CREATE INDEX alert_outbox_due ON {table} (sent_at_us, dead_at_us, next_attempt_at_us, id)"],
     },
 ];
 
@@ -1502,30 +1311,8 @@ mod tests {
     pub(super) fn local_store() -> (tempfile::TempDir, AlertStore) {
         let dir = tempfile::tempdir().unwrap();
         let path = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
-        let conn = crate::admin::open_local_admin_db(&path).unwrap();
+        let conn = crate::admin::open_admin_db(&path).unwrap();
         (dir, AlertStore::new(Arc::new(Mutex::new(conn))).unwrap())
-    }
-
-    /// A store on the PostgreSQL named by `SIGIRO_TEST_POSTGRES_URL`
-    /// (`nix develop -c test-postgres` starts one), with a fresh admin schema.
-    pub(super) fn postgres_store() -> Option<AlertStore> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "selects an external test database, not application configuration"
-        )]
-        let url = std::env::var("SIGIRO_TEST_POSTGRES_URL").ok()?;
-        crate::admin::connect_postgres(&url)
-            .unwrap()
-            .batch_execute("DROP SCHEMA IF EXISTS sigiro_admin CASCADE")
-            .unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let conn = runtime
-            .block_on(crate::admin::open_hosted_admin_db(&url))
-            .unwrap();
-        drop(runtime);
-        Some(AlertStore::new(Arc::new(Mutex::new(conn))).unwrap())
     }
 
     pub(super) fn oom(project: &str, name: &str, at_us: i64) -> AlertEvent {
@@ -1706,17 +1493,6 @@ mod tests {
     fn sqlite_backend_runs_every_scenario() {
         for (name, scenario) in SCENARIOS {
             let (_dir, store) = local_store();
-            scenario(&store, name);
-        }
-    }
-
-    #[test]
-    fn postgres_backend_runs_every_scenario() {
-        for (name, scenario) in SCENARIOS {
-            let Some(store) = postgres_store() else {
-                eprintln!("skipped: set SIGIRO_TEST_POSTGRES_URL (nix develop -c test-postgres)");
-                return;
-            };
             scenario(&store, name);
         }
     }

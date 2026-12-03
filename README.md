@@ -159,8 +159,8 @@ Data is kept for 7 days. Set `SIGIRO_RETENTION_DAYS=0` to keep it all.
 For long-term retention, store the Parquet files in S3 or an S3-compatible bucket
 instead of on local disk. Set `SIGIRO_S3_BUCKET`, `SIGIRO_S3_REGION`,
 `SIGIRO_S3_ENDPOINT`, and credentials (`SIGIRO_S3_KEY_ID`/`SIGIRO_S3_SECRET`, or
-the standard `AWS_*` variables). S3 storage also needs a PostgreSQL catalog via
-`SIGIRO_CATALOG_URL`.
+the standard `AWS_*` variables). Each project's catalog stays a local DuckDB
+file; only the Parquet files move to the bucket.
 
 ## Look at it
 

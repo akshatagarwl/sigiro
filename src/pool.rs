@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Per-project DuckDB connection pool.
 /// Each project gets its own DuckLake catalog + Parquet directory for data isolation.
@@ -19,7 +19,7 @@ pub struct ProjectPool {
     max_connections: usize,
     /// Storage mode, resolved ONCE at boot and threaded in here so the pool's
     /// per-project dir selection and DuckLake attach never re-derive it from
-    /// `storage::load_config()`.
+    /// the environment.
     storage_mode: crate::storage::StorageMode,
     /// Single-flight gate for expensive DuckLake project attachment. Callers
     /// waiting here are always already on a blocking worker or startup thread.
@@ -304,7 +304,7 @@ impl ProjectPool {
             initialized: &self.initialized,
         };
 
-        let project_dir = if self.storage_mode.is_distributed() {
+        let project_dir = if self.storage_mode.is_hosted() {
             crate::storage::tenant_data_dir(&self.data_dir, project_id)?
         } else {
             self.data_dir.join(project_id)
@@ -445,8 +445,8 @@ impl ProjectPool {
     /// ingests continuously and is therefore always pooled.
     ///
     /// The durable source is the per-project directory on disk, which both
-    /// storage modes create and neither removes: `<data_dir>/tenants/<id>` when
-    /// distributed, `<data_dir>/<id>` otherwise. Verified against production,
+    /// layouts create and neither removes: `<data_dir>/tenants/<id>` when
+    /// hosted, `<data_dir>/<id>` otherwise. Verified against production,
     /// where the hosted volume holds a `tenants/` entry per tenant even though
     /// its Parquet lives in S3.
     ///
@@ -458,7 +458,7 @@ impl ProjectPool {
     /// worse.
     pub fn known_project_ids(&self) -> Vec<String> {
         let mut ids = self.project_ids();
-        let root = if self.storage_mode.is_distributed() {
+        let root = if self.storage_mode.is_hosted() {
             self.data_dir.join("tenants")
         } else {
             self.data_dir.clone()
@@ -507,17 +507,8 @@ impl ProjectPool {
     }
 
     /// Shared setup for a fresh in-memory DuckDB connection: set the
-    /// extension cache, cap memory/threads, attach DuckLake (PostgreSQL or
-    /// local file), and create the sigiro tables. Used by per-project
-    /// connections.
-    ///
-    /// The attach is retried up to `ATTACH_ATTEMPTS` times with
-    /// `ATTACH_BACKOFF` between attempts. This handles the cold-start race
-    /// where any node with a PostgreSQL catalog comes up before Postgres
-    /// is ready to accept connections — the first attempt fails with
-    /// "Connection refused" or "the database system is starting up", and
-    /// a later attempt succeeds. For the local-DuckDB-file path (no
-    /// Postgres) the first attempt succeeds and the loop is a no-op.
+    /// extension cache, cap memory/threads, attach the project's DuckLake file
+    /// catalog, and create the sigiro tables. Used by per-project connections.
     fn attach_ducklake(
         &self,
         conn: &Connection,
@@ -539,149 +530,105 @@ impl ProjectPool {
         ))
         .context("failed to set DuckDB memory/threads")?;
 
-        let mut last_err: Option<anyhow::Error> = None;
-        for attempt in 1..=ATTACH_ATTEMPTS {
-            let attach_result = match self.storage_mode.distributed_config() {
-                Some(config) => {
-                    crate::storage::init_distributed(conn, config, project_dir, project_id)
-                }
-                None => crate::storage::init_default(conn, project_dir),
-            };
-            match attach_result {
-                Ok(()) => {
-                    // Catalog policy. Three groups, all set once per attach and
-                    // persisted by DuckLake in the metadata schema.
-                    //
-                    // WRITE FORMAT. zstd + Parquet v2 is the only supported
-                    // on-disk format: half the size of DuckLake's snappy + v1
-                    // default and a faster scan, measured on production files.
-                    //
-                    // MAINTENANCE. `CHECKPOINT <catalog>` already IS DuckLake's
-                    // maintenance pass. Its implementation runs, in order:
-                    // flush_inlined_data, expire_snapshots, merge_adjacent_files,
-                    // rewrite_data_files, cleanup_old_files,
-                    // delete_orphaned_files. The writer has called
-                    // `CHECKPOINT lake` periodically all along, but production had
-                    // persisted only parquet_compression and parquet_version.
-                    // Snapshot expiry was disabled, rewrites required 95% of a
-                    // file to be deleted, and the compaction target was DuckLake's
-                    // 512 MiB default. Measured with the exact policy below on a
-                    // 300-file fixture after a retention DELETE:
-                    //
-                    //   current files before CHECKPOINT   303
-                    //   current files after CHECKPOINT      1 (624,000 rows intact)
-                    //
-                    // Physical files remain for the configured two-day grace;
-                    // current-snapshot file count is the compaction measure.
-                    //
-                    // That is why a hand-rolled reclaim existed here before, and
-                    // why it was unbounded enough to block a tenant's writer
-                    // thread for twenty minutes in production. DuckLake does
-                    // this incrementally per checkpoint when told the policy.
-                    //
-                    // DuckLake defaults auto_compact to true, a 512 MiB target
-                    // file (equal to sigiro's whole DuckDB memory limit), a 0.95
-                    // rewrite threshold, two-day file deletion, and NO snapshot
-                    // expiry. The values below make the existing checkpoint
-                    // useful without allowing one rewrite to target the whole
-                    // memory budget.
-                    //
-                    // SAFETY. Profile inlining stays disabled until DuckLake can
-                    // safely combine it with concurrent retention deletes.
-                    // Persisting zero also replaces the unsafe 1,000-row policy
-                    // in existing catalogs when they next attach.
-                    //
-                    // `expire_older_than` is tied to the row retention window:
-                    // once rows past that age are deleted, snapshots that old
-                    // can only serve time-travel into data that no longer
-                    // exists. `delete_older_than` is a grace period before an
-                    // unreferenced file is removed, kept far above the 10s query
-                    // timeout so an in-flight scan can never lose its file.
-                    // Both are GLOBAL-only in DuckLake and rejected if scoped.
-                    let retention_days = crate::config::RETENTION_DAYS
-                        .value()
-                        .context("invalid SIGIRO_RETENTION_DAYS")?;
-                    // The inlining limit is set BEFORE the first table is
-                    // created; see `set_ducklake_inlining` for why it is on for
-                    // local catalogs and off for PostgreSQL ones.
-                    // The storage format is checked before anything is created,
-                    // so an incompatible catalog is refused untouched (#100).
-                    let format = crate::storage::check_storage_format(conn, project_dir)?;
-                    set_ducklake_inlining(conn, inlining_row_limit(&self.storage_mode))?;
-                    crate::schema::create_tables(conn, Self::prefix())?;
-                    if format == crate::storage::StorageFormat::Fresh {
-                        crate::storage::stamp_storage_format(conn)?;
-                    }
-                    set_ducklake_catalog_policy(conn, retention_days)?;
-                    // Lock the local filesystem unless data lives in S3 (DuckLake
-                    // itself needs network access to reach S3). Local-file mode
-                    // and distributed-with-local-data mode both lock down.
-                    let lock_local = !self.storage_mode.uses_s3();
-                    if lock_local {
-                        // `enable_external_access = false` (set inside
-                        // lock_filesystem) is instance-global and
-                        // irreversible — any extension not already loaded
-                        // before that point can never be loaded afterward,
-                        // on this or any cloned connection (see
-                        // lock_filesystem's own doc comment re: parquet/
-                        // json). The quack query-surface extension has the
-                        // exact same requirement, so it must load here too,
-                        // while access is still open — not later, from the
-                        // dedicated connection crate::server::run_servers
-                        // clones for it. quack also lazily autoloads `httpfs`
-                        // internally for its own network transport (observed
-                        // directly via duckdb_logs(): "Failed to load
-                        // extension 'httpfs'" on every request once access is
-                        // locked down, even though `quack_serve` itself
-                        // "succeeds") — local/default mode never loads
-                        // httpfs otherwise (only the S3-backed distributed
-                        // path does), so it must be preloaded here too.
-                        if crate::config::query_surface()? == crate::config::QuerySurface::Quack {
-                            conn.execute_batch("LOAD httpfs;").context(
-                                "failed to preload httpfs (required internally by quack) before \
-                                 locking down filesystem access",
-                            )?;
-                            crate::quack::load_and_pin(conn).context(
-                                "failed to load/pin the quack extension before locking down \
-                                 filesystem access",
-                            )?;
-                        }
-                        self.lock_filesystem(conn)?;
-                    }
-                    return Ok(());
-                }
-                Err(e) => {
-                    // Permanent failures (backend/data_path mismatch, bad
-                    // credentials, misconfiguration) never clear — retrying only
-                    // wedges the pool behind ATTACH_ATTEMPTS blocking sleeps while
-                    // every incoming request piles up. Fail fast and loud; only
-                    // genuinely transient causes earn the retry loop.
-                    let fatal = e
-                        .downcast_ref::<crate::storage::AttachError>()
-                        .filter(|a| !crate::storage::AttachError::is_retryable(a.category))
-                        .map(|a| a.category);
-                    if let Some(category) = fatal {
-                        return Err(e.context(format!(
-                            "DuckLake attach failed with a permanent error \
-                             (category {category}); not retrying"
-                        )));
-                    }
-                    tracing::warn!(
-                        attempt,
-                        max = ATTACH_ATTEMPTS,
-                        "DuckLake attach failed (transient): {e:#}"
-                    );
-                    last_err = Some(e);
-                    std::thread::sleep(ATTACH_BACKOFF);
-                }
-            }
+        crate::storage::attach_project(conn, self.storage_mode.data(), project_dir, project_id)?;
+        // Catalog policy. Three groups, all set once per attach and
+        // persisted by DuckLake in the catalog.
+        //
+        // WRITE FORMAT. zstd + Parquet v2 is the only supported
+        // on-disk format: half the size of DuckLake's snappy + v1
+        // default and a faster scan, measured on production files.
+        //
+        // MAINTENANCE. `CHECKPOINT <catalog>` already IS DuckLake's
+        // maintenance pass. Its implementation runs, in order:
+        // flush_inlined_data, expire_snapshots, merge_adjacent_files,
+        // rewrite_data_files, cleanup_old_files,
+        // delete_orphaned_files. The writer has called
+        // `CHECKPOINT lake` periodically all along, but production had
+        // persisted only parquet_compression and parquet_version.
+        // Snapshot expiry was disabled, rewrites required 95% of a
+        // file to be deleted, and the compaction target was DuckLake's
+        // 512 MiB default. Measured with the exact policy below on a
+        // 300-file fixture after a retention DELETE:
+        //
+        //   current files before CHECKPOINT   303
+        //   current files after CHECKPOINT      1 (624,000 rows intact)
+        //
+        // Physical files remain for the configured two-day grace;
+        // current-snapshot file count is the compaction measure.
+        //
+        // That is why a hand-rolled reclaim existed here before, and
+        // why it was unbounded enough to block a tenant's writer
+        // thread for twenty minutes in production. DuckLake does
+        // this incrementally per checkpoint when told the policy.
+        //
+        // DuckLake defaults auto_compact to true, a 512 MiB target
+        // file (equal to sigiro's whole DuckDB memory limit), a 0.95
+        // rewrite threshold, two-day file deletion, and NO snapshot
+        // expiry. The values below make the existing checkpoint
+        // useful without allowing one rewrite to target the whole
+        // memory budget.
+        //
+        // SAFETY. Profile inlining stays disabled until DuckLake can
+        // safely combine it with concurrent retention deletes.
+        // Persisting zero also replaces the unsafe 1,000-row policy
+        // in existing catalogs when they next attach.
+        //
+        // `expire_older_than` is tied to the row retention window:
+        // once rows past that age are deleted, snapshots that old
+        // can only serve time-travel into data that no longer
+        // exists. `delete_older_than` is a grace period before an
+        // unreferenced file is removed, kept far above the 10s query
+        // timeout so an in-flight scan can never lose its file.
+        // Both are GLOBAL-only in DuckLake and rejected if scoped.
+        let retention_days = crate::config::RETENTION_DAYS
+            .value()
+            .context("invalid SIGIRO_RETENTION_DAYS")?;
+        // The inlining limit is set BEFORE the first table is
+        // created. The storage format is checked before anything
+        // is created, so an incompatible catalog is refused
+        // untouched (#100).
+        let format = crate::storage::check_storage_format(conn, project_dir)?;
+        set_ducklake_inlining(conn, INLINING_ROW_LIMIT)?;
+        crate::schema::create_tables(conn, Self::prefix())?;
+        if format == crate::storage::StorageFormat::Fresh {
+            crate::storage::stamp_storage_format(conn)?;
         }
-        Err(last_err
-            .unwrap_or_else(|| anyhow::anyhow!("no attach attempts made"))
-            .context(format!(
-                "exhausted {ATTACH_ATTEMPTS} DuckLake attach attempts; \
-                 is the storage backend (PostgreSQL for distributed, filesystem for local) reachable?"
-            )))
+        set_ducklake_catalog_policy(conn, retention_days)?;
+        // Lock the local filesystem unless data lives in S3 (DuckLake
+        // itself needs network access to reach S3).
+        let lock_local = !self.storage_mode.uses_s3();
+        if lock_local {
+            // `enable_external_access = false` (set inside
+            // lock_filesystem) is instance-global and
+            // irreversible — any extension not already loaded
+            // before that point can never be loaded afterward,
+            // on this or any cloned connection (see
+            // lock_filesystem's own doc comment re: parquet/
+            // json). The quack query-surface extension has the
+            // exact same requirement, so it must load here too,
+            // while access is still open — not later, from the
+            // dedicated connection crate::server::run_servers
+            // clones for it. quack also lazily autoloads `httpfs`
+            // internally for its own network transport (observed
+            // directly via duckdb_logs(): "Failed to load
+            // extension 'httpfs'" on every request once access is
+            // locked down, even though `quack_serve` itself
+            // "succeeds") — local-data mode never loads httpfs
+            // otherwise (only the S3 path does), so it must be
+            // preloaded here too.
+            if crate::config::query_surface()? == crate::config::QuerySurface::Quack {
+                conn.execute_batch("LOAD httpfs;").context(
+                    "failed to preload httpfs (required internally by quack) before \
+                     locking down filesystem access",
+                )?;
+                crate::quack::load_and_pin(conn).context(
+                    "failed to load/pin the quack extension before locking down \
+                     filesystem access",
+                )?;
+            }
+            self.lock_filesystem(conn)?;
+        }
+        Ok(())
     }
 
     /// Local storage only: restrict DuckDB file access to sigiro's own dirs so no
@@ -689,10 +636,8 @@ impl ProjectPool {
     /// the DuckLake attach + table creation (attach/extension-load need external
     /// access on). enable_external_access=false is instance-global and irreversible
     /// at runtime, so it propagates to every try_clone'd connection and cannot be
-    /// re-widened by a query. Gated on the DATA path, not the catalog: a distributed
-    /// (PostgreSQL catalog) setup with LOCAL per-tenant data (no S3 bucket) still
-    /// locks down, since its data files sit on this same local filesystem. Only
-    /// skipped when data lives in S3 — DuckLake itself needs network access to
+    /// re-widened by a query. Gated on the DATA path: only skipped when data
+    /// lives in S3 — DuckLake itself needs network access to
     /// reach it, which this lockdown would prevent entirely (not just for user
     /// queries). This is NOT a gap for untrusted queries in S3 mode: with
     /// `enable_external_access` left on, `/v1/query` is still held to the
@@ -828,28 +773,10 @@ impl ProjectPool {
 /// catalog file and are queryable at once; `CHECKPOINT` writes them out as one
 /// file per table. Larger commits still go straight to Parquet, as files of a
 /// useful size.
-pub(crate) const LOCAL_INLINING_ROW_LIMIT: usize = 1_000;
+pub(crate) const INLINING_ROW_LIMIT: usize = 1_000;
 
-/// The catalog-wide inlining limit for a storage mode: on for a local DuckDB
-/// file catalog, off for a PostgreSQL one.
-pub(crate) fn inlining_row_limit(mode: &crate::storage::StorageMode) -> usize {
-    if mode.is_distributed() {
-        0
-    } else {
-        LOCAL_INLINING_ROW_LIMIT
-    }
-}
-
-/// Set DuckLake's data inlining limit for the whole catalog.
-///
-/// Must run before any table is created. With a PostgreSQL catalog, inlining
-/// makes DuckLake flush its catalog changes as a single multi-statement
-/// string; the `postgres` extension issues that as a prepared statement, and
-/// PostgreSQL allows exactly one command per prepared statement. The result is
-/// "cannot insert multiple commands into a prepared statement" on the first
-/// `CREATE TABLE`, which blocks every newly provisioned tenant from ingesting
-/// (#122), so PostgreSQL catalogs keep it at 0. A local DuckDB file catalog
-/// has no such limit.
+/// Set DuckLake's data inlining limit for the whole catalog. Must run before
+/// any table is created.
 ///
 /// Catalog-wide rather than per-table: `set_ducklake_catalog_policy` keeps
 /// `sigiro_profiles` at 0 in every catalog, because profile inlining has not
@@ -892,14 +819,3 @@ pub(crate) fn set_ducklake_catalog_policy(conn: &Connection, retention_days: u32
     ))
     .context("failed to set DuckLake catalog policy")
 }
-
-/// Number of attempts to attach the DuckLake catalog at startup.
-/// Cold starts (e.g. a distributed node coming up before PostgreSQL is ready)
-/// can fail the first attempt with "Connection refused" or "the database
-/// system is starting up". 30 attempts × 1s = 30s of patience is well within
-/// the Docker `start_period` budget and the compose healthcheck grace window.
-const ATTACH_ATTEMPTS: u32 = 30;
-
-/// Backoff between DuckLake attach attempts. 1s matches typical Postgres
-/// initdb time on a small data directory.
-const ATTACH_BACKOFF: Duration = Duration::from_secs(1);

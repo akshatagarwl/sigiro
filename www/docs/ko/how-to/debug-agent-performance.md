@@ -23,7 +23,6 @@ curl -fsSL https://sigiro.com/install | sh
 export PATH="$HOME/.local/bin:$PATH"
 
 export SIGIRO_DATA_DIR="$HOME/.local/share/sigiro-agent-debug"
-unset SIGIRO_CATALOG_URL
 unset SIGIRO_S3_BUCKET SIGIRO_S3_ENDPOINT SIGIRO_S3_REGION
 unset SIGIRO_S3_KEY_ID SIGIRO_S3_SECRET
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
@@ -31,7 +30,7 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 sigiro serve
 ```
 
-`SIGIRO_CATALOG_URL`을 설정하지 않으면 sigiro는 텔레메트리를 로컬 Parquet 파일에 저장하고 그 메타데이터를 로컬 DuckDB 카탈로그에 보관합니다. PostgreSQL이나 S3는 사용하지 않습니다. 데이터 디렉터리를 명시하면 이 실험이 다른 로컬 텔레메트리와 분리됩니다.
+`SIGIRO_S3_*` 변수를 설정하지 않으면 sigiro는 텔레메트리를 로컬 Parquet 파일에 저장하고 그 메타데이터를 로컬 DuckDB 카탈로그에 보관합니다. S3는 사용하지 않습니다. 데이터 디렉터리를 명시하면 이 실험이 다른 로컬 텔레메트리와 분리됩니다.
 
 다른 터미널에서 준비될 때까지 기다립니다.
 

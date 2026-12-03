@@ -113,7 +113,7 @@ mod tests {
     fn project() -> (tempfile::TempDir, ProjectPool, ReaderPool) {
         let dir = tempfile::tempdir().unwrap();
         let data = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
-        let pool = ProjectPool::new(data, 4, StorageMode::LocalFile);
+        let pool = ProjectPool::new(data, 4, StorageMode::local());
         let writer = pool.create_project_writer("p").unwrap();
         writer
             .execute_batch(

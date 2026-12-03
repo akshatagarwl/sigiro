@@ -55,11 +55,6 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 webpki-root-certs = "1"
 dashmap = "6"
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
-postgres = "0.19"
-# TLS to the hosted catalog uses the same rustls + aws-lc stack as everything
-# else. No OpenSSL on the Rust side: the DuckDB bundle carries its own, and two
-# OpenSSLs in one static binary collide.
-tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
 
 # OTLP ingest
 tonic = { version = "0.14", features = ["tls-aws-lc"] }

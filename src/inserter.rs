@@ -10,8 +10,8 @@
 //! project's single DuckDB writer connection. It takes every request that is
 //! queued when it wakes, up to [`GROUP_COMMIT_BYTES`], and commits them as one
 //! DuckLake snapshot. Under load the groups grow; when idle each request
-//! commits on its own. With DuckLake data inlining on (local catalogs, see
-//! `pool::LOCAL_INLINING_ROW_LIMIT`) a small commit is a catalog row insert, not
+//! commits on its own. With DuckLake data inlining on (see
+//! `pool::INLINING_ROW_LIMIT`) a small commit is a catalog row insert, not
 //! a Parquet file, so there is no flush timer or row threshold to tune (#228).
 //!
 //! **Memory (#188).** Queued requests hold byte permits from a process-wide and
@@ -699,7 +699,7 @@ struct Writer {
 impl Writer {
     fn run(self, conn: Connection, rx: &std_mpsc::Receiver<WriterCommand>) {
         let project_id = self.project_id.clone();
-        let inlining = InliningLimits::for_pool(&self.pool);
+        let inlining = InliningLimits::CATALOG;
         let mut tables = Tables::new(conn, inlining);
         let mut maintenance = Maintenance::new(self.schedule);
         self.health.refresh(&project_id, &tables.conn);
@@ -854,10 +854,10 @@ struct InliningLimits {
 }
 
 impl InliningLimits {
-    fn for_pool(pool: &ProjectPool) -> Self {
-        let rows = crate::pool::inlining_row_limit(pool.storage_mode());
-        Self { rows, profiles: 0 }
-    }
+    const CATALOG: Self = Self {
+        rows: crate::pool::INLINING_ROW_LIMIT,
+        profiles: 0,
+    };
 
     fn for_table(self, table: SignalTable) -> usize {
         if table == SignalTable::Profiles {

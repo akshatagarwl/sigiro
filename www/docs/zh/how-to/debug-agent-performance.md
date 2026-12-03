@@ -23,7 +23,6 @@ curl -fsSL https://sigiro.com/install | sh
 export PATH="$HOME/.local/bin:$PATH"
 
 export SIGIRO_DATA_DIR="$HOME/.local/share/sigiro-agent-debug"
-unset SIGIRO_CATALOG_URL
 unset SIGIRO_S3_BUCKET SIGIRO_S3_ENDPOINT SIGIRO_S3_REGION
 unset SIGIRO_S3_KEY_ID SIGIRO_S3_SECRET
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
@@ -31,7 +30,7 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 sigiro serve
 ```
 
-未设置 `SIGIRO_CATALOG_URL` 时，sigiro 把遥测数据存放在本地 Parquet 文件中，并把它们的元数据保存在本地 DuckDB 目录里。它不使用 PostgreSQL 或 S3。显式指定数据目录可以让这次实验与其他本地遥测数据分开。
+未设置 `SIGIRO_S3_*` 变量时，sigiro 把遥测数据存放在本地 Parquet 文件中，并把它们的元数据保存在本地 DuckDB 目录里。它不使用 S3。显式指定数据目录可以让这次实验与其他本地遥测数据分开。
 
 在另一个终端中等待它就绪：
 

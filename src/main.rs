@@ -512,7 +512,7 @@ async fn run_serve() -> Result<()> {
     // an inherited SIGIRO_DATA_DIR silently put hosted telemetry/admin state in
     // a developer's home directory.
     let storage_mode = sigiro::storage::StorageMode::from_env()?;
-    let dir = if storage_mode.is_distributed() {
+    let dir = if storage_mode.is_hosted() {
         sigiro::config::hosted_data_dir()?
     } else {
         data_dir()?
@@ -526,14 +526,9 @@ async fn run_serve() -> Result<()> {
     // run_serve, borrowed by AppState via Arc<AtomicBool>.
     let init_complete = Arc::new(AtomicBool::new(false));
 
-    // Resolve the storage mode ONCE, up front, validating the config as a
-    // coherent axis (fail-loud on incoherence, e.g. S3 bucket without a catalog
-    // URL). Threaded into the pool so every per-project attach uses this single
-    // decision instead of re-reading the environment.
-    let admin_conn = match storage_mode.distributed_config() {
-        Some(config) => sigiro::admin::open_hosted_admin_db(config.catalog_url()).await?,
-        None => sigiro::admin::open_local_admin_db(&dir)?,
-    };
+    // Admin state (instance status, alerts, ingest keys) is one SQLite file in
+    // the data directory, in every mode.
+    let admin_conn = sigiro::admin::open_admin_db(&dir)?;
     // Every open project is a DuckDB database with its own memory limit, so
     // the pool keeps only as many open as fit the total budget (#189).
     let max_open_projects = sigiro::config::max_open_projects(100)?;
@@ -555,12 +550,7 @@ async fn run_serve() -> Result<()> {
     //   regardless of storage mode. The quack query surface is served over a
     //   connection *cloned from the "default" project's* pool entry (see
     //   crate::server::run_servers's `pool.clone_connection("default")`) —
-    //   this holds whether "default" is a local DuckDB-file project or a
-    //   distributed (SIGIRO_CATALOG_URL) project backed by S3 cold storage
-    //   (the single-edge "Option A" quack-over-S3 topology: one distributed
-    //   project literally named "default", reusing the same distributed
-    //   ATTACH path every other tenant uses — see src/storage.rs
-    //   `sanitize_tenant_id`, which no longer reserves "default"). A
+    //   this holds whether "default" keeps its Parquet locally or in S3. A
     //   pre-create failure here used to be downgraded to a non-fatal WARN
     //   unconditionally, which let boot continue into a server that then
     //   failed minutes later with the misleading "connection not found for
@@ -568,12 +558,11 @@ async fn run_serve() -> Result<()> {
     //   real cause. Fail loud here instead.
     // - Quack disabled + local storage: pre-create so ad-hoc local queries
     //   work without ingest first; non-fatal on failure (existing behavior).
-    // - Quack disabled + distributed storage: skip — tenants (including one
-    //   that might happen to be named "default") are created explicitly
-    //   through the control plane; there is no single edge here that needs
-    //   "default" to exist up front.
+    // - Quack disabled + hosted: skip — tenants (including one that might
+    //   happen to be named "default") are created on first use; there is no
+    //   single edge here that needs "default" to exist up front.
     let storage_mode = pool.storage_mode();
-    let distributed = storage_mode.is_distributed();
+    let hosted = storage_mode.is_hosted();
     let quack_enabled = sigiro::config::query_surface()? == sigiro::config::QuerySurface::Quack;
 
     if quack_enabled {
@@ -589,16 +578,14 @@ async fn run_serve() -> Result<()> {
                  \"connection not found\" instead:\n{chain}"
             )
         })?;
-        let topology = if storage_mode.uses_s3() {
-            "distributed S3 project default"
-        } else if storage_mode.is_distributed() {
-            "distributed local-data project default"
+        let data = if storage_mode.uses_s3() {
+            "S3"
         } else {
-            "local project default"
+            "local"
         };
-        tracing::info!("serving quack edge — {topology}");
-    } else if distributed {
-        tracing::info!("distributed storage configured — skipping default project pre-create");
+        tracing::info!("serving quack edge — project default, {data} data");
+    } else if hosted {
+        tracing::info!("hosted mode — skipping default project pre-create");
     } else {
         match pool.create_project("default") {
             Ok(_) => tracing::info!("default project initialized"),
@@ -627,8 +614,7 @@ async fn run_serve() -> Result<()> {
         None => (None, "disabled"),
     };
 
-    // Runs on a blocking thread: the sync postgres client aborts the process if
-    // its internal block_on is reached from a runtime thread.
+    // Runs on a blocking thread: SQLite commits fsync.
     let kernel_owned = kernel.clone();
     let version = env!("CARGO_PKG_VERSION");
     let (returned_conn, ()) = sigiro::admin::with_admin_blocking(admin_conn, move |conn| {
@@ -659,8 +645,8 @@ async fn run_serve() -> Result<()> {
     // actually bound, so the three-state contract the health handler documents
     // is real. Everything between here and that bind — the MsgRouter start
     // below, and inside `run_servers` the quack extension load and
-    // `pool.clone_connection("default")`, which can do an S3-backed distributed
-    // attach — is work that can block or fail, and a probe during it must not
+    // `pool.clone_connection("default")`, which can do an S3-backed attach — is
+    // work that can block or fail, and a probe during it must not
     // be told the server is ready.
 
     let shared_admin = Arc::new(Mutex::new(admin_conn));
@@ -668,8 +654,7 @@ async fn run_serve() -> Result<()> {
     // Alert control state is injected into both ingest and query surfaces.
     // Ingest fails when lifecycle state cannot be persisted, forcing OTLP retry.
     //
-    // `AlertStore::new` runs DDL through the sync postgres client, which aborts
-    // the process from a runtime thread, so it must be constructed off the async
+    // `AlertStore::new` touches SQLite, so it is constructed off the async
     // worker like every other sync admin call.
     let alert_store = {
         let admin = Arc::clone(&shared_admin);

@@ -4,8 +4,8 @@
 //! missing tables, rebuild tables whose declaration changed (keeping the
 //! columns both shapes share), and drop tables this code once declared but no
 //! longer does. The `schema_declaration` table records what each table was
-//! built from, so the reconciler only touches tables it created and works the
-//! same on SQLite and PostgreSQL. There are no migration steps.
+//! built from, so the reconciler only touches tables it created. There are no
+//! migration steps.
 
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -33,7 +33,6 @@ pub(crate) trait SchemaStore {
     fn recorded(&mut self) -> Result<BTreeMap<String, String>>;
     fn record(&mut self, table: &str, declaration: &str) -> Result<()>;
     fn forget(&mut self, table: &str) -> Result<()>;
-    fn continue_sequences(&mut self, table: &str) -> Result<()>;
 }
 
 pub(crate) fn reconcile(store: &mut dyn SchemaStore, tables: &[DeclaredTable]) -> Result<()> {
@@ -95,7 +94,7 @@ fn rebuild(store: &mut dyn SchemaStore, table: &DeclaredTable, existing: &[Strin
     for index in table.indexes {
         store.execute(&index.replace("{table}", &current))?;
     }
-    store.continue_sequences(table.name)
+    Ok(())
 }
 
 pub(crate) struct SqliteSchema<'a>(pub &'a rusqlite::Transaction<'a>);
@@ -144,91 +143,6 @@ impl SchemaStore for SqliteSchema<'_> {
             "DELETE FROM schema_declaration WHERE table_name = ?1",
             [table],
         )?;
-        Ok(())
-    }
-
-    fn continue_sequences(&mut self, _table: &str) -> Result<()> {
-        Ok(())
-    }
-}
-
-pub(crate) struct PostgresSchema<'a, 'b> {
-    pub transaction: &'a mut postgres::Transaction<'b>,
-    pub schema: &'static str,
-}
-
-impl SchemaStore for PostgresSchema<'_, '_> {
-    fn execute(&mut self, sql: &str) -> Result<()> {
-        self.transaction
-            .batch_execute(sql)
-            .with_context(|| format!("failed to run: {sql}"))
-    }
-
-    fn qualify(&self, table: &str) -> String {
-        format!("{}.\"{table}\"", self.schema)
-    }
-
-    fn columns(&mut self, table: &str) -> Result<Vec<String>> {
-        let rows = self.transaction.query(
-            "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position",
-            &[&self.schema, &table],
-        )?;
-        Ok(rows.into_iter().map(|row| row.get(0)).collect())
-    }
-
-    fn recorded(&mut self) -> Result<BTreeMap<String, String>> {
-        let schema = self.schema;
-        self.execute(&format!(
-            "CREATE SCHEMA IF NOT EXISTS {schema};
-             CREATE TABLE IF NOT EXISTS {schema}.schema_declaration (table_name TEXT PRIMARY KEY, declaration TEXT NOT NULL)"
-        ))?;
-        let rows = self.transaction.query(
-            &format!("SELECT table_name, declaration FROM {schema}.schema_declaration"),
-            &[],
-        )?;
-        Ok(rows
-            .into_iter()
-            .map(|row| (row.get(0), row.get(1)))
-            .collect())
-    }
-
-    fn record(&mut self, table: &str, declaration: &str) -> Result<()> {
-        let schema = self.schema;
-        self.transaction.execute(
-            &format!(
-                "INSERT INTO {schema}.schema_declaration (table_name, declaration) VALUES ($1, $2)
-                 ON CONFLICT (table_name) DO UPDATE SET declaration = excluded.declaration"
-            ),
-            &[&table, &declaration],
-        )?;
-        Ok(())
-    }
-
-    fn forget(&mut self, table: &str) -> Result<()> {
-        let schema = self.schema;
-        self.transaction.execute(
-            &format!("DELETE FROM {schema}.schema_declaration WHERE table_name = $1"),
-            &[&table],
-        )?;
-        Ok(())
-    }
-
-    fn continue_sequences(&mut self, table: &str) -> Result<()> {
-        let qualified = self.qualify(table);
-        for column in self.columns(table)? {
-            let sequence: Option<String> = self
-                .transaction
-                .query_one(
-                    "SELECT pg_get_serial_sequence($1, $2)",
-                    &[&qualified, &column],
-                )?
-                .get(0);
-            if let Some(sequence) = sequence {
-                self.execute(&format!(
-                    "SELECT setval('{sequence}', COALESCE((SELECT max(\"{column}\") FROM {qualified}), 0) + 1, false)"
-                ))?;
-            }
-        }
         Ok(())
     }
 }

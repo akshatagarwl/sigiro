@@ -333,8 +333,7 @@ pub(crate) fn max_ingest_body_bytes() -> Result<NonZeroUsize> {
 /// When a periodic sample of the on-disk footprint reaches this, ingest is
 /// rejected (HTTP 507 / gRPC `resource_exhausted`) until retention/cleanup
 /// brings usage back under 90% of the cap (hysteresis). This is the backstop
-/// that keeps a runaway box from filling its disk and crashing Postgres/the
-/// host. In S3 mode it caps only the LOCAL catalog/inline/temp footprint, not
+/// that keeps a runaway box from filling its disk and crashing the host. In S3 mode it caps only the LOCAL catalog/inline/temp footprint, not
 /// cold Parquet in the bucket. Raw bytes; `0` disables the gate.
 ///
 /// This is a SAMPLED SOFT cap, not an instantaneous hard limit: the gate only
@@ -392,8 +391,9 @@ pub(crate) static DATA_DIR: Envar<String> =
     Envar::on_startup("SIGIRO_DATA_DIR", || EnvarDef::Unset);
 
 /// Persistent hosted telemetry filesystem. Hosted mode never uses the local
-/// platform data directory: PostgreSQL owns catalog state and this path owns
-/// only local DuckLake data files, crash evidence, and migration evidence.
+/// platform data directory: this path holds the admin database and one
+/// DuckLake file catalog (plus local Parquet, unless S3 is configured) per
+/// tenant.
 pub(crate) static HOSTED_DATA_DIR: Envar<String> =
     Envar::on_startup("SIGIRO_HOSTED_DATA_DIR", || {
         EnvarDef::Default("/var/lib/sigiro/telemetry".to_string())
@@ -428,8 +428,8 @@ pub(crate) static ACCESS_TOKEN: Envar<String> =
     Envar::on_demand("SIGIRO_ACCESS_TOKEN", || EnvarDef::Default(String::new()));
 
 /// Better Auth OAuth issuer, protected-resource audience, and JWKS endpoint.
-/// Set all three to make Sigiro a JWT resource server. Distributed storage
-/// rejects startup unless all three are present; local/edge modes may be Open.
+/// Set all three to make Sigiro a hosted JWT resource server; leave all three
+/// unset for an Open self-hosted or edge node.
 pub(crate) static AUTH_ISSUER: Envar<String> =
     Envar::on_demand("SIGIRO_AUTH_ISSUER", || EnvarDef::Default(String::new()));
 pub(crate) static AUTH_AUDIENCE: Envar<String> =
@@ -465,12 +465,6 @@ pub(crate) static TLS_KEY: Envar<String> = Envar::on_startup("SIGIRO_TLS_KEY", |
 /// writes only delete-files and frees no bytes on its own.
 pub(crate) static RETENTION_DAYS: Envar<u32> =
     Envar::on_startup("SIGIRO_RETENTION_DAYS", || EnvarDef::Default(7));
-
-/// PostgreSQL catalog URL (required for distributed/multi-tenant mode, optional
-/// otherwise). Unset means the local DuckDB file catalog (`catalog.ducklake`).
-/// Deployment modes: docs/architecture/deployment-modes.html
-pub(crate) static CATALOG_URL: Envar<String> =
-    Envar::on_startup("SIGIRO_CATALOG_URL", || EnvarDef::Unset);
 
 /// Which cross-project query surface (if any) this node exposes.
 /// - "none" (default): no cross-project query surface.
@@ -558,7 +552,7 @@ pub(crate) fn query_row_cap() -> Result<usize> {
     Ok(cap)
 }
 
-/// Admin bearer token for distributed tenant/key provisioning endpoints.
+/// Admin bearer token for hosted tenant/key provisioning endpoints.
 /// Unset disables those mutation endpoints.
 pub(crate) static ADMIN_TOKEN: Envar<String> =
     Envar::on_startup("SIGIRO_ADMIN_TOKEN", || EnvarDef::Unset);

@@ -55,20 +55,11 @@ The service stacks run natively under
 [process-compose](https://github.com/F1bonacc1/process-compose), with every
 server from nixpkgs; Docker is not needed (`nix/dev-services.nix`).
 
-* `nix run .#dev-services` starts PostgreSQL 17 on `127.0.0.1:5432` (user and
-  password `sigiro`, database `ducklake`) with TLS, and RustFS on
-  `127.0.0.1:9000` (console on 9001, keys `rustfsadmin`) with the `sigiro`
-  bucket. Run it from the repository root; it prints the catalog URL
-  (`sslmode=verify-full`, `sslrootcert=.dev/certs/ca.crt`). Ctrl-C stops
-  everything. State lives in `.dev/`; delete it to start over. Pass `--tui`
-  for process-compose's terminal UI.
-* `nix develop -c test-postgres` starts a throwaway TLS PostgreSQL on a free
-  port, runs the PostgreSQL-backed tests (`admin_schema_test` and
-  `alerts::tests::postgres`) against it, and exits with their status.
-
-The server certificate comes from mkcert with its CA kept in `.dev/certs/ca`;
-nothing is added to the system trust store. Clients pass that CA as
-`sslrootcert`, so `verify-full` genuinely verifies, as production requires.
+* `nix run .#dev-services` starts RustFS on `127.0.0.1:9000` (console on
+  9001, keys `rustfsadmin`) with the `sigiro` bucket, for running sigiro with
+  `SIGIRO_S3_*`. Run it from the repository root. Ctrl-C stops everything.
+  State lives in `.dev/`; delete it to start over. Pass `--tui` for
+  process-compose's terminal UI.
 
 ### Fast local Rust development
 
@@ -207,7 +198,6 @@ storage: three platforms and multiple revisions may exceed the free 5 GB tier.
 | `dashboard/` | Web dashboard (Next.js static export), embedded in the binary |
 | `www/` | Website and documentation (sigiro.com/docs) |
 | `tests/` | Rust integration tests and end-to-end tests |
-| `sgconfig.yml`, `ast-grep/` | Structural Rust lint rules with their own valid/invalid examples |
 | `experiments/` | Experiments kept for reproduction, not built or run by CI (`dyndrv`: rejected build experiment, separate flake; `contrast`: trace contrast ranking with injected faults) |
 
 ## Make a change
@@ -216,8 +206,7 @@ storage: three platforms and multiple revisions may exceed the free 5 GB tier.
 2. Keep the change to one concern and include tests for behaviour changes.
 3. Run the checks for what you touched:
    * Rust: `nix flake check` (rustfmt, clippy, tests, the binary and its
-     portability, the ast-grep rules in `ast-grep/rules`, which keep the sync
-     PostgreSQL client off the async runtime, and the Kani proofs). Run single
+     portability, and the Kani proofs). Run single
      checks with `nix build .#checks.<system>.<name>` rather than plain `cargo`, so their
      outputs are cached and reused by CI.
    * Proofs: see [Kani proofs](#kani-proofs) below.

@@ -28,7 +28,7 @@ fn local_pool() -> (tempfile::TempDir, Arc<ProjectPool>) {
     let pool = Arc::new(ProjectPool::new(
         data,
         8,
-        crate::storage::StorageMode::LocalFile,
+        crate::storage::StorageMode::local(),
     ));
     (dir, pool)
 }

@@ -23,7 +23,6 @@ curl -fsSL https://sigiro.com/install | sh
 export PATH="$HOME/.local/bin:$PATH"
 
 export SIGIRO_DATA_DIR="$HOME/.local/share/sigiro-agent-debug"
-unset SIGIRO_CATALOG_URL
 unset SIGIRO_S3_BUCKET SIGIRO_S3_ENDPOINT SIGIRO_S3_REGION
 unset SIGIRO_S3_KEY_ID SIGIRO_S3_SECRET
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
@@ -31,7 +30,7 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 sigiro serve
 ```
 
-`SIGIRO_CATALOG_URL` を設定しない場合、sigiro はテレメトリをローカルの Parquet ファイルに保存し、そのメタデータをローカルの DuckDB カタログに保持します。PostgreSQL や S3 は使いません。データディレクトリを明示することで、この実験を他のローカルテレメトリから分離できます。
+`SIGIRO_S3_*` 変数を設定しない場合、sigiro はテレメトリをローカルの Parquet ファイルに保存し、そのメタデータをローカルの DuckDB カタログに保持します。S3 は使いません。データディレクトリを明示することで、この実験を他のローカルテレメトリから分離できます。
 
 別のターミナルで、準備ができるのを待ちます。
 
