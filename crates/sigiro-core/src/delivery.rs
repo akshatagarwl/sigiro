@@ -89,3 +89,41 @@ mod tests {
         }
     }
 }
+
+// Kani proof harnesses (`cargo kani -p sigiro-core`, CONTRIBUTING.md).
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Through the year 9999, the last microsecond DuckDB timestamps hold.
+    const MAX_NOW_US: i64 = 253_402_300_799_999_999;
+
+    fn any_outcome() -> DeliveryOutcome {
+        match kani::any_where(|v: &u8| *v < 4) {
+            0 => DeliveryOutcome::Http(kani::any()),
+            1 => DeliveryOutcome::Timeout,
+            2 => DeliveryOutcome::Connect,
+            _ => DeliveryOutcome::Request,
+        }
+    }
+
+    /// For any attempt count, outcome and clock in range: no panic, `Dead`
+    /// exactly for permanent failures and the last attempt, and otherwise a
+    /// retry between 5 seconds and an hour later.
+    #[kani::proof]
+    fn delivery_step_retries_within_bounds_or_gives_up() {
+        let attempts: i32 = kani::any();
+        let outcome = any_outcome();
+        let now_us: i64 = kani::any_where(|t| (0..=MAX_NOW_US).contains(t));
+        let gives_up =
+            outcome.is_permanent() || attempts.saturating_add(1) >= MAX_DELIVERY_ATTEMPTS;
+        match delivery_step(attempts, outcome, now_us) {
+            DeliveryStep::Dead => assert!(gives_up),
+            DeliveryStep::Retry { next_attempt_at_us } => {
+                assert!(!gives_up);
+                let delay = next_attempt_at_us - now_us;
+                assert!((5_000_000..=3_600_000_000).contains(&delay));
+            }
+        }
+    }
+}

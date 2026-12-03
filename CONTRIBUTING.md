@@ -216,10 +216,11 @@ storage: three platforms and multiple revisions may exceed the free 5 GB tier.
 2. Keep the change to one concern and include tests for behaviour changes.
 3. Run the checks for what you touched:
    * Rust: `nix flake check` (rustfmt, clippy, tests, the binary and its
-     portability, and the ast-grep rules in `ast-grep/rules`, which keep the
-     sync PostgreSQL client off the async runtime). Run single checks with
-     `nix build .#checks.<system>.<name>` rather than plain `cargo`, so their
+     portability, the ast-grep rules in `ast-grep/rules`, which keep the sync
+     PostgreSQL client off the async runtime, and the Kani proofs). Run single
+     checks with `nix build .#checks.<system>.<name>` rather than plain `cargo`, so their
      outputs are cached and reused by CI.
+   * Proofs: see [Kani proofs](#kani-proofs) below.
    * TypeScript: `nix build .#checks.<system>.javascript` (formatting, lint,
      dashboard typecheck), plus the package's own
      `check` script (for example `pnpm -C auth run check`)
@@ -227,6 +228,33 @@ storage: three platforms and multiple revisions may exceed the free 5 GB tier.
    messages and the PR title, for example `fix(ingest): reject empty batches`.
 5. If the change is visible to people who run `sigiro`, add a changeset (below).
 6. Open a pull request that says what changed, why, and how you tested it.
+
+## Kani proofs
+
+[Kani](https://model-checking.github.io/kani/) checks a property for every
+input rather than the cases a test picks. Harnesses sit next to the code as
+`#[cfg(kani)] mod proofs`, like `mod tests`, in `crates/sigiro-core`: the
+`sigiro` crate's dependencies do not compile under Kani. Run them with
+`nix build .#checks.<system>.kani` (x86_64-linux and aarch64-darwin), or
+`cargo kani -p sigiro-core` in the dev shell.
+
+What Kani proves in about a second, and what it does not finish:
+
+* Prove pure decision logic: state machines (`disk_gate::step`), retry
+  schedules (`delivery::delivery_step`), caps and limits. Move such logic
+  into `sigiro-core` to prove it.
+* Two kinds of property pay off: "never panics or overflows for any input"
+  (this found two overflows, in `day_end_us` and the INTERVAL conversion), and
+  rules such as "never accepts ingest over the cap".
+* Leave exact arithmetic (`rem_euclid` equalities on `i64`), strings,
+  parsers, Arrow and I/O to unit tests: their proofs time out.
+* Constrain inputs only to what callers can pass (`kani::any_where`), and say
+  why in the harness.
+* When a harness fails, `cargo kani -Z concrete-playback
+  --concrete-playback=print --harness <name>` prints the failing input; add it
+  as a unit test with the fix.
+* The check stops any harness after a minute. One that needs longer has the
+  wrong shape: split the input range or weaken the property.
 
 ## Changesets
 

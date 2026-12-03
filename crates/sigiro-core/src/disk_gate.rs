@@ -312,3 +312,89 @@ mod tests {
         }
     }
 }
+
+// Kani proof harnesses (`cargo kani`, CONTRIBUTING.md): the gate's rules for
+// every state, event, cap and byte count.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn any_state() -> DiskGateState {
+        DiskGateState::decode(kani::any_where(|v: &u8| *v <= 6))
+    }
+
+    fn any_event() -> DiskGateEvent {
+        if kani::any() {
+            DiskGateEvent::Sample {
+                bytes: kani::any(),
+                reliable: kani::any(),
+            }
+        } else {
+            DiskGateEvent::HealFinished { ok: kani::any() }
+        }
+    }
+
+    fn any_context() -> DiskGateContext {
+        DiskGateContext {
+            cap: kani::any(),
+            retention_on: kani::any(),
+            heal_baseline_bytes: kani::any(),
+        }
+    }
+
+    /// The atomic encoding loses nothing.
+    #[kani::proof]
+    fn state_round_trips_through_its_encoding() {
+        let state = any_state();
+        assert_eq!(DiskGateState::decode(state.encode()), state);
+    }
+
+    /// A sample at or over a non-zero cap never leaves ingest open.
+    #[kani::proof]
+    fn never_accepts_ingest_over_the_cap() {
+        let context = any_context();
+        let bytes: u64 = kani::any();
+        kani::assume(context.cap > 0 && bytes >= context.cap);
+        let event = DiskGateEvent::Sample {
+            bytes,
+            reliable: kani::any(),
+        };
+        let (next, _) = step(any_state(), event, context);
+        assert!(next.rejects_ingest());
+    }
+
+    /// An under-count (unreliable sample) may trip an enabled gate but never
+    /// reopens it.
+    #[kani::proof]
+    fn unreliable_sample_never_reopens() {
+        let state = any_state();
+        let context = any_context();
+        kani::assume(state.rejects_ingest() && context.cap > 0);
+        let event = DiskGateEvent::Sample {
+            bytes: kani::any(),
+            reliable: false,
+        };
+        let (next, _) = step(state, event, context);
+        assert!(next.rejects_ingest());
+    }
+
+    /// A retention run is spawned exactly when the gate enters `Healing`,
+    /// only with retention on, with the sampled bytes as its baseline.
+    #[kani::proof]
+    fn spawns_heal_exactly_on_entering_healing() {
+        let state = any_state();
+        let event = any_event();
+        let context = any_context();
+        let (next, effect) = step(state, event, context);
+        match effect {
+            Some(DiskGateEffect::SpawnHeal { baseline_bytes }) => {
+                assert!(context.retention_on);
+                assert_eq!(next, DiskGateState::Healing);
+                assert!(
+                    matches!(event, DiskGateEvent::Sample { bytes, .. } if bytes == baseline_bytes)
+                );
+            }
+            None => assert!(next != DiskGateState::Healing || state == DiskGateState::Healing),
+        }
+    }
+}
