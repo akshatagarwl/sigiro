@@ -183,6 +183,7 @@ Register it with your agent as a stdio server:
 ```bash
 claude mcp add sigiro -- sigiro mcp     # Claude Code
 codex mcp add sigiro -- sigiro mcp      # Codex
+pi mcp add sigiro -- sigiro mcp         # Pi 1.7 or later
 ```
 
 Use an absolute path to `sigiro` if the agent starts with a narrower `PATH`
