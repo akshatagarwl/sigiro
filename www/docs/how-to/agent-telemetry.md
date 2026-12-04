@@ -344,35 +344,37 @@ logger boundary.
 
 ## Pi coding agent
 
-Pi's official `@earendil-works/pi-telemetry` package defines telemetry types but
-currently provides no OTLP exporter. The following setup therefore uses the
-community-maintained
-[`@devkade/pi-opentelemetry`](https://github.com/devkade/pi-opentelemetry)
-extension; review it before adopting it:
+[pi-otel](https://github.com/akshatagarwl/pi-otel) exports Pi's traces, logs
+and metrics over OTLP/HTTP: an interaction span with model and tool spans
+beneath it, plus token, cost and cache metrics.
 
 ```bash
-pi install npm:@devkade/pi-opentelemetry
-
-export PI_OTEL_ENABLE=1
-export OTEL_SERVICE_NAME=pi-coding-agent
-
-export OTEL_TRACES_EXPORTER=otlp
-export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
-
-export OTEL_METRICS_EXPORTER=otlp
-export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://127.0.0.1:4318/v1/metrics
-export OTEL_METRIC_EXPORT_INTERVAL=10000
-
-export PI_OTEL_PRIVACY_PROFILE=strict
-export PI_OTEL_PAYLOAD_MAX_BYTES=32768
-
-pi
+pi install git:github.com/akshatagarwl/pi-otel
 ```
 
-Inside Pi, `/otel-status` reports exporter state and `/otel-open-trace` opens the
-current trace. The extension documents traces and metrics, not log export. Its
-`strict` privacy profile exposes less than the default
-`detailed-with-redaction` profile.
+Create `~/.pi/agent/pi-otel.json`, protect it with `chmod 600`, then start a new
+session:
+
+```json
+{
+  "endpoint": "http://127.0.0.1:4318",
+  "serviceName": "pi-coding-agent",
+  "content": false
+}
+```
+
+`content: true` also exports prompts, responses and tool input and output,
+without redaction; leave it off unless you need them. Inside Pi,
+`/otel-status` reports exporter state, and pi-otel warns in the session when
+exports keep failing, so a stopped sigiro does not drop data silently.
+
+To let Pi query sigiro too, register the MCP server (Pi 1.7 or later) and check
+it connects:
+
+```bash
+pi mcp add sigiro -- sigiro mcp
+pi mcp list
+```
 
 ## Confirm that telemetry arrived
 

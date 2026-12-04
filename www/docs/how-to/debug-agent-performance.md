@@ -165,6 +165,18 @@ Sigiro exposes two machine interfaces:
 - `GET http://127.0.0.1:9999/openapi.json` for the HTTP API;
 - `sigiro mcp` for stdio MCP tools: `list_services` and `run_query`.
 
+For Pi (1.7 or later), Claude Code and Codex, register it from a shell:
+
+```bash
+pi mcp add sigiro -- sigiro mcp
+claude mcp add sigiro -- sigiro mcp
+codex mcp add sigiro -- sigiro mcp
+```
+
+`sigiro mcp` reads the same server as `sigiro status`: `SIGIRO_ENDPOINT` when
+set, otherwise sigiro.com after `sigiro auth login`, otherwise
+`http://localhost:9999`. Run `sigiro status` first if the tools return nothing.
+
 For Hermes Agent, add this to `~/.hermes/config.yaml`, ensure the Python `mcp`
 package is installed in Hermes's environment, and restart Hermes:
 
