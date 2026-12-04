@@ -24,6 +24,21 @@ let
   ];
   # Ports below 1024 need CAP_NET_BIND_SERVICE, which a user namespace drops.
   lowPort = lib.any (p: p < 1024) ports;
+  # Where this host's client commands reach the service: loopback when it
+  # listens on every address, otherwise the address it binds.
+  host =
+    if
+      lib.elem cfg.bind [
+        "0.0.0.0"
+        "::"
+      ]
+    then
+      "127.0.0.1"
+    else if lib.hasInfix ":" cfg.bind then
+      "[${cfg.bind}]"
+    else
+      cfg.bind;
+  endpoint = "http://${host}:${toString cfg.port}";
 in
 {
   options.services.sigiro = {
@@ -110,6 +125,10 @@ in
   config = lib.mkIf cfg.enable {
     # `sigiro` on the PATH for `sigiro status`, `sigiro sql` and the like.
     environment.systemPackages = [ cfg.package ];
+    # Without it, `sigiro status`, `sigiro healthcheck`, `sigiro mcp` and
+    # agents that read SIGIRO_ENDPOINT try http://localhost:9999 and miss a
+    # service on any other port. mkDefault, so users can point them elsewhere.
+    environment.sessionVariables.SIGIRO_ENDPOINT = lib.mkDefault endpoint;
 
     users.users = lib.mkIf (cfg.user == "sigiro") {
       sigiro = {
@@ -139,7 +158,7 @@ in
         SIGIRO_OTLP_HTTP_PORT = toString cfg.otlpHttpPort;
         SIGIRO_DATA_DIR = cfg.dataDir;
         # `sigiro healthcheck` and the client commands use this endpoint.
-        SIGIRO_ENDPOINT = "http://127.0.0.1:${toString cfg.port}";
+        SIGIRO_ENDPOINT = endpoint;
         HOME = cfg.dataDir;
       };
       serviceConfig = {

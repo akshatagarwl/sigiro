@@ -20,6 +20,22 @@ let
       inherit default description;
     };
 
+  # Where this machine's client commands reach the service: loopback when it
+  # listens on every address, otherwise the address it binds.
+  host =
+    if
+      lib.elem cfg.bind [
+        "0.0.0.0"
+        "::"
+      ]
+    then
+      "127.0.0.1"
+    else if lib.hasInfix ":" cfg.bind then
+      "[${cfg.bind}]"
+    else
+      cfg.bind;
+  endpoint = "http://${host}:${toString cfg.port}";
+
   environment =
     lib.mapAttrs (_: toString) cfg.settings
     // {
@@ -29,7 +45,7 @@ let
       SIGIRO_OTLP_HTTP_PORT = toString cfg.otlpHttpPort;
       SIGIRO_DATA_DIR = cfg.dataDir;
       # `sigiro healthcheck` and the client commands use this endpoint.
-      SIGIRO_ENDPOINT = "http://127.0.0.1:${toString cfg.port}";
+      SIGIRO_ENDPOINT = endpoint;
       # Output goes to log files or the journal, not a terminal.
       NO_COLOR = "1";
     }
@@ -134,6 +150,12 @@ in
       {
         # `sigiro` on the PATH for `sigiro status`, `sigiro sql` and the like.
         home.packages = [ cfg.package ];
+
+        # The client commands (`sigiro status`, `sigiro mcp`) and agents that
+        # read SIGIRO_ENDPOINT otherwise try http://localhost:9999, or
+        # sigiro.com after `sigiro auth login`, and miss this service on any
+        # other port. mkDefault, so a user can point them elsewhere.
+        home.sessionVariables.SIGIRO_ENDPOINT = lib.mkDefault endpoint;
 
         # Neither launchd nor a user unit creates these directories.
         home.activation.sigiroDirs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

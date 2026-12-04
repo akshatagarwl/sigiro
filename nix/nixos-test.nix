@@ -1,5 +1,6 @@
 # Boots the NixOS module (nix/nixos-module.nix) in VMs: `server` keeps the
-# loopback default, `exposed` binds every interface with the firewall open.
+# loopback default, `exposed` binds every interface on a non-default port with
+# the firewall open, and a login shell's client commands must still find it.
 # Checks readiness, the bind boundary, OTLP ingest and SQL, persistence across
 # a restart, and the data directory's ownership.
 { testers, module }:
@@ -24,6 +25,7 @@ testers.runNixOSTest {
       services.sigiro = {
         enable = true;
         bind = "0.0.0.0";
+        port = 19999;
         openFirewall = true;
       };
     };
@@ -36,7 +38,13 @@ testers.runNixOSTest {
     start_all()
     for machine in (server, exposed):
         machine.wait_for_unit("sigiro.service")
-        machine.wait_until_succeeds("sigiro healthcheck", timeout=120)
+        # A login shell, so the module's SIGIRO_ENDPOINT session variable
+        # applies; `exposed` is not on the client's default port.
+        machine.wait_until_succeeds("bash -lc 'sigiro healthcheck'", timeout=120)
+
+    with subtest("client commands follow a non-default port"):
+        exposed.succeed("bash -lc 'test \"$SIGIRO_ENDPOINT\" = http://127.0.0.1:19999'")
+        exposed.succeed("bash -lc 'sigiro status' | grep -q '127.0.0.1:19999'")
 
     with subtest("the default bind stays on loopback"):
         server.succeed("ss -ltnH | grep -q '127.0.0.1:9999'")
@@ -44,8 +52,8 @@ testers.runNixOSTest {
         exposed.fail("curl --silent --fail --max-time 5 http://server:9999/health")
 
     with subtest("an explicit bind with openFirewall is reachable"):
-        server.succeed("curl --silent --fail --max-time 5 http://exposed:9999/health")
-        server.succeed("curl --silent --fail --max-time 5 -o /dev/null http://exposed:9999/dashboard/")
+        server.succeed("curl --silent --fail --max-time 5 http://exposed:19999/health")
+        server.succeed("curl --silent --fail --max-time 5 -o /dev/null http://exposed:19999/dashboard/")
 
     with subtest("settings reach the service"):
         server.succeed("systemctl show sigiro -p Environment | grep -q SIGIRO_RETENTION_DAYS=7")

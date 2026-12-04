@@ -19,6 +19,7 @@ let
       home.homeDirectory = lib.mkOption { type = lib.types.str; };
       home.packages = lib.mkOption { type = lib.types.listOf lib.types.package; };
       home.activation = anything;
+      home.sessionVariables = anything;
       xdg.dataHome = lib.mkOption { type = lib.types.str; };
       launchd.agents = anything;
       systemd.user.services = anything;
@@ -79,6 +80,11 @@ let
       config.systemd.user.services.sigiro;
 in
 assert expect "SIGIRO_HTTP_PORT" env.SIGIRO_HTTP_PORT "19999";
+assert expect "SIGIRO_ENDPOINT" env.SIGIRO_ENDPOINT "http://127.0.0.1:19999";
+# The user's shell, where `sigiro status`, `sigiro mcp` and agents run, must
+# reach the service on its configured port too.
+assert expect "session SIGIRO_ENDPOINT" config.home.sessionVariables.SIGIRO_ENDPOINT
+  "http://127.0.0.1:19999";
 assert expect "SIGIRO_RETENTION_DAYS" env.SIGIRO_RETENTION_DAYS "7";
 assert expect "SIGIRO_DUCKDB_MEMORY_LIMIT" env.SIGIRO_DUCKDB_MEMORY_LIMIT "2GB";
 assert expect "SIGIRO_DATA_DIR" env.SIGIRO_DATA_DIR (
