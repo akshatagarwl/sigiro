@@ -408,6 +408,29 @@ pub fn hosted_data_dir() -> Result<camino::Utf8PathBuf> {
 pub static ENDPOINT: Envar<String> =
     Envar::on_startup("SIGIRO_ENDPOINT", || EnvarDef::Default(String::new()));
 
+/// The sops-encrypted file that holds the CLI's hosted login. Empty selects
+/// `credentials.sops.json` in `sigiro/` under the platform config directory.
+pub(crate) static CREDENTIALS_FILE: Envar<String> =
+    Envar::on_demand("SIGIRO_CREDENTIALS_FILE", || {
+        EnvarDef::Default(String::new())
+    });
+
+/// Comma-separated age recipients the hosted login is encrypted to. Empty
+/// falls back to sops' `SOPS_AGE_RECIPIENTS`, then to the public keys of the
+/// identities sops decrypts with.
+pub(crate) static SOPS_AGE_RECIPIENTS: Envar<String> =
+    Envar::on_demand("SIGIRO_SOPS_AGE_RECIPIENTS", || {
+        EnvarDef::Default(String::new())
+    });
+
+/// sops' own settings, read only to find the age key the login is encrypted to.
+pub(crate) static SOPS_OWN_AGE_RECIPIENTS: Envar<String> =
+    Envar::on_demand("SOPS_AGE_RECIPIENTS", || EnvarDef::Default(String::new()));
+pub(crate) static SOPS_AGE_KEY_FILE: Envar<String> =
+    Envar::on_demand("SOPS_AGE_KEY_FILE", || EnvarDef::Default(String::new()));
+pub(crate) static XDG_CONFIG_HOME: Envar<String> =
+    Envar::on_demand("XDG_CONFIG_HOME", || EnvarDef::Default(String::new()));
+
 /// Public Blume documentation MCP endpoint. Override this for a self-hosted
 /// docs deployment; no Sigiro credential is sent to this endpoint. When it is
 /// unreachable, `sigiro mcp` answers the same tools from the docs built into

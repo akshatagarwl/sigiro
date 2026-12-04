@@ -35,6 +35,7 @@ pub mod responses;
 pub mod runtime_metrics;
 pub mod schema;
 pub mod server;
+pub(crate) mod sops_store;
 pub(crate) mod static_site;
 pub mod storage;
 pub mod storage_health;

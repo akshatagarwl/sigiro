@@ -60,7 +60,9 @@ sigiro auth status
 `sigiro signup` emails a six-digit OTP and prompts for it securely in the
 terminal. It creates and activates exactly one personal workspace, completes
 OAuth device authorization internally without a browser, and stores
-refresh/access credentials in your operating system's credential store.
+refresh/access credentials in a [sops](https://github.com/getsops/sops) file
+encrypted to your age key (see [the CLI reference](/docs/reference/cli) for the
+key and file locations).
 
 **Every login is bound to one workspace, and the browser names it.** The
 approval page shows which workspace the CLI will use. If your account belongs to

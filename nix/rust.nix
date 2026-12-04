@@ -15,6 +15,8 @@
   pkgsStatic,
   duckdb,
   cacert,
+  sops,
+  age,
   file,
   nukeReferences,
   darwin,
@@ -282,8 +284,13 @@ in
       // {
         cargoArtifacts = workspaceArtifacts;
         # reqwest's rustls client refuses to build without a CA store, which
-        # the sandbox lacks; the tests talk to loopback servers only.
-        nativeCheckInputs = [ cacert ];
+        # the sandbox lacks; the tests talk to loopback servers only. sops and
+        # age let the credential-store test encrypt a login for real.
+        nativeCheckInputs = [
+          cacert
+          sops
+          age
+        ];
       }
     );
   };

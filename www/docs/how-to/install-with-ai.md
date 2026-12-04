@@ -71,7 +71,7 @@ Rules:
   for an existing account, use `sigiro auth login`. Never hardcode credentials.
 - If a file already initializes the OTel SDK, update it rather than re-initializing
 - For automation only, read credentials from the environment; interactive users should
-  use the OS credential store via `sigiro signup` or `sigiro auth login`
+  use the sops-encrypted login that `sigiro signup` or `sigiro auth login` stores
 ```
 
 If the agent detects the wrong language, tell it directly:
