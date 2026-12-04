@@ -18,12 +18,13 @@ _your application_ at sigiro. Use both when you need both views.
 Install the public skill before you start the agent:
 
 ```bash
-npx skills add Arnav12114/skills
+npx skills add akshatagarwl/sigiro
 ```
 
-The [`debug-with-sigiro` skill](https://github.com/Arnav12114/skills) teaches the
-agent how to inspect telemetry in sigiro. It does not change the telemetry
-settings in this guide.
+The [`debug-with-sigiro` skill](https://github.com/akshatagarwl/sigiro/tree/main/skills/debug-with-sigiro)
+teaches the agent how to inspect telemetry in sigiro. It installs into
+`~/.agents/skills`, which Claude Code, Codex and Pi read. It does not change the
+telemetry settings in this guide.
 
 ## Before you start
 
@@ -69,9 +70,9 @@ If the file already has an `env` object, merge the keys into it. The same
 variables also work as `export` statements in the shell that starts `claude`.
 
 Tracing is beta in Claude Code. `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` and
-`OTEL_TRACES_EXPORTER=otlp` turn it on. Without traces, the `gen_ai` and
-`operation_summaries` sections of a diagnosis are empty, but `/v1/services`
-still lists a service that sent logs or metrics. See
+`OTEL_TRACES_EXPORTER=otlp` turn it on. Without traces, `sigiro_spans` has no
+rows for the agent, but `/v1/services` still lists a service that sent logs or
+metrics. See
 [Claude Code monitoring](https://code.claude.com/docs/en/monitoring-usage) for the
 version you run.
 
@@ -383,9 +384,9 @@ curl http://127.0.0.1:9999/v1/services
 
 Find the agent's entry and inspect `signals.spans`, `signals.logs`, and
 `signals.metrics`. A service with zero spans but nonzero logs or metrics is
-sending telemetry; it is not a failed install. Only expect span-based diagnosis
-(`gen_ai` and `operation_summaries`) when `signals.spans` is nonzero. If you
-enabled traces but see zero spans, check the agent's trace exporter settings.
+sending telemetry; it is not a failed install. Only expect span queries to
+return rows when `signals.spans` is nonzero. If you enabled traces but see zero
+spans, check the agent's trace exporter settings.
 Do not guess the emitted vocabulary: query only the signal tables with nonzero
 counts. Replace the two timestamps with literal UTC bounds around your test
 session. For spans:
