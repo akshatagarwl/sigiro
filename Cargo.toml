@@ -112,7 +112,6 @@ rmcp = { version = "3.1.2", features = ["client", "server", "macros", "transport
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
 tokio-metrics = "0.5.1"
 oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest", "rustls-tls"] }
-keyring = "4.2.0"
 webbrowser = { version = "1.2.4", features = ["hardened"] }
 rpassword = "7.4.0"
 

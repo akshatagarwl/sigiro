@@ -14,8 +14,6 @@ const HOSTED_AUTH_ORIGIN: &str = "https://sigiro.com";
 pub(crate) const HOSTED_ISSUER: &str = "https://sigiro.com/api/auth";
 pub(crate) const HOSTED_RESOURCE: &str = "https://sigiro.com";
 pub(crate) const CLI_CLIENT_ID: &str = "https://sigiro.com/.well-known/oauth-client.json";
-const KEYRING_SERVICE: &str = "sigiro";
-const KEYRING_USER: &str = "hosted-oauth";
 const REFRESH_SKEW_SECONDS: u64 = 60;
 const REQUESTED_SCOPES: &[&str] = &[
     "openid",
@@ -100,44 +98,6 @@ pub(crate) trait CredentialStore: Send + Sync {
     fn delete(&self) -> Result<bool>;
 }
 
-/// The operating-system credential store (Keychain, Credential Manager,
-/// Secret Service).
-struct KeyringStore;
-
-impl CredentialStore for KeyringStore {
-    fn read(&self) -> Result<Option<StoredCredentials>> {
-        let entry = keyring_entry()?;
-        match entry.get_password() {
-            Ok(encoded) => serde_json::from_str(&encoded)
-                .context("stored Sigiro credentials are malformed")
-                .map(Some),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => {
-                Err(anyhow::Error::new(error).context("failed to read Sigiro credentials"))
-            }
-        }
-    }
-
-    fn write(&self, credentials: &StoredCredentials) -> Result<()> {
-        let encoded =
-            serde_json::to_string(credentials).context("failed to encode Sigiro credentials")?;
-        keyring_entry()?
-            .set_password(&encoded)
-            .context("failed to store Sigiro credentials in the OS credential store")
-    }
-
-    fn delete(&self) -> Result<bool> {
-        let entry = keyring_entry()?;
-        match entry.delete_credential() {
-            Ok(()) => Ok(true),
-            Err(keyring::Error::NoEntry) => Ok(false),
-            Err(error) => {
-                Err(anyhow::Error::new(error).context("failed to delete Sigiro credentials"))
-            }
-        }
-    }
-}
-
 async fn blocking<T: Send + 'static>(
     store: &std::sync::Arc<dyn CredentialStore>,
     operation: impl FnOnce(&dyn CredentialStore) -> Result<T> + Send + 'static,
@@ -172,24 +132,23 @@ fn now() -> Result<u64> {
         .as_secs())
 }
 
-fn keyring_entry() -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).context("OS credential store is unavailable")
-}
-
-fn keyring_store() -> std::sync::Arc<dyn CredentialStore> {
-    std::sync::Arc::new(KeyringStore)
+/// The sops-encrypted credentials file (`crate::sops_store`).
+fn credential_store() -> Result<std::sync::Arc<dyn CredentialStore>> {
+    Ok(std::sync::Arc::new(
+        crate::sops_store::SopsStore::from_config()?,
+    ))
 }
 
 async fn read_credentials() -> Result<Option<StoredCredentials>> {
-    blocking(&keyring_store(), |store| store.read()).await
+    blocking(&credential_store()?, |store| store.read()).await
 }
 
 async fn write_credentials(credentials: StoredCredentials) -> Result<()> {
-    blocking(&keyring_store(), move |store| store.write(&credentials)).await
+    blocking(&credential_store()?, move |store| store.write(&credentials)).await
 }
 
 async fn delete_credentials() -> Result<bool> {
-    blocking(&keyring_store(), |store| store.delete()).await
+    blocking(&credential_store()?, |store| store.delete()).await
 }
 
 fn oauth_http_client() -> Result<oauth2::reqwest::Client> {
@@ -513,7 +472,7 @@ pub async fn access_token() -> Result<String> {
 
 impl OAuthSession {
     pub(crate) async fn load() -> Result<Option<Self>> {
-        Self::load_from(keyring_store()).await
+        Self::load_from(credential_store()?).await
     }
 
     pub(crate) async fn load_from(

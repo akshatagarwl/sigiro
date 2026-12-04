@@ -7,7 +7,7 @@ pub enum ClientAuth {
     Open,
     /// Bearer token auth.
     Bearer { token: String },
-    /// OAuth tokens stored in the operating-system credential store.
+    /// OAuth tokens stored in the sops-encrypted credentials file.
     OAuth {
         session: std::sync::Arc<crate::oauth::OAuthSession>,
     },
@@ -216,8 +216,8 @@ impl SigiroClient {
 
 /// Build a client from config.
 ///
-/// An explicit `SIGIRO_ACCESS_TOKEN` takes precedence over the operating-system
-/// credential store. A stored OAuth login selects the hosted endpoint unless
+/// An explicit `SIGIRO_ACCESS_TOKEN` takes precedence over the sops-encrypted
+/// credentials file. A stored OAuth login selects the hosted endpoint unless
 /// `SIGIRO_ENDPOINT` is explicitly configured.
 pub async fn try_build_client() -> anyhow::Result<SigiroClient> {
     let configured_endpoint = crate::config::ENDPOINT

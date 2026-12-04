@@ -11,10 +11,25 @@ server commands remain attached to their protocol or listener.
 For a new hosted account, run `sigiro signup --name "Your Name" --email
 you@example.com`. It emails a six-digit OTP, prompts for it securely in the
 terminal, creates and activates exactly one personal workspace, completes OAuth
-device authorization internally, and stores refresh/access credentials in the OS
-credential store. For an existing account, use browser-based `sigiro auth login`;
-`--no-browser` prints its verification URL instead. `sigiro auth status`,
-`sigiro auth token`, and `sigiro auth logout` manage the stored session.
+device authorization internally, and stores refresh/access credentials in a
+[sops](https://github.com/getsops/sops) file encrypted to your age key. For an
+existing account, use browser-based `sigiro auth login`; `--no-browser` prints
+its verification URL instead. `sigiro auth status`, `sigiro auth token`, and
+`sigiro auth logout` manage the stored session.
+
+The login needs `sops` on `PATH` and an age key. sigiro encrypts to the first
+of these that is set:
+
+1. `SIGIRO_SOPS_AGE_RECIPIENTS` (comma-separated `age1…` keys);
+2. `SOPS_AGE_RECIPIENTS`;
+3. the public keys in the identity file sops decrypts with: `SOPS_AGE_KEY_FILE`,
+   then `~/.config/sops/age/keys.txt`, then `sops/age/keys.txt` in the platform
+   config directory.
+
+Without a key, create one with `age-keygen -o ~/.config/sops/age/keys.txt`. The
+file is `credentials.sops.json` in `sigiro/` under the platform config directory
+(`~/.config` on Linux, `~/Library/Application Support` on macOS); set
+`SIGIRO_CREDENTIALS_FILE` to keep it elsewhere.
 
 The global flag `--token <TOKEN>` is an explicit override for automation. It
 overrides `SIGIRO_ACCESS_TOKEN`. Open-mode self-hosted servers do not require it;
