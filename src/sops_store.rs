@@ -49,17 +49,33 @@ impl SopsStore {
         age_recipients()
     }
 
-    /// `SIGIRO_CREDENTIALS_FILE`, or `credentials.sops.json` in sigiro's
-    /// directory under the platform config directory.
+    /// `SIGIRO_CREDENTIALS_FILE`, or `sigiro/credentials.sops.json` under
+    /// `$XDG_CONFIG_HOME` (`~/.config` when unset) on every platform.
+    ///
+    /// Not the platform config directory: on macOS that is
+    /// `~/Library/Application Support`, the same `sigiro/` directory `serve`
+    /// keeps its data in, so clearing the data for a schema upgrade also
+    /// deleted the login. A login left there by an earlier release is moved
+    /// once.
     pub(crate) fn from_config() -> Result<Self> {
         let configured = crate::config::CREDENTIALS_FILE.value()?;
         if !configured.is_empty() {
             return Ok(Self::new(configured.into()));
         }
-        let base = dirs::config_dir().context("cannot determine the config directory")?;
-        let base = Utf8PathBuf::from_path_buf(base)
-            .map_err(|path| anyhow::anyhow!("config directory is not UTF-8: {}", path.display()))?;
-        Ok(Self::new(base.join("sigiro").join("credentials.sops.json")))
+        let xdg = crate::config::XDG_CONFIG_HOME.value()?;
+        let config_home = if xdg.is_empty() {
+            dirs::home_dir()
+                .context("cannot determine the home directory")?
+                .join(".config")
+        } else {
+            xdg.into()
+        };
+        let path = utf8(config_home.join("sigiro").join(CREDENTIALS_FILE_NAME))?;
+        if let Some(platform) = dirs::config_dir() {
+            let legacy = utf8(platform.join("sigiro").join(CREDENTIALS_FILE_NAME))?;
+            move_legacy_login(&legacy, &path)?;
+        }
+        Ok(Self::new(path))
     }
 
     fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>> {
@@ -203,6 +219,24 @@ fn public_keys(contents: &str) -> Vec<String> {
         .collect()
 }
 
+const CREDENTIALS_FILE_NAME: &str = "credentials.sops.json";
+
+fn utf8(path: std::path::PathBuf) -> Result<Utf8PathBuf> {
+    Utf8PathBuf::from_path_buf(path)
+        .map_err(|path| anyhow::anyhow!("path is not UTF-8: {}", path.display()))
+}
+
+/// Move a login from `legacy` to `path` when only `legacy` exists. A no-op
+/// when they are the same file (Linux) or the new one is already there.
+fn move_legacy_login(legacy: &Utf8Path, path: &Utf8Path) -> Result<()> {
+    if legacy == path || path.exists() || !legacy.exists() {
+        return Ok(());
+    }
+    create_private_dir(path.parent().unwrap_or(Utf8Path::new(".")))?;
+    std::fs::rename(legacy, path)
+        .with_context(|| format!("failed to move the Sigiro login from {legacy} to {path}"))
+}
+
 fn create_private_dir(dir: &Utf8Path) -> Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -284,6 +318,31 @@ mod tests {
         );
         assert!(store.delete().unwrap());
         assert!(store.read().unwrap().is_none());
+    }
+
+    #[test]
+    fn moves_a_login_out_of_the_data_directory_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let legacy = root.join("Application Support/sigiro/credentials.sops.json");
+        let path = root.join(".config/sigiro/credentials.sops.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "old").unwrap();
+
+        move_legacy_login(&legacy, &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert!(!legacy.exists());
+
+        // A newer login at the new path is never overwritten.
+        std::fs::write(&legacy, "stale").unwrap();
+        std::fs::write(&path, "new").unwrap();
+        move_legacy_login(&legacy, &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert!(legacy.exists());
+
+        // Same path (Linux, where both directories are ~/.config): nothing moves.
+        move_legacy_login(&path, &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     }
 
     #[test]

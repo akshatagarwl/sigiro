@@ -409,7 +409,7 @@ pub static ENDPOINT: Envar<String> =
     Envar::on_startup("SIGIRO_ENDPOINT", || EnvarDef::Default(String::new()));
 
 /// The sops-encrypted file that holds the CLI's hosted login. Empty selects
-/// `credentials.sops.json` in `sigiro/` under the platform config directory.
+/// `~/.config/sigiro/credentials.sops.json` (under `$XDG_CONFIG_HOME` when set).
 pub(crate) static CREDENTIALS_FILE: Envar<String> =
     Envar::on_demand("SIGIRO_CREDENTIALS_FILE", || {
         EnvarDef::Default(String::new())
