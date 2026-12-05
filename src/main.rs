@@ -197,16 +197,9 @@ async fn main() -> Result<()> {
 
     let serves = matches!(cli.command, None | Some(Command::Serve { .. }));
 
-    // Rust ignores SIGPIPE at startup, so a client command whose reader exited
-    // first (`sigiro status | true`) panicked in println! with exit code 101.
-    // Client commands get the default back and end quietly, as other CLIs do
-    // (exit 141 in a shell). The server keeps ignoring it: a client hanging up
-    // mid-response must not kill it.
     #[cfg(unix)]
     if !serves {
-        // SAFETY: called once at startup, before any other thread could be
-        // writing to a pipe; restores the process default disposition.
-        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+        restore_default_sigpipe();
     }
     let _telemetry_guard = if serves {
         init_self_telemetry()?
@@ -472,6 +465,20 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Give a client command the default SIGPIPE disposition back.
+///
+/// Rust ignores SIGPIPE at startup, so a client command whose reader exited
+/// first (`sigiro status | true`) panicked in `println!` with exit code 101.
+/// With the default it ends quietly, as other CLIs do (exit 141 in a shell).
+/// `serve` never calls this: a client hanging up mid-response must not kill
+/// the server.
+#[cfg(unix)]
+fn restore_default_sigpipe() {
+    // SAFETY: called once at startup, before any other thread could be
+    // writing to a pipe; restores the process default disposition.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
 }
 
 /// Read the running kernel release via `uname(2)`, or "unknown" if it fails.
