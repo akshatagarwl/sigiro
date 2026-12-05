@@ -247,11 +247,17 @@ What Kani proves in about a second, and what it does not finish:
 
 ## Changesets
 
-The changelog and the version of the `sigiro` binary come from
+The changelog comes from
 [Changesets](https://github.com/changesets/changesets). Run
-`pnpm run changeset`, choose the bump (`patch` for fixes, `minor` for features,
-`major` for breaking changes), and write one line for the changelog. Commit the
-generated `.changeset/*.md` file with your change.
+`pnpm run changeset`, pick any bump (it is not used; see below), and write one
+line for the changelog. Commit the generated `.changeset/*.md` file with your
+change.
+
+Releases are numbered by calendar: `YEAR.MONTH.N`, where `N` counts that
+month's releases from 0 (`2026.12.0`, `2026.12.1`, then `2027.1.0`).
+`scripts/calver.mjs` sets the number, so a version is never reused, and it is
+still valid SemVer for Cargo and `sort -V`. Say a change is breaking in its
+changeset line, not through the bump.
 
 The repository root (`package.json`, named `sigiro`) is the only versioned
 package; its `version` is the binary's version. `auth/`, `cloud/`,
@@ -264,11 +270,11 @@ never a failure. For changes that need no changelog line, ignore it or run
 
 1. When `main` has pending changesets, a maintainer (or an agent) runs
    `pnpm run release:pr`. From `origin/main` it runs `pnpm run release:version`,
-   which bumps `package.json`, copies the version into `Cargo.toml` and
+   which numbers the release by calendar in `package.json`, copies it into `Cargo.toml` and
    `Cargo.lock`, adds the release to `CHANGELOG.md` and deletes the consumed
    changesets. It then commits on `release/v<version>`, pushes and opens the PR
    with `gh`. `pnpm run release:pr --dry-run` shows the commit without pushing.
-2. CI runs on that PR like any other. Review the bump and the changelog, then
+2. CI runs on that PR like any other. Review the changelog, then
    merge it.
 3. On the push to `main`, the `release` job in `ci.yml` sees a version with no
    tag, pushes `v<version>` and, in the same run, publishes three archives and
