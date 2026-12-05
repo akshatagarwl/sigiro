@@ -366,9 +366,6 @@ fn pretty<T: Serialize>(value: &T) -> String {
     serde_json::to_string_pretty(value).unwrap_or_else(|_| "[]".to_string())
 }
 
-// ---- Argument coercion, after Blume's Zod preprocess pipes: an argument is
-// never rejected for its shape, only read as "absent" when unusable.
-
 fn text_arg(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(s)) => s.clone(),
@@ -430,7 +427,7 @@ fn js_number(value: &Value) -> Option<f64> {
         Value::String(s) => s.trim().parse::<f64>().ok(),
         Value::Bool(b) => Some(f64::from(u8::from(*b))),
         Value::Null => Some(0.0),
-        // An array converts through its string form: `[]` is "", `[7]` is "7".
+
         Value::Array(items) => match items.as_slice() {
             [] => Some(0.0),
             [Value::Bool(_) | Value::Object(_)] => None,
@@ -448,7 +445,7 @@ fn limit_arg(value: Option<&Value>) -> Option<usize> {
         return None;
     }
     let clamped = number.trunc().clamp(1.0, MAX_SEARCH_LIMIT as f64);
-    // In 1..=20 by the clamp above.
+
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Some(clamped as usize)
 }
@@ -461,8 +458,6 @@ fn matches_facets(
         .iter()
         .all(|(key, value)| facets.and_then(|f| f.get(key)) == Some(value))
 }
-
-// ---- Routes, after Blume's `core/base-path.ts`.
 
 fn normalize_page_route(input: &str) -> String {
     let trimmed = input.trim().trim_end_matches('/');
@@ -545,8 +540,6 @@ fn excerpt(doc: &Document) -> String {
         head.to_string()
     }
 }
-
-// ---- Search: Orama's BM25 over Blume's tokenization.
 
 /// How a locale's text is cut into index terms (Blume's `orama-index.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -859,8 +852,7 @@ impl SearchIndex {
                     Field::Title => tokenizer.tokenize(&doc.title),
                     Field::Description => tokenizer.tokenize(&doc.description),
                     Field::Content => tokenizer.tokenize(&doc.content),
-                    // An array property: each element is inserted on its own,
-                    // and the last one's length is the one Orama keeps.
+
                     Field::Keywords => doc
                         .keywords
                         .last()
@@ -871,7 +863,6 @@ impl SearchIndex {
                 let len = tokens.len();
                 let mut frequencies = HashMap::new();
                 for token in &tokens {
-                    // Tokens are unique per value, so every count is 1.
                     #[allow(clippy::cast_precision_loss)]
                     frequencies.insert(token.clone(), 1.0 / len as f64);
                     index.postings.entry(token.clone()).or_default().push(id);
@@ -937,7 +928,7 @@ impl SearchIndex {
                         .is_none_or(|wanted| matches_facets(doc.facets.as_ref(), wanted))
             })
             .collect();
-        // The Latin group first, then each translated locale, as Blume merges.
+
         let mut groups: Vec<(Option<String>, Tokenizer)> = Vec::new();
         let latin = self.groups.iter().position(Option::is_none);
         for id in latin.into_iter().chain(0..self.groups.len()) {
@@ -1021,7 +1012,7 @@ impl SearchIndex {
                 }
             }
         }
-        // Ranked by score times the page's boost; ties go to the earlier page.
+
         let mut results: Vec<(usize, f64)> = scores
             .into_iter()
             .map(|(id, score)| (id, score * self.boosts[id]))
@@ -1158,7 +1149,7 @@ mod tests {
         assert!(en.starts_with("{\n  \"actions\""));
         assert_ne!(en, ja);
         assert_eq!(en, xx);
-        // Unversioned site: a version id is ignored, as hosted.
+
         let (is_error, v) = call(&docs, "get_navigation", &json!({ "version": "v9" }));
         assert!(!is_error);
         assert_eq!(v, en);

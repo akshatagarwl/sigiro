@@ -401,7 +401,7 @@ pub async fn signup(name: String, email: String) -> Result<AuthStatus> {
     .json()
     .await
     .context("failed to read the provisioned workspace")?;
-    // Signup never picks between workspaces on the user's behalf.
+
     ensure!(
         provisioned.organizations <= 1,
         "{email} already belongs to several workspaces; run `sigiro auth login` and choose one"
@@ -535,9 +535,6 @@ impl OAuthSession {
             Err(RequestTokenError::ServerResponse(response))
                 if response.error() == &BasicErrorResponseType::InvalidGrant =>
             {
-                // A process that refreshed at the same moment may still be
-                // writing the token it rotated to. Give it a moment, and keep
-                // its login rather than deleting it.
                 for wait in [Duration::ZERO, ROTATION_SETTLE] {
                     tokio::time::sleep(wait).await;
                     if let Some(stored) = self.rotated_elsewhere(&credentials.refresh_token).await?
@@ -691,8 +688,6 @@ mod tests {
         let store: Arc<dyn CredentialStore> = Arc::new(MemoryStore::default());
         store.write(&expired(&token_endpoint, "refresh-0")).unwrap();
 
-        // Two processes, say an agent's `sigiro mcp` and a shell's
-        // `sigiro auth token`, load the same refresh token.
         let mcp = OAuthSession::load_from(Arc::clone(&store))
             .await
             .unwrap()
@@ -703,13 +698,12 @@ mod tests {
             .unwrap();
 
         assert_eq!(shell.access_token().await.unwrap(), "access-1");
-        // `mcp` still holds the rotated-away refresh-0 in memory.
+
         assert_eq!(mcp.access_token().await.unwrap(), "access-1");
         assert_eq!(*exchanges.lock(), 1, "the fresh stored token is reused");
         let stored = store.read().unwrap().expect("the login must survive");
         assert_eq!(stored.refresh_token.as_deref(), Some("refresh-1"));
 
-        // After a 401 the session forces a refresh; the adopted token works.
         assert_eq!(mcp.force_refresh().await.unwrap(), "access-2");
         assert_eq!(shell.force_refresh().await.unwrap(), "access-2");
         assert!(store.read().unwrap().is_some());

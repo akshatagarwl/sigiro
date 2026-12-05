@@ -107,8 +107,7 @@ impl CredentialStore for SopsStore {
         let encrypted = self.encrypt(&plaintext)?;
         let dir = self.path.parent().unwrap_or(Utf8Path::new("."));
         create_private_dir(dir)?;
-        // Write beside the target and rename, so a process reading at the same
-        // moment sees the old login or the new one, never half a file.
+
         let mut file = tempfile::NamedTempFile::new_in(dir)
             .with_context(|| format!("failed to create a temporary file in {dir}"))?;
         file.write_all(&encrypted)
@@ -333,14 +332,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
         assert!(!legacy.exists());
 
-        // A newer login at the new path is never overwritten.
         std::fs::write(&legacy, "stale").unwrap();
         std::fs::write(&path, "new").unwrap();
         move_legacy_login(&legacy, &path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
         assert!(legacy.exists());
 
-        // Same path (Linux, where both directories are ~/.config): nothing moves.
         move_legacy_login(&path, &path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     }

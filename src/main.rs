@@ -160,24 +160,20 @@ fn format_output(value: &serde_json::Value) -> Result<String> {
     Ok(serde_json::to_string_pretty(value)?)
 }
 
-// The one place allowed to touch the process environment directly, and the
-// reason is ordering rather than convenience. `clippy.toml` bans
-// `std::env::{var,set_var}` so every other reader goes through typed-env
-// (`src/config.rs`); typed-env's `on_startup` variables cache at their first
-// `.value()`, so the CLI flags below MUST be written into the environment
-// before any of them is read. A typed-env setter would be the same write with
-// the same ordering constraint and one more layer to reason about.
-//
-// The panic-hook read is the same story from the other side: it runs during a
-// panic, when the config machinery may itself be the thing that failed, so it
-// reads the raw variable and falls back to `data_dir()`.
+/// The one place allowed to touch the process environment directly, and the
+/// reason is ordering rather than convenience. `clippy.toml` bans
+/// `std::env::{var,set_var}` so every other reader goes through typed-env
+/// (`src/config.rs`); typed-env's `on_startup` variables cache at their first
+/// `.value()`, so the CLI flags below MUST be written into the environment
+/// before any of them is read. A typed-env setter would be the same write with
+/// the same ordering constraint and one more layer to reason about.
+///
+/// The panic-hook read is the same story from the other side: it runs during a
+/// panic, when the config machinery may itself be the thing that failed, so it
+/// reads the raw variable and falls back to `data_dir()`.
 #[allow(clippy::disallowed_methods)]
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Install a panic hook that writes a breadcrumb to stderr and to
-    // data_dir/crash.log so any future silent death leaves a trace
-    // (F-02, F-29). The default panic hook only writes to stderr and
-    // can be missed when stdout is captured by nohup / docker.
     std::panic::set_hook(Box::new(|info| {
         let bt = std::backtrace::Backtrace::force_capture();
         eprintln!("\n[panic] {info}\n[backtrace]\n{bt}");
@@ -199,10 +195,6 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    // OTel self-instrumentation belongs to the server only. A user who points
-    // OTEL_EXPORTER_OTLP_ENDPOINT at Sigiro to instrument their own app must
-    // not have every `sigiro auth status` or `sigiro query` try to export the
-    // CLI's own spans, or warn that SIGIRO_OTEL_AUTH_KEY is missing.
     let serves = matches!(cli.command, None | Some(Command::Serve { .. }));
 
     // Rust ignores SIGPIPE at startup, so a client command whose reader exited
@@ -226,10 +218,9 @@ async fn main() -> Result<()> {
         .as_ref()
         .map(|_| sigiro::runtime_metrics::spawn());
 
-    // This is client-only configuration. Apply it before any command resolves
-    // endpoint configuration, so `--token` has the same behavior as
-    // SIGIRO_ACCESS_TOKEN without changing server authentication.
     if let Some(token) = &cli.token {
+        // SAFETY: startup, before any task is spawned, so no other thread
+        // reads or writes the environment while it changes.
         unsafe { std::env::set_var("SIGIRO_ACCESS_TOKEN", token) };
     }
 
@@ -246,11 +237,8 @@ async fn main() -> Result<()> {
             otlp_http_port,
             otlp_grpc_port,
         }) => {
-            // Apply CLI flags to env before any config::*.value() is called.
-            // The on_startup Envar machinery reads env::var at first .value(),
-            // so this is the only correct ordering. std::env::set_var is
-            // marked unsafe in edition 2024 because it's not thread-safe; we
-            // are single-threaded here (before tokio starts the runtime).
+            // SAFETY: as above: no task is spawned yet, and the flags must be in
+            // the environment before any typed-env setting is first read.
             unsafe {
                 if let Some(v) = data_dir {
                     std::env::set_var("SIGIRO_DATA_DIR", v);
@@ -291,13 +279,6 @@ async fn main() -> Result<()> {
             println!("{}", format_output(&value)?);
         }
         Some(Command::Status) => {
-            // Health is public, but it must come from the server the other
-            // client commands use. Resolving the endpoint separately (always
-            // localhost unless SIGIRO_ENDPOINT was set) made a signed-in hosted
-            // user read the health of whatever happened to listen on :9999,
-            // next to ingest counts fetched from sigiro.com. The /health
-            // endpoint is the single source of truth for "ready" vs "starting"
-            // vs "degraded"; the CLI does not read the .ready file directly.
             let client = sigiro::client::try_build_client().await;
             let base_url = client.as_ref().map_or_else(
                 |_| {
@@ -356,10 +337,7 @@ async fn main() -> Result<()> {
                 Ok(HealthResponse::Degraded { reason }) => ("degraded".to_string(), reason),
                 Err(e) => ("unreachable".to_string(), format!("{e:#}")),
             };
-            // F-21/F-31: include a recent_ingest block so the user can see at a
-            // glance whether the server is actually receiving data. If auth or
-            // query setup fails, report the exact failure instead of silently
-            // collapsing it to null.
+
             let recent_ingest = if matches!(state.as_str(), "ready" | "starting") {
                 match &client {
                     Ok(client) => match client.query(
@@ -398,9 +376,6 @@ async fn main() -> Result<()> {
             println!("{}", format_output(&value)?);
         }
         Some(Command::Healthcheck) => {
-            // Shell-free liveness probe for the distroless container HEALTHCHECK.
-            // /health is public (no auth). Exit 0 only when fully Ready so the
-            // orchestrator doesn't route to a still-initializing instance.
             let configured_endpoint = sigiro::config::ENDPOINT.value().unwrap_or_default();
             let base_url = if configured_endpoint.is_empty() {
                 "http://localhost:9999"
@@ -462,16 +437,11 @@ async fn main() -> Result<()> {
             println!("{}", format_output(&serde_json::to_value(status)?)?);
         }
         Some(Command::Mcp) => {
-            // stdio transport: the client owns the process lifetime, so this
-            // runs until the peer closes. Logging must NOT go to stdout —
-            // stdout is the JSON-RPC channel and any stray byte corrupts the
-            // stream (see init_basic_subscriber, which writes to stderr).
             use rmcp::ServiceExt;
             let client = sigiro::client::try_build_client().await?;
             tracing::info!(endpoint = client.base_url(), "starting sigiro MCP server");
             let mut service = sigiro::mcp::SigiroMcp::new(client);
-            // The hosted docs MCP when it answers; the docs built into this
-            // binary when it does not (offline, timeout, error).
+
             let offline = sigiro::docs_mcp::OfflineDocs::embedded();
             match (sigiro::mcp::connect_docs().await, offline) {
                 (Ok((docs, tools)), offline) => {
@@ -506,6 +476,8 @@ async fn main() -> Result<()> {
 
 /// Read the running kernel release via `uname(2)`, or "unknown" if it fails.
 fn probe_kernel_release() -> String {
+    // SAFETY: uname fills a zeroed, owned utsname; release is NUL-terminated
+    // when it returns 0, and is read only in that case.
     unsafe {
         let mut utsname: libc::utsname = std::mem::zeroed();
         if libc::uname(&mut utsname) == 0 {
@@ -519,9 +491,6 @@ fn probe_kernel_release() -> String {
 }
 
 async fn run_serve() -> Result<()> {
-    // Hosted mode has an explicit persistent filesystem contract. Do not let
-    // an inherited SIGIRO_DATA_DIR silently put hosted telemetry/admin state in
-    // a developer's home directory.
     let storage_mode = sigiro::storage::StorageMode::from_env()?;
     let dir = if storage_mode.is_hosted() {
         sigiro::config::hosted_data_dir()?
@@ -532,16 +501,10 @@ async fn run_serve() -> Result<()> {
         .with_context(|| format!("failed to create data directory {dir}"))?;
     tracing::info!(%dir, "sigiro starting");
 
-    // Init-complete flag — flipped at the tail of init so /health reports
-    // Ready only after the server is actually serving traffic. Owned by
-    // run_serve, borrowed by AppState via Arc<AtomicBool>.
     let init_complete = Arc::new(AtomicBool::new(false));
 
-    // Admin state (instance status, alerts, ingest keys) is one SQLite file in
-    // the data directory, in every mode.
     let admin_conn = sigiro::admin::open_admin_db(&dir)?;
-    // Every open project is a DuckDB database with its own memory limit, so
-    // the pool keeps only as many open as fit the total budget (#189).
+
     let max_open_projects = sigiro::config::max_open_projects(100)?;
     tracing::info!(
         max_open_projects,
@@ -555,23 +518,6 @@ async fn run_serve() -> Result<()> {
 
     let kernel = probe_kernel_release();
 
-    // Pre-create the "default" project.
-    //
-    // - Quack enabled (SIGIRO_QUERY_SURFACE=quack): ALWAYS pre-create,
-    //   regardless of storage mode. The quack query surface is served over a
-    //   connection *cloned from the "default" project's* pool entry (see
-    //   crate::server::run_servers's `pool.clone_connection("default")`) —
-    //   this holds whether "default" keeps its Parquet locally or in S3. A
-    //   pre-create failure here used to be downgraded to a non-fatal WARN
-    //   unconditionally, which let boot continue into a server that then
-    //   failed minutes later with the misleading "connection not found for
-    //   project default — call create_project() first" instead of this, its
-    //   real cause. Fail loud here instead.
-    // - Quack disabled + local storage: pre-create so ad-hoc local queries
-    //   work without ingest first; non-fatal on failure (existing behavior).
-    // - Quack disabled + hosted: skip — tenants (including one that might
-    //   happen to be named "default") are created on first use; there is no
-    //   single edge here that needs "default" to exist up front.
     let storage_mode = pool.storage_mode();
     let hosted = storage_mode.is_hosted();
     let quack_enabled = sigiro::config::query_surface()? == sigiro::config::QuerySurface::Quack;
@@ -600,8 +546,7 @@ async fn run_serve() -> Result<()> {
     } else {
         match pool.create_project("default") {
             Ok(_) => tracing::info!("default project initialized"),
-            // An incompatible on-disk format is fatal: serving would accept
-            // telemetry this build cannot store alongside the old (#100).
+
             Err(e)
                 if e.downcast_ref::<sigiro::storage::StorageFormatError>()
                     .is_some() =>
@@ -618,14 +563,11 @@ async fn run_serve() -> Result<()> {
         }
     }
 
-    // backtrace snapshots the loaded shared-library list once. Start profiling
-    // only after DuckDB has loaded its extensions so their native frames resolve.
     let (_profiling, self_profiling_status) = match start_profiling()? {
         Some(handle) => (Some(handle), "active"),
         None => (None, "disabled"),
     };
 
-    // Runs on a blocking thread: SQLite commits fsync.
     let kernel_owned = kernel.clone();
     let version = env!("CARGO_PKG_VERSION");
     let (returned_conn, ()) = sigiro::admin::with_admin_blocking(admin_conn, move |conn| {
@@ -645,28 +587,9 @@ async fn run_serve() -> Result<()> {
     let admin_conn = returned_conn;
 
     tracing::info!("sigiro init complete — data_dir={}", dir);
-    // The init-complete flag is NOT flipped here. It used to be, and that made
-    // `HealthResponse::Starting` unreachable in production: this line runs
-    // before `run_servers` binds the HTTP listener, so no external client could
-    // ever connect while the flag was false. Measured: zero 503s across 18
-    // instrumented boots, every first successful probe already returned
-    // `{"status":"ready"}`.
-    //
-    // `run_servers` now flips it once `axum_server` reports the HTTP listener
-    // actually bound, so the three-state contract the health handler documents
-    // is real. Everything between here and that bind — the MsgRouter start
-    // below, and inside `run_servers` the quack extension load and
-    // `pool.clone_connection("default")`, which can do an S3-backed attach — is
-    // work that can block or fail, and a probe during it must not
-    // be told the server is ready.
 
     let shared_admin = Arc::new(Mutex::new(admin_conn));
 
-    // Alert control state is injected into both ingest and query surfaces.
-    // Ingest fails when lifecycle state cannot be persisted, forcing OTLP retry.
-    //
-    // `AlertStore::new` touches SQLite, so it is constructed off the async
-    // worker like every other sync admin call.
     let alert_store = {
         let admin = Arc::clone(&shared_admin);
         tokio::task::spawn_blocking(move || sigiro::alerts::AlertStore::new(admin))
@@ -689,7 +612,7 @@ async fn run_serve() -> Result<()> {
     )?);
     router.start();
 
-    // Evict idle connections every 2 minutes
+    /// Evict idle connections every 2 minutes
     const EVICT_INTERVAL_SECS: u64 = 120;
     const MAX_IDLE_SECS: u64 = 300;
     tokio::spawn(run_evictor(
@@ -698,11 +621,6 @@ async fn run_serve() -> Result<()> {
         MAX_IDLE_SECS,
     ));
 
-    // Log the failure here, before it unwinds. Everything between this frame
-    // and `main` drops the boot state on the way out, and a panic in any of
-    // those drops replaces the error with the panic — which is exactly how the
-    // real cause of a production boot failure went unrecorded. The error is
-    // still returned; this only guarantees it is written down first.
     if let Err(error) =
         sigiro::server::run_servers(pool, alert_store, router, dir.clone(), init_complete).await
     {

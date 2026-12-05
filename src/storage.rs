@@ -37,8 +37,7 @@ pub(crate) fn attach_project(
 ) -> Result<()> {
     std::fs::create_dir_all(project_dir)
         .with_context(|| format!("failed to create project directory: {project_dir}"))?;
-    // Every extension is statically linked, so loading it reads nothing from
-    // disk or the network. gatekeeper serves /v1/query (`crate::query_policy`).
+
     match data {
         DataLocation::LocalFilesystem => load_extensions(conn, &["ducklake", "gatekeeper"])?,
         DataLocation::S3(_) => load_extensions(conn, &["ducklake", "gatekeeper", "httpfs"])?,
@@ -47,8 +46,6 @@ pub(crate) fn attach_project(
 
     let attach = project_attach_sql(data, project_dir, project_id)?;
     if let Some(secret_sql) = &attach.secret_sql {
-        // Generic message: the DuckDB error could echo the CREATE SECRET SQL
-        // (with the S3 access key/secret) — never surface it.
         conn.execute_batch(secret_sql).map_err(|_| {
             anyhow::anyhow!(
                 "failed to configure S3 secret — verify SIGIRO_S3_* credentials and endpoint"
@@ -56,9 +53,6 @@ pub(crate) fn attach_project(
         })?;
     }
     conn.execute_batch(&attach.attach_sql).map_err(|error| {
-        // DuckLake pins DATA_PATH into the catalog at creation, so a config
-        // that later points elsewhere (an S3-created catalog now configured for
-        // local Parquet, or the reverse) can never attach. Say that plainly.
         let detail = error.to_string();
         if detail.to_ascii_lowercase().contains("data_path")
             || detail.to_ascii_lowercase().contains("data path")
@@ -477,8 +471,6 @@ fn verify_duckdb_stack(conn: &Connection) -> Result<()> {
          {EXPECTED_DUCKLAKE_VERSION:?}"
     );
 
-    // Read here, before the filesystem lockdown: listing `duckdb_extensions()`
-    // afterwards fails, because it reads the extension directory.
     let gatekeeper_version: String = conn
         .query_row(
             "SELECT extension_version FROM duckdb_extensions() \

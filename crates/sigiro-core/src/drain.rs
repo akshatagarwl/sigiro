@@ -26,16 +26,8 @@ fn masking_rules() -> Vec<drain3::MaskingInstruction> {
             "<UUID>",
         ),
         rule(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", "<IP>"),
-        // Simplified IPv6 — compressed and full forms.
         rule(r"[0-9a-fA-F:]{3,}:[0-9a-fA-F:.]+", "<IP>"),
-        // Hex ids of 8+ chars (trace/span ids, hashes).
         rule(r"\b[0-9a-fA-F]{8,}\b", "<HEX>"),
-        // Int / decimal / scientific. The `(^|[^\w])` prefix plus `${1}` in the
-        // mask re-emit the boundary char, so a digit inside an identifier
-        // (`user_0`) is left alone while a punctuation-led or standalone number
-        // is masked. A leading `-` is absorbed when it starts the number
-        // (`code=-1` → `code=<NUM>`) but kept when it joins a word
-        // (`thread-0` → `thread-<NUM>`). Needs drain3 >= 0.3 (mask expansion).
         rule(r"(^|[^\w])(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)", "${1}<NUM>"),
     ]
 }
@@ -75,8 +67,6 @@ impl DrainTree {
             return (String::new(), 0, Vec::new());
         }
 
-        // drain3 masks the line (see `masking_rules()`) and returns the template
-        // of the cluster it trained into — one masking pass, no separate match.
         let template = match self.matcher.add_log_message(trimmed) {
             Ok(t) => {
                 let mut dense = t.tokens().iter();
@@ -101,10 +91,6 @@ impl DrainTree {
 
         let id = hash_template(&template);
 
-        // Recover the original values behind every variable position by aligning
-        // the raw tokens with the template tokens. drain3 tokenizes on
-        // whitespace, so token counts match; the guard keeps a surprising
-        // mismatch from panicking (values are simply dropped for that line).
         let template_tokens: Vec<&str> = template.split(' ').collect();
         let orig_tokens: Vec<&str> = trimmed.split_whitespace().collect();
         let values = if template_tokens.len() == orig_tokens.len() {

@@ -326,12 +326,6 @@ impl MsgRouter {
     }
 
     pub(crate) async fn run_retention_cleanup(&self, days: u32) -> Result<()> {
-        // `known_project_ids`, NOT `project_ids`. The latter is the live
-        // connection map, and the idle evictor drops anything untouched for
-        // 300s while this runs hourly, so a low-traffic tenant was almost never
-        // pooled at the moment retention fired and was skipped indefinitely.
-        // `writer` below opens a connection for any project that does not have
-        // one, so enumerating beyond the pool is safe.
         for project_id in self.pool.known_project_ids() {
             let (ack, done) = oneshot::channel();
             self.submit(&project_id, WriterCommand::RetentionCleanup { days, ack })
@@ -484,9 +478,6 @@ impl MsgRouter {
     /// the reason they were not.
     #[instrument(skip_all, fields(project_id = %msg.project_id()))]
     pub async fn send(&self, msg: IngestMsg) -> Result<(), RouterError> {
-        // Disk-capacity gate: reject at the very top (before any writer/DuckDB
-        // work) when the box is over its byte cap. All ingest surfaces funnel
-        // through here, so this one check protects every entry point.
         if self.disk.is_over_cap() {
             return Err(RouterError::DiskCapacityExceeded);
         }
@@ -603,7 +594,6 @@ async fn stop_writers(writers: Vec<(String, Arc<WriterHandle>)>, budget: Duratio
     let deadline = tokio::time::Instant::now() + budget;
     let mut joins = Vec::new();
     for (project_id, handle) in writers {
-        // A closed writer is already draining; only a running one needs Stop.
         let _ignored = handle.send(WriterCommand::Stop).is_ok();
         if let Some(thread) = handle.take_thread() {
             joins.push((
@@ -664,9 +654,6 @@ impl MaintenanceSchedule {
     }
 
     fn new(interval: Duration, fd_limit: Option<u64>) -> Self {
-        // A checkpoint merges files and reads every file of a table; keep the
-        // files written between checkpoints, and the files one fallback merge
-        // opens, to a quarter of what the process may have open.
         let quarter = fd_limit.map_or(1024, |limit| (limit / 4).max(16));
         Self {
             interval,
@@ -704,8 +691,7 @@ impl Writer {
         let mut maintenance = Maintenance::new(self.schedule);
         self.health.refresh(&project_id, &tables.conn);
         let exit = self.serve(&mut tables, &mut maintenance, rx);
-        // Close first, then drain: a sender that saw the writer open has
-        // already queued its request, and every later one starts a new writer.
+
         self.handle.close();
         while let Ok(command) = rx.try_recv() {
             self.handle_command(&mut tables, &mut maintenance, command, rx);
@@ -715,7 +701,7 @@ impl Writer {
         }
         self.pool
             .return_writer(&project_id, tables.into_connection());
-        // Shutdown joins and forgets its writers itself.
+
         if exit == WriterExit::Idle {
             self.writers
                 .remove_if(&project_id, |_, current| current.id == self.handle.id);
@@ -928,8 +914,7 @@ impl Maintenance {
             }
             CheckpointOutcome::Failed { error, fallback } => {
                 self.failures += 1;
-                // While the bounded steps make progress, keep going at the
-                // first retry delay; back off only when they fail too.
+
                 let retry = if fallback.is_ok() {
                     self.schedule.first_retry
                 } else {
@@ -937,8 +922,6 @@ impl Maintenance {
                 };
                 self.next = Instant::now() + retry;
                 if fallback.is_ok() {
-                    // The bounded steps wrote the inlined rows and merged
-                    // files, so the file trigger starts over.
                     self.written = Written::default();
                 }
                 health.record_checkpoint(project_id, Some(error));
@@ -1114,7 +1097,6 @@ impl Tables {
         }
         let result = self.append_all(&batches);
         if result.is_err() {
-            // Values that were not written must be written next time.
             self.stored_values.forget(&new_values);
         }
         result
@@ -1173,7 +1155,7 @@ impl Tables {
             let body = body_col.value(i);
             let (template, id, values) = self.drain.classify(body);
             template_ids.push(id);
-            // Store extracted values as JSON array so the original log can be reconstructed.
+
             let values_json =
                 serde_json::to_string(&values).expect("values must serialize to JSON");
             template_values.push(values_json);
@@ -1213,9 +1195,6 @@ impl Tables {
 
     #[tracing::instrument(skip_all, fields(project_id = %project_id, days))]
     fn retention_cleanup(&self, project_id: &str, days: u32) -> Result<()> {
-        // The cutoff is an instant computed here, so it doesn't depend on the
-        // session time zone; `make_timestamptz(<micros>)` turns it into a
-        // TIMESTAMPTZ like the `timestamp` columns.
         let cutoff_micros = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000)
             - i128::from(days) * 86_400 * 1_000_000;
         for table in self.table_names.values() {
@@ -1226,14 +1205,6 @@ impl Tables {
                 .with_context(|| format!("retention cleanup failed for {table}"))?;
         }
 
-        // DELETE writes DuckLake delete-files. The writer's periodic
-        // `CHECKPOINT lake` performs DuckLake's own bounded rewrite,
-        // compaction, snapshot expiry, old-file cleanup, and orphan deletion
-        // using the catalog policy set in `pool::set_ducklake_catalog_policy`.
-        // Do not run that sequence here: the old hand-written reclaim blocked
-        // this same writer thread for more than twenty minutes on a tenant
-        // with 3,115 files, which stopped its ingest and serialized
-        // maintenance for every tenant behind it.
         tracing::info!(project_id, days, "retention cleanup completed");
         Ok(())
     }
@@ -1309,7 +1280,6 @@ impl StoredValues {
 /// Append a table's batches via a DuckLake catalog-qualified appender, inside
 /// the caller's transaction.
 fn append_batches(conn: &Connection, table: &str, batches: &[RecordBatch]) -> Result<()> {
-    // conn.appender("lake.table") fails — must use appender_to_catalog_and_db.
     let bare_table = table.strip_prefix("lake.").unwrap_or(table);
     let mut appender = conn
         .appender_to_catalog_and_db(bare_table, "lake", "main")

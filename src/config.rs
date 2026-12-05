@@ -2,15 +2,6 @@ use anyhow::{Context, Result};
 use std::num::{NonZeroU64, NonZeroUsize};
 use typed_env::{Envar, EnvarDef};
 
-// ---------------------------------------------------------------------------
-// Environment variable definitions
-// ---------------------------------------------------------------------------
-// All env vars are declared here as typed statics. Benefits:
-// - Fail-fast on malformed values (e.g., SIGIRO_HTTP_PORT=garbage → error)
-// - Clear error messages with var name, type, and bad value
-// - Defaults are explicit and centralized
-// ---------------------------------------------------------------------------
-
 /// Server ports. Default to well-known OTLP ports when unset.
 pub(crate) static HTTP_PORT: Envar<u16> =
     Envar::on_startup("SIGIRO_HTTP_PORT", || EnvarDef::Default(9999));
@@ -350,10 +341,10 @@ pub(crate) fn max_ingest_body_bytes() -> Result<NonZeroUsize> {
 /// must size headroom to its project count. Do not set it at the disk's true
 /// limit.
 ///
-// ponytail: soft cap sized by headroom is right for single/few-tenant edges.
-// A large multi-tenant deployment wants a per-tenant cap or a global
-// buffered-bytes gate to bound the backlog directly — add with the hosted
-// multi-tenant track, not before it exists.
+/// ponytail: soft cap sized by headroom is right for single/few-tenant edges.
+/// A large multi-tenant deployment wants a per-tenant cap or a global
+/// buffered-bytes gate to bound the backlog directly — add with the hosted
+/// multi-tenant track, not before it exists.
 pub(crate) static MAX_DISK_BYTES: Envar<u64> =
     Envar::on_startup("SIGIRO_MAX_DISK_BYTES", || EnvarDef::Default(0));
 

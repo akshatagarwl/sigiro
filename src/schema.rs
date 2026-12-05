@@ -36,7 +36,6 @@ fn columns(conn: &Connection, catalog: &str) -> Result<Vec<(String, String, Stri
 }
 
 fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
-    // Traces: 25 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_spans (
             timestamp             TIMESTAMPTZ NOT NULL,
@@ -72,9 +71,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     ))
     .context("failed to create sigiro_spans")?;
 
-    // Span attribute values of 1 KiB or more, once per value per day. The
-    // timestamp is the last microsecond of the day of the spans that refer to
-    // the value, so retention keeps it as long as any of them.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_span_values (
             timestamp             TIMESTAMPTZ NOT NULL,
@@ -84,7 +80,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     ))
     .context("failed to create sigiro_span_values")?;
 
-    // Logs — OTLP fields plus DRAIN classification stored on the same row.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_logs (
             timestamp             TIMESTAMPTZ NOT NULL,
@@ -110,7 +105,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     ))
     .context("failed to create sigiro_logs")?;
 
-    // Gauge: 16 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_gauge (
             timestamp             TIMESTAMPTZ NOT NULL,
@@ -133,7 +127,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     ))
     .context("failed to create sigiro_metrics_gauge")?;
 
-    // Sum: 18 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_sum (
             timestamp                  TIMESTAMPTZ NOT NULL,
@@ -158,7 +151,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     ))
     .context("failed to create sigiro_metrics_sum")?;
 
-    // Histogram: 22 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_histogram (
             timestamp                  TIMESTAMPTZ NOT NULL,
@@ -187,7 +179,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     ))
     .context("failed to create sigiro_metrics_histogram")?;
 
-    // ExpHistogram: 27 columns matching sigiro-segments.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_metrics_exp_histogram (
             timestamp                  TIMESTAMPTZ NOT NULL,
@@ -221,8 +212,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     ))
     .context("failed to create sigiro_metrics_exp_histogram")?;
 
-    // Profiles — one row per sample per value type.
-    // Stack traces resolved from OTLP pprofile dictionary encoding at ingest time.
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_profiles (
             profile_id            VARCHAR,
@@ -239,11 +228,6 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
         )"
     ))
     .context("failed to create sigiro_profiles")?;
-
-    // NOTE: DuckLake (Parquet-backed catalog) does not support CREATE INDEX.
-    // Query performance relies on Parquet row group pruning and column statistics.
-    // For heavy query workloads, consider partitioning by timestamp or using
-    // DuckDB's native tables (non-DuckLake) for hot data.
 
     Ok(())
 }

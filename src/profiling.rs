@@ -245,8 +245,7 @@ fn run(mut cpu: CpuSampler, heap: bool, exporter: &Exporter, stopped: &mpsc::Rec
             Ok(_) => failures = 0,
             Err(error) => {
                 failures = failures.saturating_add(1);
-                // The first failure, then one in 30 (every 5 minutes), so a
-                // missing endpoint does not flood the log.
+
                 if failures % 30 == 1 {
                     tracing::warn!(%error, endpoint = %exporter.endpoint, failures, "self-profiling: export failed");
                 }
@@ -320,7 +319,6 @@ impl CpuSampler {
         };
         let mut current: HashMap<StackKey, isize> = HashMap::with_capacity(report.data.len());
         for (frames, count) in &report.data {
-            // Leaf first; within a frame, inlined functions come first.
             let mut stack: Vec<ExportFrame> =
                 frames.frames.iter().flatten().map(export_frame).collect();
             trim_sampler_frames(&mut stack);
@@ -347,7 +345,6 @@ impl CpuSampler {
         self.previous = current;
         self.windows += 1;
         if self.windows >= CPU_WINDOWS_PER_GUARD {
-            // Only one profiler may run, so the old guard goes first.
             self.guard = None;
             self.previous.clear();
             self.windows = 0;
@@ -393,8 +390,6 @@ fn heap_samples() -> Result<Vec<ExportSample>> {
     let mut symbols: HashMap<usize, Vec<ExportFrame>> = HashMap::new();
     let mut stacks: HashMap<Vec<ExportFrame>, f64> = HashMap::new();
     for (stack, _) in &profile.stacks {
-        // parse_jeheap returns callers first; the addresses are return
-        // addresses, so the call is the instruction before each one.
         let mut frames = Vec::with_capacity(stack.addrs.len());
         for &addr in stack.addrs.iter().rev() {
             frames.extend(
@@ -529,7 +524,7 @@ mod tests {
         assert!(total > 0, "no CPU samples");
         assert!(samples.iter().all(|s| s.value % CPU_PERIOD_NANOS == 0));
         assert!(samples.iter().all(|s| !s.frames.is_empty()));
-        // A second window reports only new samples, not the first window again.
+
         let again: i64 = sampler.collect().unwrap().iter().map(|s| s.value).sum();
         assert!(
             again < total,

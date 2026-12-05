@@ -68,7 +68,7 @@ async fn a_request_is_acknowledged_once_its_rows_are_committed() {
         .send(logs("p", &["one", "two", "three"]))
         .await
         .unwrap();
-    // No flush interval: the rows are queryable the moment send returns.
+
     assert_eq!(stored_logs(&pool, "p"), 3);
     router.shutdown_and_wait().await.unwrap();
 }
@@ -104,7 +104,7 @@ async fn small_commits_are_inlined_and_a_checkpoint_writes_one_file_per_table() 
 
     let conn = pool.create_project_writer("p").unwrap();
     let (files, inlined) = crate::storage_health::catalog_counts(&conn).unwrap();
-    // 40 log rows plus the storage-format row, all inlined: no Parquet yet.
+
     assert_eq!((files, inlined), (0, 41));
     assert!(matches!(run_checkpoint(&conn, 64), CheckpointOutcome::Done));
     let (files, inlined) = crate::storage_health::catalog_counts(&conn).unwrap();
@@ -126,7 +126,7 @@ async fn an_idle_writer_returns_its_connection_and_restarts_on_the_next_request(
 
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!router.writers.contains_key("p"), "idle writer exited");
-    // The connection is back in the pool, so the project can be evicted.
+
     pool.return_writer("p", pool.take_writer("p").expect("writer returned"));
 
     router.send(logs("p", &["after idle"])).await.unwrap();
@@ -146,7 +146,7 @@ fn a_failed_commit_stores_nothing_and_the_next_one_succeeds() {
         },
     );
     let good = logs("p", &["kept"]);
-    // sigiro_logs does not exist yet: the whole group fails, atomically.
+
     assert!(tables.commit(&[&good, &good]).is_err());
     crate::schema::create_tables(&tables.conn, "lake.").unwrap();
     assert_eq!(tables.commit(&[&good, &good]).unwrap().rows, 2);
@@ -242,7 +242,7 @@ async fn shutdown_interrupts_a_writer_stuck_in_duckdb_within_one_deadline() {
         interrupt: conn.interrupt_handle(),
         thread: parking_lot::Mutex::new(None),
     });
-    // A native statement that ignores the Stop command and runs for minutes.
+
     let thread = std::thread::spawn(move || {
         let result = conn.query_row("SELECT count(*) FROM range(1000000000000) a", [], |row| {
             row.get::<_, i64>(0)
@@ -302,7 +302,6 @@ fn bounded_maintenance_merges_a_lake_with_too_many_files_in_batches() {
     let before = crate::storage_health::data_file_count(&conn).unwrap();
     assert!(before >= 120, "one file per insert: {before}");
 
-    // Batches of 16, as if the open-files limit were 64.
     bounded_maintenance(&conn, 16, Duration::from_secs(60)).unwrap();
     let after = crate::storage_health::data_file_count(&conn).unwrap();
     assert!(after <= 2, "{before} files merged down to {after}");

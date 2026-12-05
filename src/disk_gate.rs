@@ -158,7 +158,7 @@ impl HealGuard {
     fn report(&mut self, ok: bool) {
         if !self.reported {
             self.reported = true;
-            // Retention is on whenever a heal ran; a finish never trips.
+
             self.disk.apply(DiskGateEvent::HealFinished { ok }, true);
         }
     }

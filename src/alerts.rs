@@ -759,8 +759,6 @@ pub async fn run_delivery(store: AlertStore, config: DeliveryConfig) {
         interval.tick().await;
         let mut attempted = 0;
         loop {
-            // Every AlertStore call below blocks on SQLite. This loop is
-            // async, so each call moves to a blocking thread.
             let due = spawn_blocking_store(&store, |store| store.next_due(now_us())).await;
             let notification = match due {
                 Ok(Some(notification)) => notification,
@@ -818,8 +816,7 @@ pub async fn run_delivery(store: AlertStore, config: DeliveryConfig) {
                 }
             }
         }
-        // Refresh the /health summary when the queue moved, and every 30s so
-        // newly enqueued or replayed rows show up without an attempt.
+
         if attempted > 0 || ticks.is_multiple_of(30) {
             match spawn_blocking_store(&store, |store| store.delivery_summary(None)).await {
                 Ok(summary) => *store.delivery_health.lock() = Some(summary),
@@ -1410,7 +1407,6 @@ mod tests {
         assert_eq!((summary.queued, summary.dead), (1, 0));
         assert!(summary.oldest_queued_ts.is_some() && summary.oldest_queued_iso.is_some());
 
-        // Queued -> Dead at once on a permanent rejection.
         let due = store.next_due(i64::MAX).unwrap().unwrap();
         let step = store
             .mark_failed(due.id, 1, DeliveryOutcome::Http(401))
@@ -1431,7 +1427,6 @@ mod tests {
                 .is_err()
         );
 
-        // Dead -> Queued on replay, with a fresh attempt budget.
         assert_eq!(store.replay_dead(project, 3).unwrap(), 1);
         assert_eq!(
             store.replay_dead(project, 3).unwrap(),
@@ -1440,7 +1435,6 @@ mod tests {
         );
         assert_eq!(store.next_due(3).unwrap().map(|due| due.id), Some(due.id));
 
-        // Queued -> Queued (backoff) until the attempt budget runs out.
         for attempt in 0..MAX_DELIVERY_ATTEMPTS - 1 {
             let step = store
                 .mark_failed(due.id, 10, DeliveryOutcome::Http(503))
@@ -1459,7 +1453,6 @@ mod tests {
             .unwrap();
         assert_eq!(last, DeliveryStep::Dead);
 
-        // Dead -> Queued -> Sent; Sent is terminal.
         assert_eq!(store.replay_dead(project, 20).unwrap(), 1);
         assert_eq!(store.next_due(20).unwrap().map(|due| due.id), Some(due.id));
         store.mark_sent(due.id, 21).unwrap();

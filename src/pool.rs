@@ -472,11 +472,7 @@ impl ProjectPool {
                     let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                         continue;
                     };
-                    // `sanitize_tenant_id` owns the definition of a legal tenant
-                    // id, including the reserved names (`extensions`, `tenants`)
-                    // that sit beside per-project directories in local mode.
-                    // Reusing it keeps this from drifting into a second, weaker
-                    // copy of that rule.
+
                     if crate::storage::sanitize_tenant_id(&name).is_err() {
                         continue;
                     }
@@ -531,62 +527,11 @@ impl ProjectPool {
         .context("failed to set DuckDB memory/threads")?;
 
         crate::storage::attach_project(conn, self.storage_mode.data(), project_dir, project_id)?;
-        // Catalog policy. Three groups, all set once per attach and
-        // persisted by DuckLake in the catalog.
-        //
-        // WRITE FORMAT. zstd + Parquet v2 is the only supported
-        // on-disk format: half the size of DuckLake's snappy + v1
-        // default and a faster scan, measured on production files.
-        //
-        // MAINTENANCE. `CHECKPOINT <catalog>` already IS DuckLake's
-        // maintenance pass. Its implementation runs, in order:
-        // flush_inlined_data, expire_snapshots, merge_adjacent_files,
-        // rewrite_data_files, cleanup_old_files,
-        // delete_orphaned_files. The writer has called
-        // `CHECKPOINT lake` periodically all along, but production had
-        // persisted only parquet_compression and parquet_version.
-        // Snapshot expiry was disabled, rewrites required 95% of a
-        // file to be deleted, and the compaction target was DuckLake's
-        // 512 MiB default. Measured with the exact policy below on a
-        // 300-file fixture after a retention DELETE:
-        //
-        //   current files before CHECKPOINT   303
-        //   current files after CHECKPOINT      1 (624,000 rows intact)
-        //
-        // Physical files remain for the configured two-day grace;
-        // current-snapshot file count is the compaction measure.
-        //
-        // That is why a hand-rolled reclaim existed here before, and
-        // why it was unbounded enough to block a tenant's writer
-        // thread for twenty minutes in production. DuckLake does
-        // this incrementally per checkpoint when told the policy.
-        //
-        // DuckLake defaults auto_compact to true, a 512 MiB target
-        // file (equal to sigiro's whole DuckDB memory limit), a 0.95
-        // rewrite threshold, two-day file deletion, and NO snapshot
-        // expiry. The values below make the existing checkpoint
-        // useful without allowing one rewrite to target the whole
-        // memory budget.
-        //
-        // SAFETY. Profile inlining stays disabled until DuckLake can
-        // safely combine it with concurrent retention deletes.
-        // Persisting zero also replaces the unsafe 1,000-row policy
-        // in existing catalogs when they next attach.
-        //
-        // `expire_older_than` is tied to the row retention window:
-        // once rows past that age are deleted, snapshots that old
-        // can only serve time-travel into data that no longer
-        // exists. `delete_older_than` is a grace period before an
-        // unreferenced file is removed, kept far above the 10s query
-        // timeout so an in-flight scan can never lose its file.
-        // Both are GLOBAL-only in DuckLake and rejected if scoped.
+
         let retention_days = crate::config::RETENTION_DAYS
             .value()
             .context("invalid SIGIRO_RETENTION_DAYS")?;
-        // The inlining limit is set BEFORE the first table is
-        // created. The storage format is checked before anything
-        // is created, so an incompatible catalog is refused
-        // untouched (#100).
+
         let format = crate::storage::check_storage_format(conn, project_dir)?;
         set_ducklake_inlining(conn, INLINING_ROW_LIMIT)?;
         crate::schema::create_tables(conn, Self::prefix())?;
@@ -594,28 +539,9 @@ impl ProjectPool {
             crate::storage::stamp_storage_format(conn)?;
         }
         set_ducklake_catalog_policy(conn, retention_days)?;
-        // Lock the local filesystem unless data lives in S3 (DuckLake
-        // itself needs network access to reach S3).
+
         let lock_local = !self.storage_mode.uses_s3();
         if lock_local {
-            // `enable_external_access = false` (set inside
-            // lock_filesystem) is instance-global and
-            // irreversible — any extension not already loaded
-            // before that point can never be loaded afterward,
-            // on this or any cloned connection (see
-            // lock_filesystem's own doc comment re: parquet/
-            // json). The quack query-surface extension has the
-            // exact same requirement, so it must load here too,
-            // while access is still open — not later, from the
-            // dedicated connection crate::server::run_servers
-            // clones for it. quack also lazily autoloads `httpfs`
-            // internally for its own network transport (observed
-            // directly via duckdb_logs(): "Failed to load
-            // extension 'httpfs'" on every request once access is
-            // locked down, even though `quack_serve` itself
-            // "succeeds") — local-data mode never loads httpfs
-            // otherwise (only the S3 path does), so it must be
-            // preloaded here too.
             if crate::config::query_surface()? == crate::config::QuerySurface::Quack {
                 conn.execute_batch("LOAD httpfs;").context(
                     "failed to preload httpfs (required internally by quack) before \
@@ -689,10 +615,10 @@ impl ProjectPool {
         let base = open_duckdb()?;
         tracing::info!("DuckDB: loading extensions during project initialization");
         self.attach_ducklake(&base, project_id, project_dir)?;
-        // Ensure DuckLake tables are discoverable without schema prefix.
+
         base.execute_batch("USE lake;")
             .context("failed to set DuckDB default schema")?;
-        // Last, because it locks the configuration.
+
         crate::query_policy::install(&base)?;
         let writer = base
             .try_clone()
@@ -700,8 +626,7 @@ impl ProjectPool {
         writer
             .execute_batch("USE lake;")
             .context("failed to set writer default schema")?;
-        // At least one reader per admitted query, so a tenant's queries run
-        // side by side instead of queueing again for a connection.
+
         let reader_count = crate::config::duckdb_threads()?.max(
             NonZeroUsize::new(crate::workload::QUERIES_PER_TENANT)
                 .expect("per-tenant query capacity is non-zero"),

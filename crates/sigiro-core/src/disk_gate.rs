@@ -104,8 +104,7 @@ pub fn step(
     if context.cap == 0 {
         return (Disabled, None);
     }
-    // u128 keeps 90% exact (no `cap/10*9` truncation that breaks small caps,
-    // e.g. cap=9 would clear only at 0 bytes) while never overflowing u64.
+
     let clear_threshold = ((u128::from(context.cap) * 9) / 10) as u64;
     let heal = |bytes| {
         if context.retention_on {
@@ -313,8 +312,8 @@ mod tests {
     }
 }
 
-// Kani proof harnesses (`cargo kani`, CONTRIBUTING.md): the gate's rules for
-// every state, event, cap and byte count.
+/// Kani proof harnesses (`cargo kani`, CONTRIBUTING.md): the gate's rules for
+/// every state, event, cap and byte count.
 #[cfg(kani)]
 mod proofs {
     use super::*;

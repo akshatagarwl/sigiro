@@ -745,8 +745,7 @@ pub(crate) async fn admin_auth_middleware(req: Request, next: Next) -> Result<Re
         ));
     }
     let token = extract_bearer_token(req.headers())?;
-    // Constant-time: a short-circuiting `==` on a fixed secret leaks its prefix
-    // through response timing. Lengths are compared first and non-secret.
+
     let matches = token.len() == expected.len()
         && token
             .as_bytes()
@@ -861,12 +860,9 @@ fn required_http_scope(method: &axum::http::Method, path: &str) -> Result<&'stat
         (&Method::GET, "/v1/services" | "/services") => Ok(SERVICES_READ_SCOPE),
         (&Method::GET, "/v1/auth/validate" | "/auth/validate") => Ok(AUTHENTICATED_SCOPE),
         (&Method::GET, "/v1/alerts" | "/alerts") => Ok(ALERTS_READ_SCOPE),
-        // Replay re-sends webhooks the project already produced, so it needs
-        // the project's write scope rather than a read scope.
+
         (&Method::POST, "/v1/alerts/replay" | "/alerts/replay") => Ok(TELEMETRY_INGEST_SCOPE),
-        // Managing ingest keys needs the power the keys grant. The handlers
-        // further require a user's own OAuth token: an agent or an ingest key
-        // must not mint credentials that outlive it.
+
         (&Method::GET | &Method::POST, "/v1/ingest-keys" | "/ingest-keys") => {
             Ok(TELEMETRY_INGEST_SCOPE)
         }
@@ -1069,7 +1065,6 @@ mod ingest_key_auth_tests {
         assert_eq!(context.kind, CredentialKind::User);
         assert_eq!(context.tenant_id, tenant("acme"));
 
-        // Past the validator's 60 s leeway.
         let expired = user_token("acme", "telemetry:ingest", -300);
         let error = mode
             .authenticate(&expired, TELEMETRY_INGEST_SCOPE, CredentialScheme::Bearer)
