@@ -27,8 +27,10 @@ of these that is set:
    config directory.
 
 Without a key, create one with `age-keygen -o ~/.config/sops/age/keys.txt`. The
-file is `credentials.sops.json` in `sigiro/` under the platform config directory
-(`~/.config` on Linux, `~/Library/Application Support` on macOS); set
+file is `~/.config/sigiro/credentials.sops.json` (under `$XDG_CONFIG_HOME` when
+set) on every platform, apart from the server's data, so clearing the data
+directory keeps the login. An earlier release kept it in `~/Library/Application
+Support/sigiro` on macOS; the CLI moves it on first use. Set
 `SIGIRO_CREDENTIALS_FILE` to keep it elsewhere.
 
 The global flag `--token <TOKEN>` is an explicit override for automation. It
