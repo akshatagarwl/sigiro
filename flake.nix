@@ -163,6 +163,8 @@
               pkgs.wasm-bindgen-cli
               # scripts/package-native-artifact.py, which sigiro-infra's release runs.
               pkgs.python3
+              # Structural lint (sgconfig.yml): no plain comments.
+              pkgs.ast-grep
             ]
             # `cargo kani`: the proof harnesses (nix/kani-check.nix).
             ++ lib.optional (kani != null) kani;
@@ -255,6 +257,7 @@
             rust.checks
             // {
               inherit sigiro pre-commit;
+              ast-grep = pkgs.callPackage ./nix/ast-grep-check.nix { };
               javascript = pkgs.callPackage ./nix/javascript-check.nix {
                 inherit version;
                 dashboardDeps = dashboard.pnpmDeps;

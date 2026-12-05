@@ -1,0 +1,37 @@
+id: no-plain-comments-rust
+valid:
+  - |
+    /// Doc comment on an item.
+    fn f() {}
+  - |
+    //! Module documentation.
+    fn f() {}
+  - |
+    fn f() {
+        // SAFETY: the pointer is valid for the call,
+        // and nothing else holds it.
+        unsafe { g() };
+    }
+  - |
+    /** Block doc comment. */
+    fn f() {}
+  - |
+    fn f() { let url = "https://example.com"; }
+invalid:
+  - |
+    // A plain comment.
+    fn f() {}
+  - |
+    fn f() {
+        let x = 1; // trailing
+    }
+  - |
+    /* block */
+    fn f() {}
+  - |
+    fn f() {
+        // SAFETY: fine.
+        unsafe { g() };
+        // but this one is not a continuation
+        h();
+    }

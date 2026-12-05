@@ -1,0 +1,26 @@
+id: no-plain-comments-typescript
+valid:
+  - |
+    /** Doc comment on a declaration. */
+    export const a = 1;
+  - |
+    // SAFETY: the response was validated by the schema above,
+    // so it has a string `id`.
+    const id = (value as { id: string }).id;
+  - |
+    // @ts-expect-error the library's types are wrong here
+    call(1);
+  - |
+    // oxlint-disable-next-line no-console
+    console.log("x");
+  - |
+    const url = "https://example.com";
+invalid:
+  - |
+    // A plain comment.
+    export const a = 1;
+  - |
+    const a = 1; // trailing
+  - |
+    /* block */
+    export const a = 1;

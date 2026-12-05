@@ -202,6 +202,15 @@ storage: three platforms and multiple revisions may exceed the free 5 GB tier.
 
 ## Make a change
 
+No plain comments: Rust allows only `///` and `//!` doc comments and a
+`// SAFETY:` comment on each `unsafe` block (clippy's
+`undocumented_unsafe_blocks` requires one); TypeScript and JavaScript allow
+only `/** */` doc comments and tool directives such as `@ts-expect-error` or
+`oxlint-disable-next-line`. Put the why in a doc comment, the commit message,
+or clearer code. `ast-grep scan` (`sgconfig.yml`) enforces it in
+`nix flake check` (the `ast-grep` check) and in the pre-commit hook. Generated
+code under `crates/segments/src/otel_proto/` is exempt.
+
 1. Branch from `main`.
 2. Keep the change to one concern and include tests for behaviour changes.
 3. Run the checks for what you touched:

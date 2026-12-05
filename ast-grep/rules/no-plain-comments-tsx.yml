@@ -1,0 +1,21 @@
+id: no-plain-comments-tsx
+language: tsx
+severity: error
+message: "Plain comments are not allowed: use a /** */ doc comment on the declaration, or // SAFETY: on a type assertion."
+note: "Say why in a doc comment on the declaration, in the commit message, or with clearer code."
+ignores: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/out/**", "**/*.d.ts", "**/.astro/**", "**/.alchemy/**", "**/.wrangler/**", "**/target/**"]
+utils:
+  safety-start:
+    kind: comment
+    regex: '^//\s*SAFETY:'
+rule:
+  kind: comment
+  not:
+    any:
+    - regex: '^/\*\*[^*/]'
+    - regex: '^(//|/\*)\s*(@ts-|eslint-|oxlint-|biome-ignore|prettier-ignore|oxfmt-ignore|@__PURE__|#__PURE__|@vite-ignore|webpackIgnore|@jsx|/ <reference)'
+    - matches: safety-start
+    # A line continuing a // SAFETY: comment directly above it.
+    - follows:
+        stopBy: { not: { kind: comment, regex: '^//' } }
+        matches: safety-start
