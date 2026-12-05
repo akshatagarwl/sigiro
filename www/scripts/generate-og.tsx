@@ -72,7 +72,6 @@ const card = (
     }}
   >
     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-      {/* §6: a cell, not a dot. There are no pills in this palette. */}
       <div
         style={{ width: 14, height: 14, borderRadius: 1.5, background: ACCENT }}
       />
@@ -81,18 +80,6 @@ const card = (
       </div>
     </div>
 
-    {/* -0.04em, per §8, and it renders cleanly.
-
-        It did not always. With the regular weight this same tracking opened a
-        gap between "software" and "that" wide enough to look like a double space
-        in the source — it was not, the string is single-spaced ASCII, checked. I
-        blamed satori's tracking implementation and dropped the tracking. Wrong
-        diagnosis: the medium file shapes it correctly, so the fault was the font,
-        the same font that was missing in the first place.
-
-        Satori does implement no `text-balance`, though, so the measure does that
-        job: 880 gives two lines, where 940 orphaned "repairs itself." and 760
-        pushed it to three. */}
     <div
       style={{
         fontSize: 68,
@@ -105,8 +92,6 @@ const card = (
       {SITE.tagline}
     </div>
 
-    {/* Mono, matching every `.meta` line on the site: metadata and numbers, never
-        prose (§8). It was sans while only the sans regular was in the tree. */}
     <div style={{ fontFamily: "Geist Mono", fontSize: 22, color: INK_3 }}>
       sigiro.com · free when you install it
     </div>
@@ -132,8 +117,6 @@ const png = Buffer.from(
   }).arrayBuffer()
 );
 
-// `SITE.ogImage` is the path the meta tags publish, so writing to it is what
-// keeps the asset and the tag from drifting apart.
 const out = join(
   import.meta.dirname,
   "..",

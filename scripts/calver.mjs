@@ -1,20 +1,11 @@
 #!/usr/bin/env node
-// Releases are numbered by calendar: YEAR.MONTH.N, where N counts this
-// month's releases from 0 (2026.12.0, 2026.12.1, then 2027.1.0). Changesets
-// still writes the changelog, but the patch/minor/major it computes does not
-// decide the number: this replaces the version it wrote, in package.json and
-// in the changelog heading, before sync-release-version copies it to Cargo.
-//
-// Every version is new by construction, so a number is never reused for
-// different binaries; sigiro.com/dl serves versioned archives as immutable.
-// YEAR.MONTH.N is also valid SemVer, which Cargo and `sort -V` need.
+
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const now = new Date();
 const prefix = `${now.getUTCFullYear()}.${now.getUTCMonth() + 1}`;
 
-// Count this month's tags on origin, not locally: a clone may lack tags.
 const taken = execFileSync(
   "git",
   ["ls-remote", "--tags", "origin", `refs/tags/v${prefix}.*`],

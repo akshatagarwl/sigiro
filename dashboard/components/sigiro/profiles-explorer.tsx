@@ -246,8 +246,7 @@ export function ProfilesExplorer() {
   const snapshot = isSnapshot(activeType);
   const snaps = Math.max(1, num(summary.data?.[0]?.snapshots));
   const baseSnaps = Math.max(1, num(baseSummary.data?.[0]?.snapshots));
-  // Snapshot types (in-use memory, goroutines) are averaged over the
-  // collections in the window rather than summed.
+
   const scale = snapshot ? 1 / snaps : 1;
   const baseScale = snapshot ? 1 / baseSnaps : 1;
 
@@ -869,8 +868,6 @@ function FunctionsTable({
           </TableHeader>
           <TableBody>
             {rows.map((row) => {
-              // Values are scaled to a common total, so equal frames can differ
-              // by a fraction of a unit; show those as no change.
               const raw = row.self - row.baseSelf;
               const change = Math.abs(raw) < 1 ? 0 : raw;
               return (

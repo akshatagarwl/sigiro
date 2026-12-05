@@ -91,17 +91,17 @@ export function applyRenderers(
   if (keys.length === 0) return definition;
 
   for (const key of keys) {
-    // `in` walks the prototype chain, so `toString` would read as a column.
+    
     if (!Object.hasOwn(definition, key)) onUnknownKey(key);
   }
 
   const result: TableSchemaDefinition = {};
   for (const [key, builder] of Object.entries(definition)) {
-    // Skipped before any assignment, not merely excluded from overrides:
-    // `result["__proto__"] = builder` invokes the setter and reassigns the
-    // result's prototype rather than adding a column, so the column vanishes
-    // from every `Object.keys` consumer with no diagnostic. Guarding only the
-    // override lookup still ran that assignment on the pass-through path.
+    
+    
+    
+    
+    
     if (!isSafeColumnKey(key)) {
       onUnusableColumn(key);
       continue;
@@ -113,8 +113,8 @@ export function applyRenderers(
     }
     result[key] = createColBuilder(
       builder._descriptor as ColumnDescriptor,
-      // The descriptor is untouched: an override changes how a column draws,
-      // never what it is. `toJSON()` on the result still round-trips.
+      
+      
       { ...builder._renderers, ...override },
     );
   }

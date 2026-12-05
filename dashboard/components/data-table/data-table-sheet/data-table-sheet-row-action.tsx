@@ -63,7 +63,7 @@ export function DataTableSheetRowAction<
         return (
           <DropdownMenuItem
             onClick={() => {
-              // FIXME:
+              
               const filterValue = column?.getFilterValue() as
                 | undefined
                 | Array<unknown>;
@@ -91,14 +91,14 @@ export function DataTableSheetRowAction<
             <DropdownMenuItem
               onClick={() => column?.setFilterValue([0, value])}
             >
-              {/* FIXME: change icon as it is not clear */}
+              
               <ChevronLeft />
               Less or equal than
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => column?.setFilterValue([value, 5000])}
             >
-              {/* FIXME: change icon as it is not clear */}
+              
               <ChevronRight />
               Greater or equal than
             </DropdownMenuItem>
@@ -154,9 +154,9 @@ export function DataTableSheetRowAction<
         )}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
-            // REMINDER: default behavior is to open the dropdown menu
-            // But because we use it to navigate between rows, we need to prevent it
-            // and only use "Enter" to select the option
+            
+            
+            
             e.preventDefault();
           }
           onKeyDown?.(e);

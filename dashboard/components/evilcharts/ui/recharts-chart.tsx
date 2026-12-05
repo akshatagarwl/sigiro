@@ -4,24 +4,24 @@ import * as RechartsPrimitive from "recharts";
 import { cn } from "@/lib/utils";
 import * as React from "react";
 
-// Format: { THEME_NAME: CSS_SELECTOR }
+
 const THEMES = { light: "", dark: ".dark" } as const;
 
 type ThemeKey = keyof typeof THEMES;
 
-// All Keys are optional at first
+
 type ThemeColorsBase = {
   [K in ThemeKey]?: string[];
 };
 
-// Require at least one theme key
+
 type AtLeastOneThemeColor = {
   [K in ThemeKey]: Required<Pick<ThemeColorsBase, K>> & Partial<Omit<ThemeColorsBase, K>>;
 }[ThemeKey];
 
 const VALID_THEME_KEYS = Object.keys(THEMES) as ThemeKey[];
 
-// Validation for chart config colors at runtime
+
 function validateChartConfigColors(config: ChartConfig): void {
   for (const [key, value] of Object.entries(config)) {
     if (value.colors) {
@@ -99,7 +99,7 @@ function ChartContainer({
   const uniqueId = React.useId();
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`;
 
-  // Validate chart config at runtime
+  
   validateChartConfigColors(config);
 
   return (
@@ -143,9 +143,9 @@ function LoadingIndicator({ isLoading }: { isLoading: boolean }) {
   );
 }
 
-// Distribute colors evenly across slots, extra slots go to last color(s)
-// Example: 2 colors for 4 slots → [red, red, pink, pink]
-// Example: 3 colors for 4 slots → [red, pink, blue, blue]
+
+
+
 function distributeColors(colorsArray: string[], maxCount: number): string[] {
   const availableCount = colorsArray.length;
   if (availableCount >= maxCount) {
@@ -156,8 +156,8 @@ function distributeColors(colorsArray: string[], maxCount: number): string[] {
   const baseSlots = Math.floor(maxCount / availableCount);
   const extraSlots = maxCount % availableCount;
 
-  // First (availableCount - extraSlots) colors get baseSlots each
-  // Last extraSlots colors get (baseSlots + 1) each
+  
+  
   for (let colorIdx = 0; colorIdx < availableCount; colorIdx++) {
     const isExtraColor = colorIdx >= availableCount - extraSlots;
     const slotsForThisColor = baseSlots + (isExtraColor ? 1 : 0);
@@ -184,10 +184,10 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
           return [];
         }
 
-        // Get max count across all themes for this key
+        
         const maxCount = getColorsCount(itemConfig);
 
-        // Distribute colors evenly across all required slots
+        
         const distributedColors = distributeColors(colorsArray, maxCount);
 
         return distributedColors.map((color, index) => `  --color-${key}-${index}: ${color};`);
@@ -205,7 +205,7 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
   return <style dangerouslySetInnerHTML={{ __html: css }} />;
 };
 
-// Helper to extract item config from a payload.
+
 export function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key: string) {
   if (typeof payload !== "object" || payload === null) {
     return undefined;
@@ -231,20 +231,20 @@ export function getPayloadConfigFromPayload(config: ChartConfig, payload: unknow
   return configLabelKey in config ? config[configLabelKey] : config[key];
 }
 
-// Format values to percent for expanded charts
+
 function axisValueToPercentFormatter(value: number) {
   return `${Math.round(value * 100).toFixed(0)}%`;
 }
 
-// Get max colors count across all themes for a config entry
+
 function getColorsCount(config: ChartConfig[string]): number {
   if (!config.colors) return 1;
   const counts = VALID_THEME_KEYS.map((theme) => config.colors?.[theme]?.length ?? 0);
   return Math.max(...counts, 1);
 }
 
-// Generate random loading data for skeleton/loading state
-// min/max represent percentage of the range (0-100), defaults to 20-80 for realistic look
+
+
 export const getLoadingData = (points: number = 10, min: number = 0, max: number = 70) => {
   const range = max - min;
   return Array.from({ length: points }, () => ({

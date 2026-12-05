@@ -144,12 +144,6 @@ function TerminalBlock({
         </AnimatePresence>
       </figcaption>
 
-      {/*
-        `grid-cols-[minmax(0,1fr)]` below sm, not the implicit `auto` column: an
-        auto column grows to the widest `whitespace-pre` transcript row, which
-        pushed the whole frame (and the "1/5 · Detect" status) past the right
-        edge of a phone instead of letting the well scroll.
-      */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-[170px_minmax(0,1fr)]">
         <div className="px-1 py-1 sm:py-3">
           <StageList
@@ -249,9 +243,7 @@ export function FactoryLoopPlayer({
       ),
     [stages]
   );
-  // A loop, not a `map` closing over a running total: the React Compiler
-  // refuses a closure that reassigns an outer variable, and skipped this
-  // whole component for it.
+
   const stageStarts = useMemo(() => {
     const starts: number[] = [];
     let offset = 0;

@@ -16,10 +16,10 @@ export function isActive(value: unknown): boolean {
   if (typeof value === "number") return !Number.isNaN(value);
   if (value instanceof Date) return !Number.isNaN(value.getTime());
   if (Array.isArray(value)) {
-    // ANY usable member makes the filter active. `normalize` drops the members
-    // it cannot use, so requiring all of them to be usable would make one blank
-    // entry silently delete the whole filter — and inconsistently, since
-    // `["abc", 500]` on a slider degenerates to 500 while `["", 500]` vanished.
+    
+    
+    
+    
     return value.some(isActive);
   }
   return true;
@@ -30,14 +30,14 @@ function asDate(value: unknown): Date | null {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value;
   }
-  // superjson revives Dates, but MCP args and LLM output arrive as ISO strings
-  // or epoch millis.
+  
+  
   if (typeof value === "string" || typeof value === "number") {
-    // Epoch millis that arrived as a string: `new Date("1700000000000")` is an
-    // Invalid Date while `new Date(1700000000000)` is not. The command palette
-    // serializes timeranges with `getTime()`, and JSON has no Date type, so
-    // this shape is common. The magnitude test disambiguates it from a bare
-    // year like "2024", which `Date` should keep parsing as a year.
+    
+    
+    
+    
+    
     if (typeof value === "string" && /^\d+$/.test(value)) {
       const millis = Number(value);
       if (millis >= UNIX_MS_MIN) {
@@ -135,8 +135,8 @@ export function normalize(spec: FilterSpec, value: unknown): FilterOp | null {
 
   switch (spec.type) {
     case "input": {
-      // A number column's text box is an exact match, not a substring search —
-      // substring matching on a stringified number makes "5" match 1500.
+      
+      
       if (spec.kind === "number") {
         const parsed = asNumber(Array.isArray(value) ? value[0] : value);
         return parsed === null ? null : { op: "equals", key, value: parsed };
@@ -149,14 +149,14 @@ export function normalize(spec: FilterSpec, value: unknown): FilterOp | null {
     }
 
     case "checkbox": {
-      // For an array column the members are compared against the *item* type.
+      
       const memberKind =
         spec.kind === "array" ? (spec.itemKind ?? "string") : spec.kind;
       const values = asArray(value)
         .map((member) => asDeclaredScalar(memberKind, member))
         .filter((v): v is Scalar => v !== null);
       if (values.length === 0) return null;
-      // An array column is a set on both sides — overlap, not membership.
+      
       return spec.kind === "array"
         ? { op: "overlaps", key, values }
         : { op: "oneOf", key, values };
@@ -167,8 +167,8 @@ export function normalize(spec: FilterSpec, value: unknown): FilterOp | null {
         .map(asNumber)
         .filter((v): v is number => v !== null);
       if (numbers.length === 0) return null;
-      // A single-handle slider is a degenerate range, not an equality — the
-      // two disagree once the column holds non-integers.
+      
+      
       const [first, second] = numbers;
       const min = first!;
       const max = second ?? first!;
@@ -185,7 +185,7 @@ export function normalize(spec: FilterSpec, value: unknown): FilterOp | null {
         .map(asDate)
         .filter((v): v is Date => v !== null);
       if (dates.length === 0) return null;
-      // One date means "that whole day".
+      
       if (dates.length === 1) {
         return {
           op: "dateRange",

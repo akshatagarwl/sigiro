@@ -22,7 +22,6 @@ const rows = (patch) => at({ rows: 50, ...patch });
 
 test("every explorer results state follows the table", () => {
   const cases = [
-    // First load.
     [{ status: "pending", isFetching: true }, { kind: "loading" }],
     [{ status: "pending" }, { kind: "loading" }],
     [
@@ -35,7 +34,7 @@ test("every explorer results state follows the table", () => {
     ],
     [{}, { kind: "empty", refreshing: false }],
     [{ isFetching: true }, { kind: "empty", refreshing: true }],
-    // Rows: the load-more control.
+
     [
       { rows: 50, hasMore: true },
       {
@@ -83,7 +82,6 @@ test("every explorer results state follows the table", () => {
       },
     ],
     [
-      // Retrying a failed page is loading again, not failed.
       {
         rows: 50,
         hasMore: true,
@@ -101,7 +99,7 @@ test("every explorer results state follows the table", () => {
         moreError: boom,
       },
     ],
-    // Rows: refresh and live ticks never touch the load-more control.
+
     [
       { rows: 50, hasMore: true, isFetching: true },
       {

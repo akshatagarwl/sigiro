@@ -50,7 +50,7 @@ export function parseState<T extends SchemaDefinition>(
     const rawValue = stringMap[key];
     if (rawValue === undefined) continue;
 
-    // Handle array values from URL (Next.js can pass arrays)
+    
     const strValue = Array.isArray(rawValue) ? rawValue.join(",") : rawValue;
 
     const parsed = (fieldBuilder as FieldBuilder<unknown>)._config.parse(
@@ -83,7 +83,7 @@ export function validateState<T extends SchemaDefinition>(
     const value = (state as Record<string, unknown>)[key];
     if (value === undefined) continue;
 
-    // Serialize and re-parse to validate
+    
     const config = (fieldBuilder as FieldBuilder<unknown>)._config;
     const serialized = config.serialize(value);
     const parsed = config.parse(serialized);
@@ -91,7 +91,7 @@ export function validateState<T extends SchemaDefinition>(
     if (parsed !== null) {
       result[key] = parsed;
     }
-    // If invalid, default is already in result
+    
   }
 
   return result as InferSchemaType<T>;
@@ -126,7 +126,7 @@ export function isStateEqual<T extends Record<string, unknown>>(
 
     if (valA === valB) continue;
 
-    // Handle arrays
+    
     if (Array.isArray(valA) && Array.isArray(valB)) {
       if (valA.length !== valB.length) return false;
       for (let i = 0; i < valA.length; i++) {
@@ -141,13 +141,13 @@ export function isStateEqual<T extends Record<string, unknown>>(
       continue;
     }
 
-    // Handle dates
+    
     if (valA instanceof Date && valB instanceof Date) {
       if (valA.getTime() !== valB.getTime()) return false;
       continue;
     }
 
-    // Handle objects (sort field)
+    
     if (
       valA !== null &&
       valB !== null &&

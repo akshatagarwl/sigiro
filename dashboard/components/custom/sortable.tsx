@@ -182,7 +182,7 @@ function Sortable<TData extends { id: UniqueIdentifier }>({
         {children}
       </SortableContext>
       {overlay
-        ? // https://docs.dndkit.com/api-documentation/draggable/drag-overlay#portals
+        ? 
           createPortal(
             <SortableOverlay activeId={activeId}>{overlay}</SortableOverlay>,
             document.body,
@@ -216,11 +216,11 @@ function SortableOverlay({
   return (
     <DragOverlay dropAnimation={dropAnimation} {...props}>
       {activeId ? (
-        // REMINDER: `asChild` is spread, not written as an attribute. When the
-        // shadcn CLI installs into a Base UI project it rewrites a literal
-        // `asChild` into `render={<child />}` — and where the child is an
-        // expression rather than an element, as here, it drops the prop
-        // instead, which would silently turn the overlay into a wrapper div.
+        
+        
+        
+        
+        
         <SortableItem
           value={activeId}
           className="cursor-grabbing"

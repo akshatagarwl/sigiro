@@ -18,7 +18,7 @@ export function generateSheetFields<TData>(
     const sheetConfig = config.sheet;
     if (sheetConfig === null) continue;
 
-    // Derive sheet type from filter type, or "readonly" if not filterable
+    
     const sheetType: SheetField<TData>["type"] =
       config.filter?.type ?? "readonly";
 
@@ -26,8 +26,8 @@ export function generateSheetFields<TData>(
       id: config.key as keyof TData,
       label: sheetConfig.label ?? config.label,
       type: sheetType,
-      // The descriptor's display is always a real serializable display, even
-      // when a custom cell renderer was supplied — no per-kind fallback needed.
+      
+      
       display: config.display,
       component: config.renderers
         .sheetComponent as SheetField<TData>["component"],

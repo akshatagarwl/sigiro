@@ -97,7 +97,7 @@ try {
       }))
     );
     accessibility.push({ name, state: "whole-page default", violations: axe });
-    // This is a full-page diagnostic, not a blanket certification. Existing shell widgets remain partially Radix/Vaul/cmdk.
+
     assert.deepEqual(axe, []);
     await filters.click();
     await page.getByRole("checkbox", { name: /dashboard-e2e/ }).waitFor();
@@ -256,7 +256,7 @@ try {
         Boolean(document.activeElement?.matches("[data-event-row]"))
       )
     );
-    // Select the real smaller trace for navigation; the separate trace regression exercises the 2,102-span trace too.
+
     await page.locator("[data-event-row]").nth(1).click();
     const trace = page.getByRole("link", { name: "View trace", exact: true });
     const traceId = new URL(

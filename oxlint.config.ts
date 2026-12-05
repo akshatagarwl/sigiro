@@ -30,13 +30,9 @@ export default defineConfig({
     "**/.git/**",
     "target/**",
     "auth/src/ui.ts",
-    // shadcn/ui components, copied from the registry and kept as upstream wrote
-    // them so `shadcn diff` stays meaningful.
+
     "www/src/components/ui/**",
-    // ../dashboard: code installed from shadcn registries (shadcn/ui,
-    // dashboard-01, openstatus data-table-filters, EvilCharts, assistant-ui),
-    // kept as the registries ship it so `shadcn add --diff` stays meaningful.
-    // Our own code there is dashboard/app, components/sigiro and lib/sigiro.
+
     "dashboard/.next/**",
     "dashboard/next-env.d.ts",
     "dashboard/components/ui/**",

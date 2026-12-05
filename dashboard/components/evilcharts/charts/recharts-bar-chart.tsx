@@ -41,14 +41,14 @@ import { ChartBackground, type BackgroundVariant } from "@/components/evilcharts
 import { RectRadius } from "recharts/types/shape/Rectangle";
 import { motion, useReducedMotion } from "motion/react";
 
-// Constants
+
 const DEFAULT_BAR_RADIUS = 2;
 const LOADING_BAR_DATA_KEY = "loading";
-const LOADING_ANIMATION_DURATION = 2000; // in milliseconds
+const LOADING_ANIMATION_DURATION = 2000; 
 const STACK_ID = "evil-stacked";
-const BAR_GROW_DURATION = 0.5; // per-bar grow-in length, in seconds
-const BAR_STAGGER = 0.05; // delay between consecutive bars, in seconds
-const REVEAL_EASE: [number, number, number, number] = [0, 0.7, 0.5, 1]; // grow-in easing
+const BAR_GROW_DURATION = 0.5; 
+const BAR_STAGGER = 0.05; 
+const REVEAL_EASE: [number, number, number, number] = [0, 0.7, 0.5, 1]; 
 
 type BarVariant = "default" | "hatched" | "duotone" | "duotone-reverse" | "gradient" | "stripped";
 type StackType = "default" | "stacked" | "percent";
@@ -65,9 +65,9 @@ type BarLayout = "vertical" | "horizontal";
  */
 type BarAnimationType = "none" | "left-to-right" | "right-to-left" | "center-out" | "edges-in";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Shared context
-// ─────────────────────────────────────────────────────────────────────────────
+
+
+
 
 /**
  * Shared state for every part of the chart. Lifted into <EvilBarChart /> so that
@@ -75,22 +75,22 @@ type BarAnimationType = "none" | "left-to-right" | "right-to-left" | "center-out
  * Sub-components are composed freely — the provider is the single source of truth.
  */
 type BarChartContextValue = {
-  config: ChartConfig; // colors + labels for every series
-  isStacked: boolean; // whether bars stack on top of each other
-  isHorizontal: boolean; // whether bars are laid out horizontally
-  isLoading: boolean; // whether the chart shows its loading skeleton
-  barRadius: number; // default corner radius each <Bar /> inherits
-  animationType: BarAnimationType; // default grow-in order each <Bar /> inherits
-  introStartedAt: number; // timestamp the chart mounted — anchors the one-shot grow-in
-  dataLength: number; // number of rows currently rendered
-  selectedDataKey: string | null; // currently selected series, or null when none
-  selectDataKey: (dataKey: string | null) => void; // sets the selected series
-  isMouseInChart: boolean; // whether the pointer is currently over the chart
+  config: ChartConfig; 
+  isStacked: boolean; 
+  isHorizontal: boolean; 
+  isLoading: boolean; 
+  barRadius: number; 
+  animationType: BarAnimationType; 
+  introStartedAt: number; 
+  dataLength: number; 
+  selectedDataKey: string | null; 
+  selectDataKey: (dataKey: string | null) => void; 
+  isMouseInChart: boolean; 
 };
 
 const BarChartContext = createContext<BarChartContextValue | null>(null);
 
-// Reads the chart context, throwing a helpful error when used outside <EvilBarChart />
+
 function useBarChart() {
   const context = use(BarChartContext);
 
@@ -101,11 +101,11 @@ function useBarChart() {
   return context;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Root container
-// ─────────────────────────────────────────────────────────────────────────────
 
-// Validates that every config key also exists on the data row type
+
+
+
+
 type ValidateConfigKeys<TData, TConfig> = {
   [K in keyof TConfig]: K extends keyof TData ? ChartConfig[string] : never;
 };
@@ -114,23 +114,23 @@ type EvilBarChartBaseProps<
   TData extends Record<string, unknown>,
   TConfig extends Record<string, ChartConfig[string]>,
 > = {
-  config: TConfig & ValidateConfigKeys<TData, TConfig>; // series colors + labels
-  data: TData[]; // rows rendered by the chart
-  children: ReactNode; // composed parts — <Bar />, <XAxis />, <Legend />, …
-  className?: string; // extra classes for the chart container
-  chartProps?: ComponentProps<typeof RechartsBarChart>; // escape hatch for the raw Recharts chart
-  stackType?: StackType; // how multiple bars combine
-  layout?: BarLayout; // orientation of the bars
-  barRadius?: number; // default corner radius for every <Bar />
-  animationType?: BarAnimationType; // default grow-in order for every <Bar />
-  barGap?: number; // gap between bars within the same category
-  barCategoryGap?: number; // gap between categories of bars
-  backgroundVariant?: BackgroundVariant; // background pattern drawn behind the chart
-  defaultSelectedDataKey?: string | null; // series selected on first render
-  onSelectionChange?: (selectedDataKey: string | null) => void; // fires when the selected series changes
-  isLoading?: boolean; // shows the animated loading skeleton
-  loadingBars?: number; // number of bars in the loading skeleton
-  xDataKey?: keyof TData & string; // x-axis key — only needed for the <Brush /> footer
+  config: TConfig & ValidateConfigKeys<TData, TConfig>; 
+  data: TData[]; 
+  children: ReactNode; 
+  className?: string; 
+  chartProps?: ComponentProps<typeof RechartsBarChart>; 
+  stackType?: StackType; 
+  layout?: BarLayout; 
+  barRadius?: number; 
+  animationType?: BarAnimationType; 
+  barGap?: number; 
+  barCategoryGap?: number; 
+  backgroundVariant?: BackgroundVariant; 
+  defaultSelectedDataKey?: string | null; 
+  onSelectionChange?: (selectedDataKey: string | null) => void; 
+  isLoading?: boolean; 
+  loadingBars?: number; 
+  xDataKey?: keyof TData & string; 
 };
 
 type EvilBarChartProps<
@@ -166,21 +166,21 @@ export function EvilBarChart<
   loadingBars,
   xDataKey,
 }: EvilBarChartProps<TData, TConfig>) {
-  const chartId = useId().replace(/:/g, ""); // colon-free id keeps CSS/SVG selectors valid
-  // Anchors the grow-in to a fixed moment so it plays exactly once — re-renders
-  // and Recharts' bar remounts read elapsed time from here instead of replaying.
-  // Lazy useState stamps the time once, on the initial render only.
+  const chartId = useId().replace(/:/g, ""); 
+  
+  
+  
   const [introStartedAt] = useState(() => Date.now());
   const [selectedDataKey, setSelectedDataKey] = useState<string | null>(defaultSelectedDataKey);
   const [isMouseInChart, setIsMouseInChart] = useState(false);
   const { loadingData, onShimmerExit } = useLoadingData(isLoading, loadingBars);
   const { visibleData, brushProps } = useEvilBrush({ data });
 
-  // Brush is a <Brush /> child now (not props): pull it out of the children so
-  // it never reaches the Recharts tree, and drive the footer from its props.
+  
+  
   const brush = useMemo(() => {
-    // Pull the <Brush> element out of the children (config-only, never rendered
-    // into the Recharts tree); toArray also assigns stable keys to the rest.
+    
+    
     const parts = Children.toArray(children);
     const brushEl = parts.find((child) => isValidElement(child) && child.type === Brush);
     const bp = (isValidElement(brushEl) ? brushEl.props : {}) as BrushProps;
@@ -200,7 +200,7 @@ export function EvilBarChart<
   const isHorizontal = layout === "horizontal";
   const displayData = showBrush && !isLoading ? visibleData : data;
 
-  // Updates selection state and notifies the parent
+  
   const selectDataKey = useCallback(
     (newSelectedDataKey: string | null) => {
       setSelectedDataKey(newSelectedDataKey);
@@ -289,20 +289,20 @@ export function EvilBarChart<
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Composible parts
-// ─────────────────────────────────────────────────────────────────────────────
+
+
+
 
 type BarProps = {
-  dataKey: string; // series key — must exist on the data and config
-  variant?: BarVariant; // fill style for this bar only
-  radius?: number; // corner radius — falls back to the chart default
-  animationType?: BarAnimationType; // grow-in order — falls back to the chart default
-  isClickable?: boolean; // lets this bar be selected by clicking it
-  enableHoverHighlight?: boolean; // dims this bar while another bar is hovered
-  glowing?: boolean; // applies a soft outer glow to this bar
-  bufferBar?: boolean; // renders the last data point as a hatched "buffer" bar
-  barProps?: ComponentProps<typeof RechartsBar>; // escape hatch for raw Recharts Bar props
+  dataKey: string; 
+  variant?: BarVariant; 
+  radius?: number; 
+  animationType?: BarAnimationType; 
+  isClickable?: boolean; 
+  enableHoverHighlight?: boolean; 
+  glowing?: boolean; 
+  bufferBar?: boolean; 
+  barProps?: ComponentProps<typeof RechartsBar>; 
 };
 
 /**
@@ -335,18 +335,18 @@ function Bar({
     selectDataKey,
     isMouseInChart,
   } = useBarChart();
-  const id = useId().replace(/:/g, ""); // unique id scopes this bar's style defs
-  // Devices set to "reduce motion" skip the grow-in animation entirely
+  const id = useId().replace(/:/g, ""); 
+  
   const shouldReduceMotion = useReducedMotion();
 
-  // The root renders the skeleton bar while loading, so real bars step aside
+  
   if (isLoading) return null;
 
   const resolvedRadius = radius ?? defaultRadius;
   const isSelected = selectedDataKey === dataKey;
 
-  // The grow-in is a per-frame animation — heavier than a static chart — so
-  // `"none"` and the OS reduce-motion preference both opt out of it.
+  
+  
   const revealType: BarAnimationType = shouldReduceMotion
     ? "none"
     : (animationType ?? defaultAnimation);
@@ -367,7 +367,7 @@ function Bar({
     dataLength,
     onClick: () => {
       if (!isClickable) return;
-      // Clicking the selected bar clears the selection, otherwise selects it
+      
       selectDataKey(isSelected ? null : dataKey);
     },
   };
@@ -379,15 +379,15 @@ function Bar({
         stackId={isStacked ? STACK_ID : undefined}
         fill={`url(#${id}-colors-${dataKey})`}
         radius={resolvedRadius}
-        // Recharts' built-in bar animation is permanently disabled — every bar
-        // instead grows in from its baseline via the staggered motion.dev shape.
+        
+        
         isAnimationActive={false}
         style={isClickable || enableHoverHighlight ? { cursor: "pointer" } : undefined}
         shape={(props: unknown) => (
           <CustomBar {...(props as BarShapeProps)} {...customBarProps} animationType={revealType} />
         )}
         activeBar={(props: unknown) => (
-          // The active (hovered) bar must never re-run the grow-in animation
+          
           <CustomBar {...(props as BarShapeProps)} {...customBarProps} animationType="none" />
         )}
         {...barProps}
@@ -495,9 +495,9 @@ function Grid({ strokeDasharray = "3 3", vertical, horizontal, ...props }: GridP
 }
 
 type TooltipProps = {
-  variant?: TooltipVariant; // visual style of the tooltip surface
-  roundness?: TooltipRoundness; // border-radius of the tooltip
-  defaultIndex?: number; // data index shown by default with no hover
+  variant?: TooltipVariant; 
+  roundness?: TooltipRoundness; 
+  defaultIndex?: number; 
 };
 
 /**
@@ -521,10 +521,10 @@ function Tooltip({ variant, roundness, defaultIndex }: TooltipProps) {
 }
 
 type LegendProps = {
-  variant?: ChartLegendVariant; // visual style of the legend indicators
-  align?: "left" | "center" | "right"; // horizontal placement
-  verticalAlign?: "top" | "middle" | "bottom"; // vertical placement
-  isClickable?: boolean; // lets each entry toggle selection of its series
+  variant?: ChartLegendVariant; 
+  align?: "left" | "center" | "right"; 
+  verticalAlign?: "top" | "middle" | "bottom"; 
+  isClickable?: boolean; 
 };
 
 /**
@@ -555,11 +555,11 @@ function Legend({
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Custom bar shape
-// ─────────────────────────────────────────────────────────────────────────────
 
-// Raw geometry Recharts hands to a custom bar shape
+
+
+
+
 type BarShapeProps = {
   x?: number;
   y?: number;
@@ -572,7 +572,7 @@ type BarShapeProps = {
   [key: string]: unknown;
 };
 
-// Per-series config the <Bar /> threads into every CustomBar render
+
 type CustomBarProps = {
   id: string;
   dataKey: string;
@@ -641,10 +641,10 @@ const CustomBar = (props: CustomBarProps) => {
   });
   const cursorStyle = isClickable || enableHoverHighlight ? { cursor: "pointer" } : undefined;
 
-  // Stripped bars round only their top corners; every other variant rounds all four
+  
   const radius: RectRadius = isStripped ? [barRadius, barRadius, 0, 0] : barRadius;
 
-  // The visible, painted bar — plus the stripped variant's solid top strip
+  
   const visibleBar = (
     <>
       <Rectangle
@@ -674,9 +674,9 @@ const CustomBar = (props: CustomBarProps) => {
 
   return (
     <g style={cursorStyle} onClick={onClick}>
-      {/* Full-height invisible rect keeps the whole column hoverable/clickable */}
+      
       <Rectangle {...props} fill="transparent" />
-      {/* The painted bar grows in from its baseline; the hit rect above stays put */}
+      
       {grow ? (
         <motion.g
           initial={grow.initial}
@@ -721,7 +721,7 @@ const getBarGrowAnimation = (
   const lastIndex = dataLength - 1;
   const center = lastIndex / 2;
 
-  // How many bars this one waits behind before it starts growing
+  
   let step: number;
   switch (animationType) {
     case "right-to-left":
@@ -733,7 +733,7 @@ const getBarGrowAnimation = (
     case "edges-in":
       step = center - Math.abs(index - center);
       break;
-    default: // left-to-right
+    default: 
       step = index;
   }
 
@@ -742,11 +742,11 @@ const getBarGrowAnimation = (
   const endMs = startMs + durationMs;
   const elapsed = Date.now() - introStartedAt;
 
-  // Already finished — render static so re-renders/remounts can't replay it
+  
   if (elapsed >= endMs) return null;
 
-  // Resume from wherever this bar should already be: 0 before it starts,
-  // partway through if a remount caught it mid-grow.
+  
+  
   const from = elapsed <= startMs ? 0 : (elapsed - startMs) / durationMs;
   const transition = {
     duration: (endMs - Math.max(elapsed, startMs)) / 1000,
@@ -754,17 +754,17 @@ const getBarGrowAnimation = (
     delay: Math.max(0, startMs - elapsed) / 1000,
   };
 
-  // Horizontal bars grow rightward from the left edge, vertical from the bottom
+  
   return isHorizontal
     ? { initial: { scaleX: from }, animate: { scaleX: 1 }, transition, style: { originX: 0 } }
     : { initial: { scaleY: from }, animate: { scaleY: 1 }, transition, style: { originY: 1 } };
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Selection + fill helpers
-// ─────────────────────────────────────────────────────────────────────────────
 
-// Resolves the SVG paint reference for a bar's fill based on its variant
+
+
+
+
 const getVariantFill = (variant: BarVariant, id: string, dataKey: string): string => {
   switch (variant) {
     case "hatched":
@@ -782,7 +782,7 @@ const getVariantFill = (variant: BarVariant, id: string, dataKey: string): strin
   }
 };
 
-// Computes bar opacity from the click selection and hover-highlight state
+
 const getBarOpacity = ({
   isClickable,
   selectedDataKey,
@@ -801,7 +801,7 @@ const getBarOpacity = ({
   const isSelectedDataKey = selectedDataKey === null || selectedDataKey === dataKey;
   const clickOpacity = isClickable && selectedDataKey !== null ? (isSelectedDataKey ? 1 : 0.15) : 1;
 
-  // While hovering, the hovered bar keeps its click opacity and the rest dim further
+  
   if (enableHoverHighlight && isMouseInChart) {
     return isActive ? clickOpacity : clickOpacity * 0.3;
   }
@@ -809,13 +809,13 @@ const getBarOpacity = ({
   return clickOpacity;
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Style definitions — one set per <Bar />, scoped to its unique id
-// ─────────────────────────────────────────────────────────────────────────────
+
+
+
 
 type StyleProps = {
-  id: string; // unique id of the owning <Bar />
-  dataKey: string; // series key the colors belong to
+  id: string; 
+  dataKey: string; 
 };
 
 /**
@@ -1142,19 +1142,19 @@ const GlowFilter = ({ id, dataKey }: StyleProps) => {
   );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Loading skeleton
-// ─────────────────────────────────────────────────────────────────────────────
 
-// Builds bell-curve eased gradient stops for the loading shimmer
+
+
+
+
 const generateEasedGradientStops = (
   steps: number = 17,
   minOpacity: number = 0.05,
   maxOpacity: number = 0.9,
 ) => {
   return Array.from({ length: steps }, (_, i) => {
-    const t = i / (steps - 1); // 0 to 1
-    // Sine-based bell curve easing: peaks at center (t=0.5), smooth falloff at edges
+    const t = i / (steps - 1); 
+    
     const eased = Math.sin(t * Math.PI) ** 2;
     const opacity = minOpacity + eased * (maxOpacity - minOpacity);
     return { offset: `${(t * 100).toFixed(0)}%`, opacity: Number(opacity.toFixed(3)) };
@@ -1171,7 +1171,7 @@ const generateEasedGradientStops = (
 export function useLoadingData(isLoading: boolean, loadingBars: number = 12) {
   const [loadingDataKey, setLoadingDataKey] = useState(false);
 
-  // Callback fired by motion.dev when the shimmer exits the visible area
+  
   const onShimmerExit = useCallback(() => {
     if (isLoading) {
       setLoadingDataKey((prev) => !prev);
@@ -1180,7 +1180,7 @@ export function useLoadingData(isLoading: boolean, loadingBars: number = 12) {
 
   const loadingData = useMemo(
     () => getLoadingData(loadingBars, 20, 80),
-    // loadingDataKey toggle triggers re-computation when the shimmer exits
+    
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [loadingBars, loadingDataKey],
   );
@@ -1228,12 +1228,12 @@ const LoadingBarPattern = ({
 }) => {
   const gradientStops = generateEasedGradientStops();
 
-  // 1 (left buffer) + 1 (visible) + 1 (right buffer)
+  
   const patternWidth = 3;
   const startX = -1;
   const endX = 2;
 
-  // Tracks the last x value to detect the exit threshold crossing
+  
   const lastXRef = useRef(startX);
 
   return (
@@ -1270,7 +1270,7 @@ const LoadingBarPattern = ({
             const xValue = typeof latest.x === "number" ? latest.x : startX;
             const lastX = lastXRef.current;
 
-            // Fire once per loop, when the shimmer fully exits the visible area
+            
             if (xValue >= 1 && lastX < 1) {
               onShimmerExit();
             }
@@ -1286,9 +1286,9 @@ const LoadingBarPattern = ({
   );
 };
 
-// Compound API: every part hangs off the root as a static member, so a consumer
-// writes <EvilBarChart.Bar/>, <EvilBarChart.Tooltip/>, … from a single import
-// — no colliding named marker exports when several charts share one file.
+
+
+
 EvilBarChart.Bar = Bar;
 EvilBarChart.XAxis = XAxis;
 EvilBarChart.YAxis = YAxis;

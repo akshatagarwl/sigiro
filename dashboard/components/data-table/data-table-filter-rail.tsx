@@ -24,7 +24,7 @@ export function DataTableFilterRail({
       tabIndex={-1}
       onClick={() => setOpen((prev) => !prev)}
       className={cn(
-        // z-30: above the table's own sticky header, which is z-20
+        
         "absolute inset-y-0 left-0 z-30 hidden w-4 -translate-x-1/2 sm:block",
         "after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] after:transition-colors",
         "hover:after:bg-border",

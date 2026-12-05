@@ -51,9 +51,9 @@ function ChartLegendContent({
       {payload
         .filter((item) => item.type !== "none")
         .map((item) => {
-          // For pie charts, item.value contains the sector name (e.g., "chrome")
-          // For radial charts, the name is in item.payload[nameKey]
-          // For other charts, item.dataKey contains the series name (e.g., "desktop")
+          
+          
+          
           const payloadName =
             nameKey && item.payload
               ? (item.payload as Record<string, unknown>)[nameKey]
@@ -62,7 +62,7 @@ function ChartLegendContent({
           const itemConfig = getPayloadConfigFromPayload(config, item, key);
           const isSelected = selected === null || selected === key;
 
-          // Get colors count for this item to determine gradient vs solid
+          
           const colorsCount = itemConfig ? getColorsCount(itemConfig) : 1;
 
           return (
@@ -96,10 +96,10 @@ function ChartLegendContent({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Legend indicator — each variant gets its own branch so future variants
-// can diverge freely in markup & style.
-// ---------------------------------------------------------------------------
+
+
+
+
 
 function LegendIndicator({
   variant,
@@ -148,9 +148,9 @@ function LegendIndicator({
   }
 }
 
-// ---------------------------------------------------------------------------
-// Style helpers
-// ---------------------------------------------------------------------------
+
+
+
 
 /** Solid fill / gradient background for filled variants. */
 function getLegendFillStyle(dataKey: string, colorsCount: number): React.CSSProperties {

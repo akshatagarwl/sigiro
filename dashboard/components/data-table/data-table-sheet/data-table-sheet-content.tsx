@@ -145,18 +145,18 @@ function renderSheetValue(
   }
 }
 
-// v9 requires `TData extends RowData` (`Record<string, any> | Array<any>`).
-// A details sheet indexes its row by field name, so the object half of that
-// union is the accurate constraint here.
+
+
+
 interface DataTableSheetContentProps<TData extends Record<string, any>, TMeta>
   extends React.HTMLAttributes<HTMLDListElement> {
   data?: TData;
   table: Table<DataTableFeatures, TData>;
   fields: SheetField<TData, TMeta>[];
   filterFields: DataTableFilterField<TData>[];
-  // totalRows: number;
-  // filterRows: number;
-  // totalRowsFetched: number;
+  
+  
+  
   metadata?: TMeta & {
     totalRows: number;
     filterRows: number;
@@ -236,7 +236,7 @@ export function DataTableSheetContent<
 export const MemoizedDataTableSheetContent = React.memo(
   DataTableSheetContent,
   (prev, next) => {
-    // REMINDER: only check if data is the same, rest is useless
+    
     return prev.data === next.data;
   },
 ) as typeof DataTableSheetContent;

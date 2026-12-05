@@ -3,11 +3,11 @@
 import { getColorsCount, indicatorBackground, type ChartConfig } from "@/components/evilcharts/ui/echarts-chart";
 import type { CSSProperties } from "react";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Legend overlay (React) — replicates ChartLegendContent + its 7 indicators.
-// The legend is HTML inside `[data-chart={id}]`, so it uses the injected
-// `--color-*` vars directly. Shared by every ECharts chart.
-// ─────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
 
 export type LegendVariant =
   | "square"
@@ -23,8 +23,8 @@ export function legendFillStyle(key: string, colorsCount: number): CSSProperties
   return { background: indicatorBackground(key, colorsCount) };
 }
 
-// Punches out the centre with a mask-composite so only the "border" shows —
-// works with gradients and border-radius, unlike plain border-color.
+
+
 export function legendOutlineStyle(key: string, colorsCount: number): CSSProperties {
   const mask: CSSProperties = {
     WebkitMask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
@@ -66,13 +66,13 @@ export function LegendIndicator({
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// LegendOverlay — the positioned HTML legend row. The chart computes the
-// absolute-positioned `style` (it owns the brush/verticalAlign layout math) and
-// passes it in; this renders the entries, their indicators, and the
-// selection/hover dim. `verticalAlign` is carried on the props for parity with
-// the chart's LegendSlot even though positioning arrives fully via `style`.
-// ─────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
 
 type LegendOverlayProps = {
   seriesKeys: string[];
@@ -110,8 +110,8 @@ export function LegendOverlay({
           (selectedKey === null || selectedKey === key) &&
           (hoveredKey === null || hoveredKey === key);
         return (
-          // No entrance here — the Recharts legend appears instantly, and a
-          // fade-in reads as disconnected from the canvas draw-in.
+          
+          
           <div
             key={key}
             className={`flex items-center gap-1.5 transition-opacity ${

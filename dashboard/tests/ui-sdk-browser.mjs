@@ -4,8 +4,6 @@ import { createRequire } from "node:module";
 
 import { chromium } from "playwright";
 
-// Synthetic API fixtures, not production telemetry. The browser still exercises
-// the real auth gate, query client, URL store, pages, and UI SDK components.
 const require = createRequire(import.meta.url);
 const origin = process.env.UI_ORIGIN ?? "http://127.0.0.1:19995";
 const out = process.env.EVIDENCE_DIR ?? "/tmp/sigiro-ui-sdk-evidence";

@@ -23,8 +23,7 @@ const nextConfig: NextConfig = {
 
 export default function config(phase: string): NextConfig {
   if (phase !== PHASE_DEVELOPMENT_SERVER) return nextConfig;
-  // Keep API requests same-origin in development too. This is a local backend,
-  // not a proxy to production OAuth or production customer telemetry.
+
   const backend = process.env.SIGIRO_DEV_BACKEND ?? "http://127.0.0.1:9999";
   const url = new URL(backend);
   if (

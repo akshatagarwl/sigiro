@@ -198,14 +198,10 @@ const main = async () => {
     step("code received by email", receipt.code.replace(/\d/g, "*"));
     step("email explains expiry and unsolicited-code handling");
 
-    // There is one native input behind the six visual slots. Filling it mirrors
-    // mobile autofill and password-manager input without moving focus between
-    // six competing controls.
     await page
       .locator('#otp-form input[name="verification-code"]')
       .fill(receipt.code);
 
-    // The island replaces the form outright on success rather than hiding it.
     await page.waitForFunction(
       () => document.querySelector("#otp-form") === null,
       undefined,
@@ -278,8 +274,6 @@ const main = async () => {
     assert.equal(await guide.count(), 1);
     step("success screen hands the existing workspace to the CLI");
 
-    // The success screen's dashboard link must not ask for a second sign-in:
-    // the dashboard sees the session and fetches its token without a click.
     const dashboard = success.locator('a[href="/dashboard/"]');
     assert.equal(await dashboard.count(), 1);
     await dashboard.click();

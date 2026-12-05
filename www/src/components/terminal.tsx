@@ -136,16 +136,13 @@ const watchers = new Set<() => void>();
 function writePref(id: string) {
   try {
     localStorage.setItem(PREF, id);
-  } catch {
-    // A reader who cannot store a preference still gets to change the view.
-  }
+  } catch {}
   for (const notify of watchers) notify();
 }
 
 function subscribe(notify: () => void) {
   watchers.add(notify);
-  // Another tab changing the preference. Free, and correct: the reader set it
-  // once and means it everywhere.
+
   window.addEventListener("storage", notify);
   return () => {
     watchers.delete(notify);
@@ -194,22 +191,11 @@ function plan(steps: readonly TerminalStep[], pick: string | null) {
     const lines = chosen(step, pick);
     return {
       lines,
-      // A shell that has finished sits at a fresh prompt. One more row for it.
+
       height: (lines.length + 1) * LINE + PAD,
     };
   });
 }
-
-/*
- * An XState machine stood here. It had two states, `running` and `ready`, a 300ms
- * delayed transition between them, and a `STEP` event that re-entered `running` so
- * scrubbing could not stack timers. All of it existed to tell the skeleton when a
- * frame's command had "finished", and the skeleton is gone.
- *
- * What is left of the discrete half is one number: which frame is mounted. That is
- * `useState` below. Everything continuous — opacity, y, blur, height — is a
- * MotionValue and never was state.
- */
 
 export function SteppedTerminal({
   steps,
@@ -257,7 +243,6 @@ export function SteppedTerminal({
   const pick = useInstallPref();
   const frames = useMemo(() => plan(steps, pick), [steps, pick]);
 
-  // Which frame is shown. The rail sets it; nothing else does.
   const [shown, setShown] = useState(0);
 
   const step = steps[shown];
@@ -276,12 +261,8 @@ export function SteppedTerminal({
   return (
     <>
       <div className="relative">
-        {/* Not pinned any more, so the section takes its own padding. */}
         <div className="flex flex-col gap-4 pt-14 sm:gap-5">
-          {/* The section's header, above the frame it describes. */}
           {heading ? (
-            // No `px-1`: the header sat 4px right of every other section's
-            // left edge on the page.
             <div>
               <p className="text-muted-foreground text-xs font-medium">
                 {heading.label}
@@ -291,11 +272,7 @@ export function SteppedTerminal({
                 className="text-foreground mt-2.5 max-w-[34ch] text-[22px] leading-[1.2] font-medium tracking-[-0.03em] sm:text-[27px]"
               >
                 {heading.title}
-                {/* `{' '}` and not a space inside the span or a newline between
-                    them. A newline between JSX text and an element collapses to
-                    nothing, which is exactly how the page's own markup shipped
-                    "Five stages.A repair loop is not complete…" to production. An
-                    explicit expression cannot be reformatted away. */}
+
                 {heading.tail ? (
                   <>
                     {" "}
@@ -314,8 +291,6 @@ export function SteppedTerminal({
           ) : null}
 
           <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[190px_1fr] lg:items-center">
-            {/* The rail says which stage you are on, and now moves you to any
-                other one. The heading above says which section they belong to. */}
             <StageList
               stages={tasks}
               current={shown}
@@ -340,11 +315,6 @@ export function SteppedTerminal({
                   {step.label}
                 </span>
 
-                {/* The picker sits in the chrome rather than above the section,
-                    because what it changes is inside this well and nowhere else.
-                    Two cells in a tray. It matches the docs tabs, which
-                    fumadocs draws in ink — one preference, two controls, one
-                    idiom. */}
                 {step.choices ? (
                   <span
                     role="group"
@@ -379,43 +349,21 @@ export function SteppedTerminal({
                 </span>
               </figcaption>
 
-              {/* Clips both axes, and that is correct: `height` animates across the
-                handoff so the y axis must clip, and the x axis never overflows
-                here because the div inside is itself the scroll container. Putting
-                `overflow-x-auto` here as well was tried and is dead config —
-                scrollWidth equals clientWidth, so it can never scroll. */}
               <div
                 className="bg-muted overflow-hidden rounded-lg px-3.5 py-3"
                 style={{ height: frame.height }}
               >
-                {/* The x scroller. At a 390px viewport this well is 324px while
-                  the widest transcript row is 495px, so something has to scroll
-                  sideways — it used to be SkeletonSwap's shell, which was the one
-                  load-bearing thing that component did beyond the skeleton itself.
-                  Dropping it without moving the scroll here would have clipped the
-                  end of every long line on a phone with no way to reach it.
-
-                  `tabIndex` unconditionally, not measured: this is a scroll
-                  container on every viewport narrow enough to need one, and the
-                  vendored shell's own `ResizeObserver` only ever detected the
-                  vertical case — so the clipped end of a line was unreachable by
-                  keyboard. A tab stop on a scrollable region is what makes it
-                  reachable, and it is cheaper than measuring. */}
                 <div
                   tabIndex={0}
                   className="overflow-x-auto overscroll-contain font-mono text-[12.5px] leading-[22px] whitespace-pre"
                 >
-                  {/* One box per line, so the frame height stays integer. The
-                    `shiki` class is on the line rather than on the well: its
-                    `span` rule forces a transparent background, which would
-                    erase the block cursor below. */}
                   {frame.lines.map((line, i) => (
                     <div
                       // biome-ignore lint/suspicious/noArrayIndexKey: fixed literal transcript
                       key={i}
                       className="shiki"
                       style={{ height: LINE }}
-                      // Shiki output, generated from literals in this repo.
+
                       dangerouslySetInnerHTML={{ __html: line.html }}
                     />
                   ))}
@@ -439,8 +387,6 @@ export function SteppedTerminal({
         </div>
       </div>
 
-      {/* Only one frame is on screen at a time. A screen reader gets every
-          session, whole, once. */}
       <pre className="sr-only">
         {frames.map((f) => f.lines.map((l) => l.text).join("\n")).join("\n\n")}
       </pre>

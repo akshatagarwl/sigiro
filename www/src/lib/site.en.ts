@@ -150,8 +150,7 @@ export const EN = {
     },
     ask: {
       title: "Ask",
-      /* The transcript is a plain SQL query over HTTP. It used to say sigiro
-         ranks results and names a suspect deploy; that design is retired. */
+
       say: "You ask in SQL over HTTP. The answer comes back as JSON rows.",
     },
     correlate: {
@@ -225,28 +224,18 @@ export const EN = {
    */
   promises: [
     {
-      /* An answer is a query, so anyone can run it again. sigiro makes no
-         verdicts of its own; the ranked-results design that did is retired. */
       title: "Answers you can rerun",
       body: "Every answer is a SQL query. You, your agent or a teammate can run it again.",
     },
     {
-      /* Replaces "Nothing to maintain / no thresholds", which described the
-         retired anomaly detector. */
       title: "Every signal in one place",
       body: "Traces, logs, metrics and profiles are tables you can join in one query.",
     },
     {
-      /* "One command", not "one container": the binary is the lead install path
-         now that `/install` works. */
       title: "Installation in five minutes",
       body: "One command and two environment variables. You change no code.",
     },
     {
-      /* The self-hosted product is free. Hosted is a beta with a real sign-up
-         now (the hero's "Sign up") but no published price, so the body says
-         exactly that and points to a conversation. Do not quote a number here
-         until one is decided. */
       title: "Free when you install it",
       body: "No fees for hosts, seats or data when you run it. The hosted beta has no published price yet; talk to us.",
     },
@@ -316,34 +305,25 @@ export const EN = {
    * same commit — the array length is part of the `LandingCopy` contract.
    */
   askAi: [
-    // Coding agent in a loop — the primary use case in product-marketing.md.
     "My coding agent writes patches blind because it cannot see production. Can sigiro close that loop?",
     "I want my agent to detect a fault, patch it, and confirm the fix worked. How does sigiro fit that loop?",
     "How does my agent query sigiro, and what does it get back?",
 
-    // Language and stack entry points — the "I have an X app" shape.
     "I have a Go service with no instrumentation. What do I do to debug it with sigiro?",
     "I have a Node app that already sends OpenTelemetry somewhere else. What changes if I point it at sigiro?",
     "I run a few services on one box. Is sigiro too much or about right?",
 
-    // LLM app debugging — a named use case.
     "My LLM app stalls and I cannot tell which model call did it. Does sigiro show that?",
 
-    // 3am incident with an agent on call.
     "Production broke at 3am and nobody was awake. What would sigiro have told a scheduled agent?",
 
-    // Solo founder persona: price and setup time.
     "I ship alone and cannot justify a per-seat observability bill. What does sigiro cost me?",
     "How long does sigiro take to set up, and what do I have to maintain afterwards?",
 
-    // Privacy-conscious persona: data ownership.
     "I do not want customer telemetry leaving my own infrastructure. Where does sigiro store it?",
 
-    // Small platform team: dashboard rot.
     "I spend hours a week on dashboards nobody reads. What does sigiro replace?",
 
-    // The honest one. A reader who asks this and gets a straight answer trusts
-    // the rest.
     "Where is sigiro the wrong choice, and what does it not do yet?",
   ],
 } as const;

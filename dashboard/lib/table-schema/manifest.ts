@@ -131,8 +131,8 @@ export function createTableManifest(config: {
     "toJSON" in config.schema ? config.schema.toJSON() : config.schema;
 
   if (!schema.columns.some((column) => column.key === config.primaryKey)) {
-    // Caught here rather than at the client, which would only be able to blank
-    // the table and say the endpoint was wrong.
+    
+    
     throw new TableManifestError(
       `primaryKey ${JSON.stringify(config.primaryKey)} is not a column in the schema`,
     );
@@ -150,7 +150,7 @@ export function createTableManifest(config: {
   };
 }
 
-// ── Bounds ──────────────────────────────────────────────────────────────────
+
 
 /**
  * Caps on an incoming manifest.
@@ -225,8 +225,8 @@ function parseDefaults(
   const defaults: TableManifestDefaults = {};
 
   if (isRecord(value.sort) && typeof value.sort.id === "string") {
-    // A default sort on a column that does not exist would be written straight
-    // into the URL and then fail to resolve against the table.
+    
+    
     if (keys.has(value.sort.id)) {
       defaults.sort = { id: value.sort.id, desc: value.sort.desc === true };
     }
@@ -263,8 +263,8 @@ function parseChart(
   if (!isRecord(value)) return undefined;
 
   if (typeof value.columnKey !== "string" || !keys.has(value.columnKey)) {
-    // Without a column to bucket over there is nothing to draw, and a chart
-    // pinned to a column that no longer exists is worse than no chart.
+    
+    
     warn("Dropped the chart config: `columnKey` names no column in the schema");
     return undefined;
   }
@@ -322,10 +322,10 @@ export function parseTableManifest(
     throw new TableManifestError("Manifest is not an object");
   }
 
-  // `migrateSchemaJSON` already normalizes every descriptor field and brings
-  // older versions forward, so this only has to add the bounds it does not. Its
-  // own rejection is re-thrown as a `TableManifestError` so that a caller has
-  // one error type to catch for "this endpoint did not answer with a manifest".
+  
+  
+  
+  
   let schema: SchemaJSON;
   try {
     schema = migrateSchemaJSON(value.schema);
@@ -359,8 +359,8 @@ export function parseTableManifest(
       warn(`Dropped column ${JSON.stringify(column.key)}: reserved key`);
       return false;
     }
-    // An empty label is not merely ugly: `createTableSchema.fromJSON` rejects
-    // it, which throws inside the component and blanks the whole table.
+    
+    
     if (column.label.length === 0) {
       warn(`Dropped column ${JSON.stringify(column.key)}: empty label`);
       return false;
@@ -369,8 +369,8 @@ export function parseTableManifest(
       warn(`Dropped column ${JSON.stringify(column.key)}: label too long`);
       return false;
     }
-    // The definition is keyed by column key, so a duplicate would silently
-    // overwrite the first with no diagnostic.
+    
+    
     if (seenKeys.has(column.key)) {
       warn(`Dropped column ${JSON.stringify(column.key)}: duplicate key`);
       return false;
@@ -428,7 +428,7 @@ export function parseTableManifest(
   };
 }
 
-// ── ETag ────────────────────────────────────────────────────────────────────
+
 
 /**
  * FNV-1a over the serialized manifest.
@@ -448,7 +448,7 @@ export function manifestETag(manifest: TableManifest): string {
   return `"${hash.toString(16)}-${json.length.toString(16)}"`;
 }
 
-// ── Server ──────────────────────────────────────────────────────────────────
+
 
 export type ManifestHandlerOptions = {
   /**
@@ -483,7 +483,7 @@ export function createTableManifestHandler(
       ...options?.headers,
     };
 
-    // `If-None-Match` may carry a list, and a proxy may have weakened the tag.
+    
     const ifNoneMatch = request.headers.get("if-none-match");
     if (ifNoneMatch) {
       const candidates = ifNoneMatch
@@ -498,7 +498,7 @@ export function createTableManifestHandler(
   };
 }
 
-// ── Client ──────────────────────────────────────────────────────────────────
+
 
 export type FetchManifestOptions = ParseManifestOptions & {
   headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>);
@@ -548,23 +548,23 @@ export async function fetchTableManifest(
   return parseTableManifest(payload, options);
 }
 
-// ── Row accessors ───────────────────────────────────────────────────────────
+
 
 /** Reads a possibly-dotted key path off a row. */
 function readPath(row: unknown, path: string): unknown {
   if (row === null || typeof row !== "object") return undefined;
   if (!isSafeColumnKey(path)) return undefined;
   const record = row as Record<string, unknown>;
-  // Rows may carry the dotted key literally — `createDrizzleHandler` projects
-  // `"timing.dns"` as a flat property — so the exact key wins before walking.
+  
+  
   if (Object.hasOwn(record, path)) return record[path];
   if (!path.includes(".")) return undefined;
   let current: unknown = row;
   for (const segment of path.split(".")) {
     if (current === null || typeof current !== "object") return undefined;
-    // Own data only. `isSafeColumnKey` is a name list and cannot catch
-    // `"meta.toString"`, which otherwise resolves an inherited method — the
-    // same value on every row, collapsing every row id onto one.
+    
+    
+    
     if (!Object.hasOwn(current, segment)) return undefined;
     current = (current as Record<string, unknown>)[segment];
   }
@@ -595,8 +595,8 @@ export function createRowAccessors<TRow = unknown>(
 ): RowAccessors<TRow> {
   const getRowId = (row: TRow): string => {
     const value = readPath(row, manifest.primaryKey);
-    // Coerced rather than asserted: the id addresses a row in the DOM and on
-    // the wire, and a numeric primary key is perfectly ordinary.
+    
+    
     return value === null || value === undefined ? "" : String(value);
   };
 

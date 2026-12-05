@@ -22,9 +22,9 @@ export function getValueAtKey(row: unknown, key: string): unknown {
 
 function sameScalar(cell: unknown, value: Scalar): boolean {
   if (cell === value) return true;
-  // The URL layer can only produce strings, so a number column filtered from a
-  // link arrives as one. Compare by string as a last resort rather than by
-  // coercing, which would make `0 == false` true.
+  
+  
+  
   if (
     (typeof cell === "number" || typeof cell === "boolean") &&
     typeof value === "string"
@@ -67,7 +67,7 @@ export function evaluateOp(op: FilterOp, cell: unknown): boolean {
   switch (op.op) {
     case "substring": {
       if (cell === null || cell === undefined) return false;
-      // Case-insensitive, matching the SQL side's `ilike`.
+      
       return String(cell).toLowerCase().includes(op.value.toLowerCase());
     }
 
@@ -78,9 +78,9 @@ export function evaluateOp(op: FilterOp, cell: unknown): boolean {
       return op.values.some((value) => sameScalar(cell, value));
 
     case "overlaps": {
-      // The column is a set. A scalar cell is treated as a one-element set so
-      // a single-value column still matches — this is where the infinite route
-      // used to look only at `row[key][0]`.
+      
+      
+      
       const cells = Array.isArray(cell) ? cell : [cell];
       return cells.some((item) =>
         op.values.some((value) => sameScalar(item, value)),

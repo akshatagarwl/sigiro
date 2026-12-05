@@ -18,8 +18,6 @@ import {
   siRuby,
   siRust,
   siVercel,
-  // `simple-icons` under an alias — see the note in `site/ask-ai.tsx` for why the
-  // bare specifier has to stay Blume's.
 } from "sigiro-icons";
 
 import { Badge } from "@/components/ui/badge";
@@ -86,8 +84,6 @@ export function Integrations({ locale = "en" }: { locale?: Locale }) {
           </p>
           <ul aria-label={group.label} className="flex flex-wrap gap-2">
             {group.items.map((item) => {
-              /* No mark means the label alone. A wrong logo is worse than a
-                 name, and four of these brands have no mark in the set. */
               const icon = item.icon ? ICONS[item.icon] : undefined;
               return (
                 <li key={item.name}>

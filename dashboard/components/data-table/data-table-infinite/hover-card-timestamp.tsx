@@ -41,7 +41,7 @@ export function HoverCardTimestamp({
           {format(date, "LLL dd, y HH:mm:ss")}
         </div>
       </HoverCardTrigger>
-      {/* Portal is built into HoverCardContent in shadcn v4 */}
+      
       <HoverCardContent
         className="z-10 w-auto p-2"
         {...{ side, align, alignOffset, sideOffset }}

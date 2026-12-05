@@ -94,8 +94,6 @@ const form = (fields: Record<string, string>): string =>
 const main = async (): Promise<void> => {
   console.log(`device flow against ${BASE}`);
 
-  // 1. A client the server has never seen asks for a device code. This is the
-  //    request that was returning invalid_client in production.
   const deviceResponse = await fetch(`${BASE}/api/auth/device/code`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -116,7 +114,6 @@ const main = async (): Promise<void> => {
   assert.ok(device.device_code, "no device_code issued");
   pass("device code issued", device.user_code);
 
-  // 2. Polling before approval must say pending, not fail.
   // SAFETY: only `.error` is read, and it is asserted against an exact value.
   const pending = (await (
     await fetch(`${BASE}/api/auth/oauth2/token`, {
@@ -133,7 +130,6 @@ const main = async (): Promise<void> => {
   assert.equal(pending.error, "authorization_pending");
   pass("pending before approval");
 
-  // 3. A real user approves it in a real browser.
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -146,21 +142,9 @@ const main = async (): Promise<void> => {
       timeout: 30_000,
     });
     const code = await awaitEmailedCode(requestedAt);
-    // The visual slots share one native input, so this mirrors mobile autofill
-    // and password-manager input while retaining ordinary form semantics.
+
     await page.locator('#otp-form input[name="verification-code"]').fill(code);
-    // Wait for the PAGE to finish signing in, then confirm the session once.
-    //
-    // Two wrong ways to do this, both of which produced failures blamed on the
-    // product. Polling `status === 200` passes instantly, because signed-out
-    // /get-session answers 200 with a `null` body — the navigation then races
-    // the in-flight sign-in and aborts the response that sets the cookie.
-    // Polling the body instead fires a fetch per animation frame, which trips
-    // the server's rate limiter and makes the device page's own /get-session
-    // fail, so it renders the sign-in form.
-    //
-    // The form hiding is the page's own signal that sign-in resolved; one
-    // assertion after it confirms the session without hammering anything.
+
     await page.waitForFunction(
       () => document.querySelector("#otp-form") === null,
       undefined,
@@ -202,16 +186,11 @@ const main = async (): Promise<void> => {
     await page.goto(device.verification_uri_complete, {
       waitUntil: "domcontentloaded",
     });
-    // The approval control is #approve inside #device-flow, which the page
-    // unhides once the code is resolved. Do NOT match a bare submit button:
-    // the sign-in form's hidden button also matches and never becomes visible.
+
     const approve = page.locator("#approve");
     try {
       await approve.waitFor({ state: "visible", timeout: 20_000 });
     } catch (cause) {
-      // The page hides #device-flow and writes the reason into #status/#error;
-      // surface that, plus any console/network errors, instead of a bare
-      // selector timeout that says nothing about why.
       const status = await page.locator("#status, #error").allTextContents();
       throw new Error(
         `device page never revealed the approval control: [${status.join(" | ")}] ${pageErrors.join("; ")}`,
@@ -228,7 +207,6 @@ const main = async (): Promise<void> => {
     await browser.close();
   }
 
-  // 4. The token must now be issued.
   // SAFETY: only `.access_token` is read, and it is asserted present before use.
   const issued = (await (
     await fetch(`${BASE}/api/auth/oauth2/token`, {
@@ -248,8 +226,6 @@ const main = async (): Promise<void> => {
   );
   pass("access token issued", issued.token_type ?? "");
 
-  // 5. It must be a real JWT carrying the tenant and the ingest scope — this is
-  //    what the Rust host verifies against the published JWKS.
   const [, payloadSegment] = issued.access_token.split(".");
   assert.ok(payloadSegment, "access token is not a JWT");
   // SAFETY: decoded JWT payload; every field read is asserted immediately below,

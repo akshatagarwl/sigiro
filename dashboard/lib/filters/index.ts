@@ -95,7 +95,7 @@ export interface Filters<TValues = Record<string, unknown>> {
   coerce(raw: Record<string, unknown>): Partial<TValues>;
 }
 
-// ── Deriving specs ──────────────────────────────────────────────────────────
+
 
 function specFromDescriptor(
   key: string,
@@ -160,11 +160,11 @@ function isSelected(key: string, selection?: FilterSelection): boolean {
   return true;
 }
 
-// ── Coercion ────────────────────────────────────────────────────────────────
+
 
 function coerceValue(spec: FilterSpec, raw: unknown): unknown {
-  // Round-tripping through `normalize` is the coercion: if the declared
-  // semantics cannot make an op out of it, it is not a usable filter value.
+  
+  
   const op = normalize(spec, raw);
   if (!op) return undefined;
 
@@ -175,8 +175,8 @@ function coerceValue(spec: FilterSpec, raw: unknown): unknown {
       return op.value;
     case "oneOf":
     case "overlaps": {
-      // Drop values outside the declared option set — an LLM will happily
-      // invent an enum member that does not exist.
+      
+      
       if (!spec.options) return op.values;
       const allowed = op.values.filter((value) =>
         spec.options!.some((option) => String(option) === String(value)),
@@ -184,9 +184,9 @@ function coerceValue(spec: FilterSpec, raw: unknown): unknown {
       return allowed.length > 0 ? allowed : undefined;
     }
     case "numberRange": {
-      // Clamp to the declared bounds. `coerce` is the untrusted-input entry
-      // point, and an LLM asked for "slow requests" will happily produce
-      // `[0, 99999]` against a slider declared `{ min: 0, max: 5000 }`.
+      
+      
+      
       const lower = spec.min ?? -Infinity;
       const upper = spec.max ?? Infinity;
       const min = Math.min(Math.max(op.min, lower), upper);
@@ -198,7 +198,7 @@ function coerceValue(spec: FilterSpec, raw: unknown): unknown {
   }
 }
 
-// ── Entry point ─────────────────────────────────────────────────────────────
+
 
 /**
  * Build the one interpretation of a table's filter semantics.
@@ -266,8 +266,8 @@ export function defineFilters(source: FilterSource): Filters {
       if (!spec) return undefined;
       return (row, columnId, value) => {
         const op = normalize(spec, value);
-        // An inactive filter matches everything, which is what TanStack expects
-        // when a column filter is present but empty.
+        
+        
         if (!op) return true;
         return evaluateOp(op, row.getValue(columnId));
       };

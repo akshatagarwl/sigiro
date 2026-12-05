@@ -49,16 +49,16 @@ export const dataTableFeatures = tableFeatures({
   columnFacetingFeature,
   facetedRowModel: createFacetedRowModel(),
   facetedMinMaxValues: createFacetedMinMaxValues(),
-  // Array columns are a first-class citizen here (`regions: ["ams", "fra"]`),
-  // so the flattening variant is the default rather than an opt-in: the stock
-  // factory would count `["ams", "fra"]` as a single facet value.
+  
+  
+  
   facetedUniqueValues: getFacetedUniqueValuesFlattened(),
 
   columnVisibilityFeature,
   columnOrderingFeature,
   rowSelectionFeature,
 
-  // v8's single `ColumnSizing` is split in two: sizes vs. the drag interaction.
+  
   columnSizingFeature,
   columnResizingFeature,
 
@@ -89,15 +89,15 @@ export const dataTableFeatures = tableFeatures({
    * `lib/filters/__tests__/conformance-tanstack.test.ts`.
    */
   filterFns: {
-    // The `'auto'` set (`inDateRange` is the sixth, ours, below).
+    
     includesString: filterFn_includesString,
     inNumberRange: filterFn_inNumberRange,
     equals: filterFn_equals,
     arrIncludes: filterFn_arrIncludes,
     weakEquals: filterFn_weakEquals,
-    // Not auto-resolved — registered because columns name it directly.
+    
     arrIncludesSome: filterFn_arrIncludesSome,
-    // Ours.
+    
     inDateRange,
     arrSome,
   },

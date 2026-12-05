@@ -58,7 +58,7 @@ const schema = createTableSchema({
     .commandDisabled()
     .size(200)
     .sheet(),
-  // No fixed list: the checkbox options come from the facets the query returns.
+
   service: col
     .enum([] as readonly string[])
     .label("Service")

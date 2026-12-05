@@ -311,9 +311,6 @@ export function highlightSession(
   out: string
 ): Effect.Effect<SessionLine[], TranscriptMismatch> {
   return Effect.gen(function* () {
-    // A long command is written across lines (a `\` continuation, or a quoted
-    // SQL string broken at its clauses), so its payoff is on screen instead of
-    // past the right edge of the well. Each row gets its own line here.
     const cmdTexts = cmd.split("\n");
     const texts = out.split("\n");
     const [cmdHtml, outHtml] = yield* Effect.all(
@@ -327,10 +324,6 @@ export function highlightSession(
       { concurrency: "unbounded" }
     );
 
-    // The terminal pairs `text` with `html` positionally and sizes its frame from
-    // the count, so a line that went missing would silently shift the transcript.
-    // A typed failure rather than a `throw`: it still takes the render down, which
-    // is the point, but the shape of the mistake is now in the function's type.
     if (cmdHtml.length !== cmdTexts.length) {
       return yield* new TranscriptMismatch({
         reason: `highlighted ${cmdHtml.length} of ${cmdTexts.length} command lines`,

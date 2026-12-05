@@ -18,7 +18,6 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className="font-sans antialiased">
       <body>
-        {/* Same storage key as sigiro.com, so the site and the dashboard share one theme choice. */}
         <ThemeProvider storageKey="blume-theme">
           <AppShell>{children}</AppShell>
         </ThemeProvider>

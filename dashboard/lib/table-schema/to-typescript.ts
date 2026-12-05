@@ -24,9 +24,9 @@ function factoryFor(c: ColumnDescriptor): {
     const factory = presets[c.provenance.preset as keyof typeof presets];
     if (typeof factory === "function") {
       const args = c.provenance.args;
-      // Re-running the preset with its recorded arguments gives the exact
-      // baseline the author started from, so the chain below emits only what
-      // they actually changed.
+      
+      
+      
       const builder = (
         factory as (...a: unknown[]) => ColBuilder<unknown, any>
       )(...args.map((a) => (a === null ? undefined : a)));
@@ -35,8 +35,8 @@ function factoryFor(c: ColumnDescriptor): {
         baseline: builder._descriptor,
       };
     }
-    // Unknown preset name (schema written by a newer build) — fall through to
-    // the primitive factory rather than emitting a call that will not compile.
+    
+    
   }
 
   if (c.kind === "enum") {
@@ -49,8 +49,8 @@ function factoryFor(c: ColumnDescriptor): {
   if (c.kind === "array") {
     const item = factoryFor(c.arrayItem);
     const itemChain = chainFor(c.arrayItem, item.baseline);
-    // `col.array()` requires an item builder — emitting a bare `col.array()`
-    // is what used to produce code that did not compile.
+    
+    
     const itemSource = item.source + itemChain.join("");
     return {
       source: `col.array(${itemSource})`,
@@ -71,9 +71,9 @@ function rebuild(c: ColumnDescriptor): ColBuilder<unknown, any> {
 
 function emitValue(value: JsonValue | readonly string[] | undefined): string {
   if (value === undefined || value === null) return "undefined";
-  // Arrays are spaced by hand so preset args (`logLevel(["a", "b"])`) match the
-  // per-value assembly used elsewhere (`col.enum(["a", "b"])`) — bare
-  // `JSON.stringify` would emit one of them without spaces.
+  
+  
+  
   if (Array.isArray(value)) {
     return `[${value.map((v) => emitValue(v as JsonValue)).join(", ")}]`;
   }
@@ -187,19 +187,19 @@ const EMITTERS: EmitterMap = {
   hidden: (value) => (value ? [".hidden()"] : []),
   hideHeader: (value) => (value ? [".hideHeader()"] : []),
   resizable: (value) => (value ? [".resizable()"] : []),
-  // Only reached when the value differs from the baseline, so `false` here
-  // means a preset (`timestamp`, `latency`, …) switched sorting on and the
-  // author switched it off again.
+  
+  
+  
   sortable: (value) => [value ? ".sortable()" : ".sortable(false)"],
   optional: (value) => (value ? [".optional()"] : []),
 
-  // `enableHiding: false` together with `hidden` is exactly `.sheetOnly()`;
-  // on its own it is only reachable via `col.select()`, whose baseline already
-  // has it, so nothing needs emitting.
+  
+  
+  
   enableHiding: (value, _baseline, descriptor) =>
     value === false && descriptor.hidden ? [".sheetOnly()"] : [],
 
-  // Not a chain step — provenance is how the factory call was chosen.
+  
   provenance: () => [],
 };
 
@@ -229,14 +229,14 @@ function chainFor(c: ColumnDescriptor, baseline: ColumnDescriptor): string[] {
   for (const key of EMIT_ORDER) {
     const value = c[key];
     if (sameJSON(value, baseline[key])) continue;
-    // `.sheetOnly()` already implies `.hidden()` and `.notFilterable()`.
-    //
-    // The `filter === null` check is the whole reason this branch is safe:
-    // without it, any descriptor shaped like a sheet-only column had its
-    // filter dropped from the emitted source, silently. `validateSchema`
-    // rejects that combination, so it can only arrive here through a raw
-    // `SchemaJSON` that never went through a schema — and then the filter is
-    // emitted rather than swallowed.
+    
+    
+    
+    
+    
+    
+    
+    
     if (
       c.enableHiding === false &&
       c.hidden &&

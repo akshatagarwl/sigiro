@@ -20,7 +20,7 @@ import {
  * fails loudly rather than rendering an empty table.
  */
 
-// ── Request ─────────────────────────────────────────────────────────────────
+
 
 /**
  * Reserved query parameters. Every other parameter is a column key, and its
@@ -70,7 +70,7 @@ export const ENCODING_CONSTRAINTS = [
   `Slider and timerange bounds may not be negative, because ${JSON.stringify(SLIDER_DELIMITER)} also separates them.`,
 ] as const;
 
-// ── Response ────────────────────────────────────────────────────────────────
+
 
 /** One problem with a response. `path` is a dotted location in the payload. */
 export type ContractIssue = {
@@ -174,8 +174,8 @@ export function validateListResponse(
     });
   }
 
-  // A cursor of `null` means "no more pages" and is the normal end state, so
-  // only a wrong *type* is a problem.
+  
+  
   for (const key of ["nextCursor", "prevCursor"] as const) {
     const value = payload[key];
     if (

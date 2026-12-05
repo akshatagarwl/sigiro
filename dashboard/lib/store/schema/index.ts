@@ -64,7 +64,7 @@ export function createSchema<T extends SchemaDefinition>(
   return {
     definition,
     defaults,
-    // This is a type-only property for inference
+    
     _type: defaults,
   };
 }

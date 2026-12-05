@@ -58,10 +58,10 @@ export function DataTableCellLevelIndicator({
     />
   );
 
-  // Dot only: centred in the (narrow) cell, named for screen readers via
-  // `aria-label` rather than an `sr-only` span — that span is absolutely
-  // positioned and would escape the table's scroll container, stretching the
-  // page by one row height per row.
+  
+  
+  
+  
   if (!showLabel) {
     return (
       <span className="flex items-center justify-center">
@@ -79,9 +79,9 @@ export function DataTableCellLevelIndicator({
     >
       {dotPosition === "start" ? dot : null}
       {alignLabels?.length ? (
-        // Every label shares one grid cell, so the cell is as wide as the
-        // widest. The sizers draw their text from an attribute: it stays out
-        // of the DOM text, the clipboard and the accessibility tree.
+        
+        
+        
         <span className="inline-grid font-normal">
           {alignLabels.map((sizer) => (
             <span

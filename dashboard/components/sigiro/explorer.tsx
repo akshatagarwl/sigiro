@@ -75,7 +75,7 @@ export type ExplorerPagination = {
 
 type Explorer<TRow> = {
   id: string;
-  // The table-schema definition; typed loosely because each table infers its own.
+
   definition: Parameters<typeof generateColumns>[0];
   source: Omit<SqlSource<TRow>, "window">;
   chart: ChartConfig;
@@ -134,8 +134,7 @@ export function createExplorer<TRow extends { timestamp: Date }>(
           ),
           queryOptions: { retry: false },
         }),
-      // Keep the query identity stable within a range, but rebuild its fetch
-      // closure when Refresh/live advances the fallback window.
+
       [windowKey, from, to]
     );
   }
@@ -170,7 +169,7 @@ export function createExplorer<TRow extends { timestamp: Date }>(
         return;
       }
       void refresh();
-      // Only the header's refresh/live tick drives this.
+
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tick]);
 

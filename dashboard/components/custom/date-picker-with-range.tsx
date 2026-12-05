@@ -101,8 +101,8 @@ export function DatePickerWithRange({
             </div>
             <Separator orientation="vertical" className="h-auto w-px" />
             <Calendar
-              // `initialFocus` until react-day-picker 9 deprecated it; gone in
-              // 10, which is what shadcn's `calendar` installs today.
+              
+              
               autoFocus
               mode="range"
               defaultMonth={date?.from}
@@ -186,12 +186,7 @@ function DatePresetsSelect({
         }
       }}
     >
-      {/* REMINDER: the label is rendered here rather than through the select
-          value's placeholder. Base UI has no `placeholder` prop there — it
-          reads the label off the root's `items` array — and `placeholder` is a
-          valid HTML attribute, so passing it typechecks and then renders an
-          empty trigger. Picking the muted colour by hand keeps the placeholder
-          looking the same on both libraries. */}
+      
       <SelectTrigger className={cn(!value && "text-muted-foreground")}>
         {presets.find((preset) => preset.shortcut === value)?.label ??
           "Date Presets"}
@@ -217,7 +212,7 @@ function DatePresetsSelect({
   );
 }
 
-// REMINDER: We can add min max date range validation https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input/datetime-local#setting_maximum_and_minimum_dates_and_times
+
 function CustomDateRange({
   selected,
   onSelect,

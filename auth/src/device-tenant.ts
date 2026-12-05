@@ -191,7 +191,7 @@ const bindWorkspaceOnApprove = createAuthMiddleware(async (ctx) => {
   };
   if (typeof body.userCode !== "string") return;
   const session = await getSessionFromCtx(ctx);
-  if (!session) return; // the endpoint itself answers 401
+  if (!session) return;
   const record = await requireClaimedRecord(
     ctx,
     body.userCode,
@@ -213,8 +213,6 @@ const bindWorkspaceOnApprove = createAuthMiddleware(async (ctx) => {
     }
     organizationId = body.organizationId;
   } else if (workspaces.length === 1) {
-    // Nothing to choose: the CLI's `sigiro signup` approves right after it
-    // provisions the user's only workspace.
     organizationId = workspaces[0]!.id;
   } else if (workspaces.length === 0) {
     throw new APIError("FORBIDDEN", {

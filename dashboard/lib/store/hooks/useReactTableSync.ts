@@ -15,8 +15,8 @@ interface UseReactTableSyncOptions<TData extends RowData> {
   /**
    * React Table instance
    */
-  // `ReactTable` rather than the core `Table`: this hook reads `table.state`,
-  // which `useTable` adds on top of the core instance.
+  
+  
   table: ReactTable<DataTableFeatures, TData>;
 
   /**
@@ -51,23 +51,23 @@ export function useReactTableSync<TData extends RowData>({
   const filterState = useFilterState<Record<string, unknown>>();
   const { setFilters } = useFilterActions<Record<string, unknown>>();
 
-  // Track if we're currently syncing to avoid loops
+  
   const isSyncingRef = useRef(false);
 
-  // Sync BYOS state → React Table
+  
   useEffect(() => {
     if (isSyncingRef.current) return;
 
     isSyncingRef.current = true;
 
-    // Convert filter state to column filters format
+    
     for (const field of filterFields) {
       const fieldKey = field.value as string;
       const value = filterState[fieldKey];
       const column = table.getColumn(fieldKey);
 
       if (column) {
-        // Only update if value is different
+        
         const currentValue = column.getFilterValue();
         if (!isEqual(currentValue, value)) {
           column.setFilterValue(value ?? undefined);
@@ -78,7 +78,7 @@ export function useReactTableSync<TData extends RowData>({
     isSyncingRef.current = false;
   }, [filterState, filterFields, table]);
 
-  // Sync React Table → BYOS state (via callback)
+  
   const syncFromTable = useCallback(() => {
     if (isSyncingRef.current) return;
 

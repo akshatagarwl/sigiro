@@ -6,8 +6,8 @@ import { useState } from "react";
 
 import { TOKENS } from "@/lib/sigiro/palette";
 
-// Series colours follow the app theme (see lib/sigiro/palette.ts) instead of
-// the block's sample palette; the data comes from the caller.
+
+
 const SERIES = [
   { key: "p99", label: "P99", color: TOKENS.error },
   { key: "p95", label: "P95", color: TOKENS.warning },
@@ -26,10 +26,10 @@ const chartConfig = {
 const formatLatency = (ms: number | null): [string, string] =>
   ms === null ? ["–", ""] : ms >= 1000 ? [(ms / 1000).toFixed(2), "s"] : [String(ms), "ms"];
 
-// A window with few measured buckets (one burst of traffic) would draw an
-// almost empty chart: a lone point has no line to draw, and ECharts drops
-// symbols on a crowded category axis. So a sparse window plots only its
-// measured buckets, each with a dot, joined across the gaps.
+
+
+
+
 const SPARSE_POINTS = 12;
 
 export function EChartsLatencyAreaChart({

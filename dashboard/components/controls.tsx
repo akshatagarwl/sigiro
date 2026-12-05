@@ -23,8 +23,8 @@ export function ControlsProvider({
   return (
     <ControlsContext.Provider value={{ open, setOpen }}>
       <div
-        // REMINDER: access the data-expanded state with tailwind via `group-data-[expanded=true]/controls:block`
-        // In tailwindcss v4, we could even use `group-data-expanded/controls:block`
+        
+        
         className="group/controls min-h-0 flex-1"
         data-expanded={open}
       >

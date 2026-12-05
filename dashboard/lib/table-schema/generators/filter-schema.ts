@@ -25,7 +25,7 @@ type FilterableKeys<T extends TableSchemaDefinition> = {
     : never;
 }[keyof T];
 
-// Extract T and F separately — TS struggles to infer both at once from ColBuilder
+
 type GetColValue<B> = B extends ColBuilder<infer T, any> ? T : never;
 type GetColFilter<B> = B extends ColBuilder<any, infer F> ? F : never;
 
@@ -93,7 +93,7 @@ function buildFilterDefinition(
             field.stringLiteral(config.arrayItem.enumValues),
           );
         } else if (config.kind === "array") {
-          // Non-enum array item — filter on the item's own scalar type.
+          
           definition[key] =
             config.arrayItem.kind === "number"
               ? field.array(field.number()).delimiter(ARRAY_DELIMITER)

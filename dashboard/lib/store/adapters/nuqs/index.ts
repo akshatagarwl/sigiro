@@ -46,7 +46,7 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
   const parsers = useMemo(() => schemaToNuqsParsers(schema), [schema]);
   const defaults = useMemo(() => getSchemaDefaults(schema) as T, [schema]);
 
-  // Use nuqs hook
+  
   const [nuqsState, setNuqsState] = useQueryStates(
     parsers as Record<string, ParserBuilder<unknown>>,
     {
@@ -57,29 +57,29 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
     },
   );
 
-  // Store state and version
+  
   const stateRef = useRef<T>(defaults);
   const versionRef = useRef(0);
   const listenersRef = useRef(new Set<() => void>());
   const pausedRef = useRef(false);
   const pendingStateRef = useRef<Partial<T> | null>(null);
 
-  // Cache server snapshot to avoid infinite loop with useSyncExternalStore
+  
   const serverSnapshotRef = useRef<StoreSnapshot<T>>({
     state: { ...defaults, ...initialState } as T,
     version: 0,
   });
 
-  // Compute merged state once per render so validateState isn't called twice
+  
   const currentState = useMemo(() => {
     const validated = validateState(schema, nuqsState) as T;
     return { ...defaults, ...initialState, ...validated } as T;
   }, [nuqsState, schema, defaults, initialState]);
 
-  // Sync ref synchronously so getSnapshot() is always current during this render
+  
   stateRef.current = currentState;
 
-  // Notify listeners when state changes
+  
   useEffect(() => {
     stateRef.current = currentState;
     versionRef.current++;
@@ -102,7 +102,7 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
   const setNuqsStateRef = useRef(setNuqsState);
   setNuqsStateRef.current = setNuqsState;
 
-  // Create stable adapter reference
+  
   const adapter = useMemo<InternalStoreAdapter<T>>(() => {
     return {
       subscribe(listener: () => void) {
@@ -120,7 +120,7 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
       },
 
       getServerSnapshot(): StoreSnapshot<T> {
-        // Return cached snapshot to avoid infinite loop with useSyncExternalStore
+        
         return serverSnapshotRef.current;
       },
 
@@ -133,7 +133,7 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
           return;
         }
 
-        // Convert undefined values to null for nuqs
+        
         const nuqsPartial: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(partial)) {
           nuqsPartial[key] = value === undefined ? null : value;
@@ -190,7 +190,7 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
         return defaults;
       },
 
-      // Internal methods for provider sync
+      
       _syncState(state: T) {
         stateRef.current = state;
         versionRef.current++;
@@ -202,9 +202,9 @@ export function useNuqsAdapter<T extends Record<string, unknown>>(
   return adapter;
 }
 
-// Re-export parser bridge utilities for advanced use cases
+
 export { schemaToNuqsParsers, createSchemaSerializer } from "./parser-bridge";
 
-// Re-export nuqs types for components that need them
-// This allows components to import from the adapter layer instead of nuqs directly
+
+
 export type { ParserBuilder } from "nuqs";

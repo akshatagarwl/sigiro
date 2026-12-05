@@ -6,7 +6,6 @@ import path from "node:path";
 
 import axe from "axe-core";
 
-// Uses the compiled server and real browser; no request interception or API fixtures.
 const origin = process.env.UI_ORIGIN ?? "http://127.0.0.1:19995";
 const evidence = path.resolve(
   process.env.SIGIRO_UI_EVIDENCE ?? "/tmp/sigiro-ui-real"
@@ -111,7 +110,7 @@ try {
   const har = JSON.parse(
     await readFile(path.join(evidence, "network.har"), "utf8")
   );
-  // React cancels superseded service/time-window queries; these are not HTTP failures.
+
   const failures = har.log.entries.filter(({ request, response }) => {
     if (!new URL(request.url).pathname.startsWith("/v1/")) return false;
     if (response.status >= 200 && response.status < 300) return false;

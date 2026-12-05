@@ -33,9 +33,9 @@ import {
 } from "./utils";
 
 interface DataTableFilterCommandProps {
-  // Schema definition for parsing/serializing filter values (BYOS)
+  
   schema: SchemaDefinition;
-  // Unique ID for this table (used to namespace localStorage)
+  
   tableId?: string;
   placeholder?: string;
 }
@@ -68,7 +68,7 @@ export function DataTableFilterCommand({
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState<boolean>(false);
   const [currentWord, setCurrentWord] = useState<string>("");
-  // Guard to prevent effect cycle when serializing
+  
   const isSerializingRef = useRef(false);
   const filterFields = useMemo(
     () => _filterFields?.filter((i) => !i.commandDisabled),
@@ -89,16 +89,16 @@ export function DataTableFilterCommand({
   >(getCommandHistoryKey(tableId), []);
 
   useEffect(() => {
-    // Skip if this update came from serialization (prevents infinite loop)
+    
     if (isSerializingRef.current) {
       isSerializingRef.current = false;
       return;
     }
-    // TODO: we could check for ARRAY_DELIMITER or SLIDER_DELIMITER to auto-set filter when typing
+    
     if (currentWord !== "" && open) return;
-    // reset
+    
     if (currentWord !== "" && !open) setCurrentWord("");
-    // avoid recursion
+    
     if (inputValue.trim() === "" && !open) return;
 
     const searchParams = columnParser.parse(inputValue);
@@ -136,9 +136,9 @@ export function DataTableFilterCommand({
   }, [inputValue, open, currentWord]);
 
   useEffect(() => {
-    // REMINDER: only update the input value if the command is closed (avoids jumps while open)
+    
     if (!open) {
-      // Set flag to prevent the parse effect from running after serialization
+      
       isSerializingRef.current = true;
       setInputValue(columnParser.serialize(columnFilters));
     }
@@ -154,12 +154,7 @@ export function DataTableFilterCommand({
 
   return (
     <div>
-      {/* REMINDER: the closed trigger and the open command box draw the same
-          `boxClassName`, so toggling the command can never change the box's
-          height, radius or padding, and the dropdown borrows its radius from
-          the same place. Keep the height on the boxes, not on their children —
-          a taller child (kbd, spinner, browser extension node) must not grow
-          one state only. */}
+      
       <button
         type="button"
         className={cn(
@@ -190,19 +185,19 @@ export function DataTableFilterCommand({
         query={inputValue}
         onQueryChange={setInputValue}
         className={cn(
-          // The root only lays the box and the dropdown out: every visible
-          // edge below is drawn by them, so strip the surface a style may put
-          // here (nova ships `bg-popover p-1`, whose padding inset the
-          // dropdown by 4px and whose radius disagreed with the trigger). Its
-          // size is left alone: styles use `size-full`, which `h-*`/`w-*` do
-          // not replace in `cn`, and a full height resolves to auto here.
+          
+          
+          
+          
+          
+          
           "overflow-visible border-none bg-transparent p-0 shadow-none",
           open ? "visible" : "hidden",
         )}
         filter={(value, search, keywords) =>
           getFilterValue({ value, search, keywords, currentWord })
         }
-        // loop
+        
       >
         <div
           className={cn(
@@ -218,9 +213,9 @@ export function DataTableFilterCommand({
             }}
             onBlur={() => {
               setOpen(false);
-              // FIXME: doesnt reflect the jumps
-              // FIXME: will save non-existing searches
-              // TODO: extract into function
+              
+              
+              
               const search = inputValue.trim();
               if (!search) return;
               const timestamp = Date.now();
@@ -253,13 +248,13 @@ export function DataTableFilterCommand({
               boxRadiusClassName,
             )}
           >
-            {/* default height is 300px but in case of more, we'd like to tease the user */}
+            
             <CommandList className="max-h-[310px]">
               <CommandGroup heading="Filter">
                 {filterFields.map((field) => {
                   if (typeof field.value !== "string") return null;
                   if (inputValue.includes(`${field.value}:`)) return null;
-                  // TBD: should we handle this in the component?
+                  
                   return (
                     <CommandItem
                       key={field.value}
@@ -274,7 +269,7 @@ export function DataTableFilterCommand({
                             const input = `${prev}${value}`;
                             return `${input}:`;
                           }
-                          // lots of cheat
+                          
                           const isStarting = currentWord === prev;
                           const prefix = isStarting ? "" : " ";
                           const input = prev.replace(
@@ -329,9 +324,7 @@ export function DataTableFilterCommand({
                         }}
                       >
                         {`${optionValue}`}
-                        {/* data-slot="command-shortcut" hides the check icon the shadcn nova
-                            presets append to every item - a second ml-auto child would
-                            otherwise split the row and leave the count mid-way */}
+                        
                         {facetedValue?.has(optionValue) ? (
                           <span
                             data-slot="command-shortcut"
@@ -386,7 +379,7 @@ export function DataTableFilterCommand({
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            // TODO: extract into function
+                            
                             setLastSearches(
                               lastSearches.filter(
                                 (i) => i.search !== item.search,
@@ -455,7 +448,7 @@ export function DataTableFilterCommand({
   );
 }
 
-// function CommandItemType<TData>
+
 
 function CommandItemSuggestions<TData>({
   field,

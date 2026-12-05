@@ -149,7 +149,7 @@ export async function runEndpointConformance(
     }
   };
 
-  // ── 1. The endpoint answers at all, in the right shape ───────────────────
+  
 
   const base = await get(`size=${size}`);
   if (base.error || base.payload === undefined) {
@@ -191,7 +191,7 @@ export async function runEndpointConformance(
     meta?: Record<string, unknown>;
   };
 
-  // ── 2. `size` is honoured ────────────────────────────────────────────────
+  
 
   if (Array.isArray(first.data)) {
     record(
@@ -206,7 +206,7 @@ export async function runEndpointConformance(
     );
   }
 
-  // ── 3. Rows carry the primary key ────────────────────────────────────────
+  
 
   if (Array.isArray(first.data) && first.data.length > 0) {
     const missing = first.data.filter((row) => {
@@ -248,18 +248,18 @@ export async function runEndpointConformance(
     );
   }
 
-  // ── 4. Declared facets are actually computed ─────────────────────────────
+  
 
   if (manifest.capabilities.facets) {
     const facets = (first.meta?.facets ?? {}) as Record<string, unknown>;
     const expected =
       manifest.capabilities.facetedColumns ??
       manifest.schema.columns
-        // Only `checkbox` and `slider` need a facet: one wants the set of
-        // values, the other wants bounds. An `input` filter is free text and a
-        // `timerange` carries its own bounds, so neither has anything to group.
-        // "Has a filter descriptor" is the wrong test — a plain `col.string()`
-        // gets an `input` filter by default and would be demanded here.
+        
+        
+        
+        
+        
         .filter(
           (column) =>
             column.filter?.type === "checkbox" ||
@@ -288,7 +288,7 @@ export async function runEndpointConformance(
     );
   }
 
-  // ── 5. Paging forwards advances ──────────────────────────────────────────
+  
 
   if (first.nextCursor === null || first.nextCursor === undefined) {
     record(
@@ -337,8 +337,8 @@ export async function runEndpointConformance(
           ),
         );
       } else if (nextData.length > 0 && overlap.length === nextData.length) {
-        // Every row repeated: the cursor was ignored, which is an infinite
-        // scroll that never advances.
+        
+        
         record(
           checks,
           fail(
@@ -353,7 +353,7 @@ export async function runEndpointConformance(
     }
   }
 
-  // ── 6. Backwards paging, when claimed ────────────────────────────────────
+  
 
   if (!manifest.capabilities.backwardPagination) {
     record(
@@ -398,7 +398,7 @@ export async function runEndpointConformance(
     }
   }
 
-  // ── 7. An unknown parameter does not break the endpoint ──────────────────
+  
 
   const noisy = await get(`size=${size}&__dtf_unknown_param=1`);
   record(

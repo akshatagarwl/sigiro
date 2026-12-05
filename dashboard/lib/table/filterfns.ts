@@ -17,10 +17,10 @@ export const inDateRange: AnyFilterFn = (row, columnId, value) => {
 
   if (isNaN(date.getTime())) return false;
 
-  // if no end date, check if it's the same day
+  
   if (!end) return isSameDay(date, start);
 
-  // Inclusive bounds to match server-side filtering
+  
   return date.getTime() >= start.getTime() && date.getTime() <= end.getTime();
 };
 

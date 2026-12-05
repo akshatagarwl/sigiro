@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 
 import { chromium } from "playwright";
 
-// UI-only fixture: no production auth changes or backend requests.
 const base = process.env.DASHBOARD_PREVIEW_URL ?? "http://127.0.0.1:19988";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
@@ -62,7 +61,6 @@ try {
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await serialized.textContent(), "from=now-1h&to=now");
 
-    // Check both editing modes, with real calendar rendering on narrow screens.
     await trigger.click();
     await dialog
       .getByRole("tab", { name: "Absolute", exact: true })

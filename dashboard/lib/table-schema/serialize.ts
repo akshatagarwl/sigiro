@@ -14,11 +14,11 @@ import type {
 /** The current `SchemaJSON` version. Bump alongside a `migrateSchemaJSON` step. */
 export const SCHEMA_JSON_VERSION: SchemaJSONVersion = 1;
 
-// ── Serialization ───────────────────────────────────────────────────────────
-//
-// The descriptor IS the serializable state, so serialization is a rename of the
-// key and nothing else. There is no projection to keep in sync, which is why
-// `unit`, `presets`, and `resizable` can no longer be silently dropped.
+
+
+
+
+
 
 export function serializeSchema(definition: TableSchemaDefinition): SchemaJSON {
   return {
@@ -30,17 +30,17 @@ export function serializeSchema(definition: TableSchemaDefinition): SchemaJSON {
   };
 }
 
-// ── Deserialization ─────────────────────────────────────────────────────────
-//
-// Descriptors are stored verbatim, so reconstruction hands the descriptor
-// straight back to the builder. The old ~40-branch replay of the fluent chain
-// — including the `enableHiding === false && hidden ⇒ .sheetOnly()` inference
-// archaeology — is gone.
-//
-// Limitation, unchanged: renderers (display cell, filter component, sheet
-// component/condition) are closures and cannot be serialized. A deserialized
-// column falls back to its descriptor's display, which is why the descriptor
-// keeps a real display type even when a custom renderer was supplied.
+
+
+
+
+
+
+
+
+
+
+
 
 export function deserializeSchema(json: SchemaJSON): TableSchemaDefinition {
   const definition: TableSchemaDefinition = {};
@@ -50,7 +50,7 @@ export function deserializeSchema(json: SchemaJSON): TableSchemaDefinition {
   return definition;
 }
 
-// ── Migration ───────────────────────────────────────────────────────────────
+
 
 const COL_KINDS: readonly ColKind[] = [
   "string",
@@ -69,8 +69,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function asKind(value: unknown, key: unknown): ColKind {
   if (COL_KINDS.includes(value as ColKind)) return value as ColKind;
-  // Falling back is better than throwing — one bad column should not make a
-  // whole saved schema unloadable — but it is a real loss, so say so.
+  
+  
   if (value !== undefined) {
     console.warn(
       `[migrateSchemaJSON] Column ${JSON.stringify(key)} has unknown kind ` +
@@ -113,21 +113,21 @@ function isProvenance(value: unknown): value is Provenance {
  */
 function normalizeColumn(raw: unknown): ColumnDescriptor & { key: string } {
   const c = isRecord(raw) ? raw : {};
-  // v1 writes `kind`; v0 wrote `dataType`.
+  
   const kind = asKind(c.kind ?? c.dataType, c.key);
 
-  // v0 wrote `{ type: "text" }` for custom displays and omitted `unit`,
-  // `presets`, and `resizable` entirely. Nothing can recover those — the
-  // migration fills the type-required defaults and stops there.
+  
+  
+  
   const display = isRecord(c.display)
     ? (c.display as DisplayDescriptor)
     : defaultDisplayForKind(kind);
 
-  // Carried through wholesale, like `display` and `sheet`. Whitelisting the
-  // optional fields here would reintroduce exactly the hand-maintained
-  // projection this split removed from `serializeSchema` — a new
-  // `FilterDescriptor` field would be dropped on migration and nothing would
-  // say so. Only the three required fields are coerced, because they must exist.
+  
+  
+  
+  
+  
   const filter: FilterDescriptor | null = isRecord(c.filter)
     ? {
         ...(c.filter as Partial<FilterDescriptor>),
@@ -153,7 +153,7 @@ function normalizeColumn(raw: unknown): ColumnDescriptor & { key: string } {
     hidden: c.hidden === true,
     enableHiding: c.enableHiding !== false,
     hideHeader: c.hideHeader === true,
-    // v0 had no `resizable` at all, so it defaults to false there; v1 writes it.
+    
     resizable: c.resizable === true,
     sortable: c.sortable === true,
     filter,
@@ -178,8 +178,8 @@ function normalizeColumn(raw: unknown): ColumnDescriptor & { key: string } {
       key,
       ...common,
       kind: "array",
-      // v1 nests a full descriptor under `arrayItem`; v0 carried only
-      // `{ dataType, enumValues }` under `arrayItemType`.
+      
+      
       arrayItem: normalizeArrayItem(c.arrayItem ?? c.arrayItemType),
     };
   }

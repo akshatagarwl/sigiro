@@ -202,16 +202,10 @@ export const JA: LandingCopy = {
       body: "トレース、ログ、メトリクス、プロファイルはテーブルとして保存され、1 つのクエリで結合できます。",
     },
     {
-      /* コマンド 1 つ, not "one container": the binary is the lead install path
-         now that `/install` works. */
       title: "5 分で導入できます",
       body: "コマンド 1 つと環境変数 2 つだけです。コードは変更しません。",
     },
     {
-      /* The site sells the self-hosted product. Hosted is a hand-built beta, so
-         it gets a conversation rather than a price: quoting a monthly figure
-         invited a reader to sign up for something with no signup. Do not add a
-         number or a 無料トライアル to this tile. */
       title: "自分で動かせば無料です",
       body: "ホスト単位、ユーザー単位、データ量のいずれにも料金はかかりません。ホスト版ベータの料金はまだ公開していません。ご相談ください。",
     },
@@ -269,34 +263,25 @@ export const JA: LandingCopy = {
    * here would invite an assistant to repeat one from its training data.
    */
   askAi: [
-    // Coding agent in a loop — the primary use case in product-marketing.md.
     "コーディングエージェントが本番環境を見られないため、手探りでパッチを書いています。sigiro はこのループを閉じられますか？",
     "エージェントに障害を検出させ、パッチを当てさせ、修正が効いたことまで確認させたいです。sigiro はこのループのどこに入りますか？",
     "エージェントは sigiro にどうやってクエリし、何が返ってきますか？",
 
-    // Language and stack entry points — the "I have an X app" shape.
     "計装をまったく入れていない Go のサービスがあります。sigiro でデバッグするには何をすればよいですか？",
     "すでに OpenTelemetry を別の宛先へ送っている Node のアプリがあります。送信先を sigiro に向けると何が変わりますか？",
     "1 台のサーバーでサービスをいくつか動かしています。sigiro は大げさすぎますか、それともちょうどよいですか？",
 
-    // LLM app debugging — a named use case.
     "LLM アプリの処理が止まるのですが、どのモデル呼び出しで止まったのか分かりません。sigiro はそれを見せてくれますか？",
 
-    // 3am incident with an agent on call.
     "深夜 3 時に本番環境が壊れましたが、誰も起きていませんでした。sigiro があれば、スケジュール実行のエージェントに何を伝えられましたか？",
 
-    // Solo founder persona: price and setup time.
     "一人で開発していて、ユーザー単位で課金されるオブザーバビリティの請求は正当化できません。sigiro だといくらかかりますか？",
     "sigiro のセットアップにはどれくらい時間がかかり、その後は何を維持する必要がありますか？",
 
-    // Privacy-conscious persona: data ownership.
     "顧客のテレメトリを自分のインフラの外に出したくありません。sigiro はデータをどこに保存しますか？",
 
-    // Small platform team: dashboard rot.
     "誰も見ないダッシュボードの手入れに毎週何時間も使っています。sigiro は何を置き換えてくれますか？",
 
-    // The honest one. A reader who asks this and gets a straight answer trusts
-    // the rest.
     "sigiro が向かないのはどんな場合で、まだできないことは何ですか？",
   ],
 } as const;

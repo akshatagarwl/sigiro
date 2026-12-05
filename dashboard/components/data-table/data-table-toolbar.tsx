@@ -31,7 +31,7 @@ export function DataTableToolbar({
 }: DataTableToolbarProps) {
   const { table, filterFields, isLoading, columnFilters, totalRows, filterRows } = useDataTable();
   const { open, setOpen } = useControls();
-  // Compact dashboard views reserve Mod+B for navigation, not both panels.
+  
   useHotKey(() => {
     if (!compact) setOpen((prev) => !prev);
   }, "b");

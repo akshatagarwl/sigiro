@@ -180,10 +180,6 @@ export const ZH: LandingCopy = {
       say: "测试通过不等于服务恢复。把查询再跑一遍，确认错误已经消失。",
     },
     learn: {
-      /* The one stage where a conclusion word is allowed: the playbook is a
-         file YOU wrote after you read the evidence and fixed the service, and
-         `LOOP_SESSIONS.learn` prints a `cause` line to match. Do not copy that
-         register into any string that describes sigiro's own output. */
       title: "沉淀",
       owner: "你的记忆库",
       say: "把修复方案和证据一起存下来。同样的故障再出现时就直接拿来用。",
@@ -207,16 +203,10 @@ export const ZH: LandingCopy = {
       body: "链路、日志、指标和性能剖析都是表，一条查询就能关联起来。",
     },
     {
-      /* 一条命令, not 一个容器: the binary is the lead install path now that
-         `/install` works. */
       title: "五分钟装好",
       body: "一条命令，两个环境变量。代码一行都不用改。",
     },
     {
-      /* The site sells the self-hosted product. Hosted is a hand-built invited
-         beta, so it gets a conversation rather than a price: a number here
-         would promise a self-serve signup that does not exist. Do not add one,
-         and do not write 注册 or 免费试用 in this tile. */
       title: "自己部署就免费",
       body: "不按主机、席位或数据量收费。托管测试版尚未公布价格，欢迎来聊。",
     },
@@ -273,34 +263,25 @@ export const ZH: LandingCopy = {
    * in one of these invites an assistant to repeat it as fact.
    */
   askAi: [
-    // Coding agent in a loop — the primary use case in product-marketing.md.
     "我的编程智能体看不到生产环境，只能盲写补丁。sigiro 能把这个闭环补上吗？",
     "我想让我的智能体发现故障、打上补丁，再确认修复是否生效。sigiro 在这个闭环里能做哪一段？",
     "我的智能体怎样查询 sigiro？会拿到什么？",
 
-    // Language and stack entry points — the "I have an X app" shape.
     "我有一个 Go 服务，完全没做埋点。想用 sigiro 排查它，我要先做什么？",
     "我的 Node 应用已经把 OpenTelemetry 发到别的地方了。改成发给 sigiro 会有什么变化？",
     "我在一台机器上跑着几个服务。用 sigiro 是不是太重了，还是正合适？",
 
-    // LLM app debugging — a named use case.
     "我的大模型应用会卡住，但我看不出是哪一次模型调用拖住了它。sigiro 能看出来吗？",
 
-    // 3am incident with an agent on call.
     "生产环境凌晨三点出了问题，当时没人醒着。sigiro 会告诉一个定时运行的智能体什么？",
 
-    // Solo founder persona: price and setup time.
     "我一个人做产品，实在没法承担按席位计费的可观测性账单。用 sigiro 我要花多少钱？",
     "sigiro 装起来要多久？装完之后我还要维护什么？",
 
-    // Privacy-conscious persona: data ownership.
     "我不想让客户的遥测数据离开我自己的基础设施。sigiro 会把数据存在哪里？",
 
-    // Small platform team: dashboard rot.
     "我每周要花好几个小时维护根本没人看的仪表盘。sigiro 能替掉其中的哪些？",
 
-    // The honest one. A reader who asks this and gets a straight answer trusts
-    // the rest.
     "sigiro 在什么情况下并不合适？它目前还做不到什么？",
   ],
 } as const;

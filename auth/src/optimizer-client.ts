@@ -1,11 +1,6 @@
-// A separate consented, owner-only client for the optimizer control plane.
-// This document is served by the auth Worker; the Worker also returns the
-// in-memory copy to CIMD so same-zone Worker self-fetches never hit CF 1014.
 export const OPTIMIZER_CLIENT_ID =
   "https://sigiro.com/api/auth/optimizer-client.json";
-// Until tenant-specific client registration is available, the operator client
-// is bound to exactly one previously provisioned Sigiro tenant, named by the
-// Worker's OPTIMIZER_CLIENT_TENANT_ID variable. Unset, the client gets no tenant.
+
 let optimizerClientTenantId: string | undefined;
 export const configureOptimizerClientTenant = (
   tenantId: string | undefined

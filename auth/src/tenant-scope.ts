@@ -39,9 +39,6 @@ export function tenantForDeviceClient(
     return tenant;
   }
   if (memberships.length !== 1) {
-    // Only tokens from before workspace binding reach this, for a user who
-    // has since joined a second workspace. Guessing would be wrong, so end the
-    // session the OAuth way: `invalid_grant` makes clients ask for a new login.
     throw new APIError("BAD_REQUEST", {
       error: "invalid_grant",
       error_description:

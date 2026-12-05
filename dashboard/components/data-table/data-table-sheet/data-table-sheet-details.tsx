@@ -39,8 +39,8 @@ export function DataTableSheetDetails({
 
   const isMultiSelect = !!table.options.enableMultiRowSelection;
 
-  // Read the detail row ID from BYOS uuid when multi-select is enabled,
-  // otherwise fall back to rowSelection (existing single-select behavior)
+  
+  
   const uuid = useFilterState((s) => s.uuid) as string | null | undefined;
   const selectedRowKey = isMultiSelect ? (uuid ?? undefined) : Object.keys(rowSelection)?.[0];
 
@@ -83,7 +83,7 @@ export function DataTableSheetDetails({
     const down = (e: KeyboardEvent) => {
       if (!selectedRowKey) return;
 
-      // REMINDER: prevent dropdown navigation inside of sheet to change row selection
+      
       const activeElement = document.activeElement;
       const ownsArrows = activeElement?.closest(
         'input, textarea, select, [contenteditable="true"], [role="menu"], [role="combobox"], [role="listbox"], [role="tablist"], [role="slider"], [role="spinbutton"]',
@@ -109,8 +109,8 @@ export function DataTableSheetDetails({
     <Sheet
       open={!!selectedRowKey}
       onOpenChange={() => {
-        // REMINDER: focus back to the row that was selected
-        // We need to manually focus back due to missing Trigger component
+        
+        
         returnRow.current = selectedRowKey
           ? document.getElementById(selectedRowKey)
           : returnRow.current;
