@@ -309,7 +309,6 @@ async fn unreachable_docs_fall_back_to_the_built_in_docs() -> anyhow::Result<()>
     let service = SigiroMcp::new(local).with_offline_docs(&offline)?;
     let (tools, results) = call_over_stdio(service, vec![search("executor")]).await;
 
-    // The hosted tool definitions, verbatim, next to the operational tools.
     let advertised: Vec<_> = tools
         .iter()
         .filter(|tool| offline.has_tool(&tool.name))
@@ -332,7 +331,7 @@ async fn unreachable_docs_fall_back_to_the_built_in_docs() -> anyhow::Result<()>
 async fn silent_docs_endpoint_times_out() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
-    // Accept and hold connections without reading or answering.
+
     let holder = tokio::spawn(async move {
         let mut held = Vec::new();
         while let Ok((stream, _)) = listener.accept().await {

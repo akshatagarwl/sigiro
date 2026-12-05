@@ -74,7 +74,7 @@ fn index(len: usize) -> i32 {
 impl Dictionary {
     fn new() -> Self {
         let mut this = Self::default();
-        // Index 0 of every table is the zero value, per the OTLP profiles spec.
+
         this.dict.string_table.push(String::new());
         this.strings.insert(String::new(), 0);
         this.dict.mapping_table.push(Mapping::default());

@@ -45,9 +45,6 @@ pub(crate) fn profile_schema() -> Arc<Schema> {
         Field::new("value", DataType::Int64, true),
         Field::new("unit", DataType::Utf8, true),
         Field::new("resource_attributes", DataType::Utf8, true),
-        // Per-sample labels as a JSON object (OTLP Sample attributes).
-        // Appended last so existing tables gain it with
-        // `ALTER TABLE … ADD COLUMN`.
         Field::new("labels", DataType::Utf8, true),
     ]))
 }
@@ -177,7 +174,6 @@ fn transform_profiles_request(
 ) -> Result<RecordBatch, DecodeError> {
     let mut rows = Rows::new();
     let Some(dict) = request.dictionary else {
-        // No dictionary = no samples can be resolved. Return empty batch.
         tracing::debug!("profiles request has no dictionary, returning empty batch");
         return rows.finish();
     };
@@ -233,8 +229,7 @@ fn transform_profiles_request(
                 }
                 frames.push(std::borrow::Cow::Owned(format!("0x{:x}", loc.address)));
             }
-            // lines[0] is the innermost inlined function; the last line is
-            // the caller it was inlined into. Leaf-first, like the stack.
+
             for line in &loc.lines {
                 if frames.len() == MAX_FRAMES {
                     break 'locations;
@@ -346,7 +341,6 @@ fn transform_profiles_request(
                     .get(PROFILE_NAME_ATTR)
                     .and_then(JsonValue::as_str);
 
-                // Resolve profile_type and unit from sample_type
                 let (ptype, punit) = match profile.sample_type.as_ref() {
                     Some(st) => (
                         display_profile_type(kind, resolve_str(st.type_strindex)?),
@@ -359,14 +353,13 @@ fn transform_profiles_request(
                     let stack = resolve_stack(sample.stack_index, &dict, string_table)?;
                     let link = resolve_link(sample.link_index, &dict)?;
                     let labels = labels_json(resolve_attrs(&sample.attribute_indices)?);
-                    // A sample with only timestamps counts one event per timestamp.
+
                     let timestamp_count =
                         i64::try_from(sample.timestamps_unix_nano.len()).unwrap_or(i64::MAX);
                     let sample_values = std::iter::once(timestamp_count)
                         .take(usize::from(sample.values.is_empty()))
                         .chain(sample.values.iter().copied());
 
-                    // For multi-value profiles, write one row per value
                     for val in sample_values {
                         rows.push(Row {
                             profile_id: pid,

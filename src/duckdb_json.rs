@@ -30,33 +30,21 @@ pub fn duckdb_value_to_json(val: duckdb::types::ValueRef<'_>) -> serde_json::Val
         ValueRef::SmallInt(b) => serde_json::json!(b),
         ValueRef::Int(b) => serde_json::json!(b),
         ValueRef::BigInt(b) => serde_json::json!(b),
-        // HUGEINT (int128) — produced e.g. by SUM over BIGINT (the federated
-        // fold's sum(count)/sum(sum)). Emit as a JSON number when it fits i64,
-        // else as a string to avoid silent precision loss. Without this arm it
-        // fell through to the Debug catch-all ("HugeInt(3)").
+
         ValueRef::HugeInt(b) => match i64::try_from(b) {
             Ok(n) => serde_json::json!(n),
             Err(_) => serde_json::Value::String(b.to_string()),
         },
-        // Unsigned integer variants — a passthrough `SELECT *` over a
-        // sigiro_* table (e.g. a UBIGINT column) used to fall through to the
-        // `{:?}` catch-all below and print e.g. `"UBigInt(5)"` instead of `5`.
+
         ValueRef::UTinyInt(b) => serde_json::json!(b),
         ValueRef::USmallInt(b) => serde_json::json!(b),
         ValueRef::UInt(b) => serde_json::json!(b),
         ValueRef::UBigInt(b) => serde_json::json!(b),
         ValueRef::Float(b) => serde_json::json!(b),
         ValueRef::Double(b) => serde_json::json!(b),
-        // DECIMAL — emit a JSON number when the value round-trips through f64
-        // exactly (checked by reformatting at the same scale and comparing
-        // text, not by comparing floats), else a decimal string so a
-        // high-precision DECIMAL never silently loses digits.
+
         ValueRef::Decimal(d) => decimal_to_json(&d.to_string()),
-        // Time (#8, #236): a point in time is microseconds since the Unix
-        // epoch whatever the column's unit, matching the µs integers the rest
-        // of the API uses; a length of time (INTERVAL, such as
-        // `end_timestamp - timestamp`) is microseconds too, like `duration`.
-        // A DATE or TIME of day has no epoch, so it is ISO 8601 text.
+
         ValueRef::Timestamp(unit, value) => serde_json::json!(unit.to_micros(value)),
         ValueRef::Date32(days) => date_to_json(days),
         ValueRef::Time64(unit, value) => time_of_day_to_json(unit.to_micros(value)),
@@ -67,7 +55,7 @@ pub fn duckdb_value_to_json(val: duckdb::types::ValueRef<'_>) -> serde_json::Val
         } => interval_micros(months, days, nanos),
         ValueRef::Text(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
         ValueRef::Blob(b) => serde_json::Value::String(format!("[blob {} bytes]", b.len())),
-        // Containers (LIST, STRUCT, MAP, ...) convert through the owned value.
+
         _ => duckdb_owned_value_to_json(val.to_owned()),
     }
 }
@@ -115,7 +103,7 @@ fn duckdb_owned_value_to_json(val: duckdb::types::Value) -> serde_json::Value {
                 .map(|(key, value)| (key.clone(), duckdb_owned_value_to_json(value.clone())))
                 .collect(),
         ),
-        // A MAP's keys need not be strings, so it is a list of pairs.
+
         Value::Map(entries) => serde_json::Value::Array(
             entries
                 .iter()

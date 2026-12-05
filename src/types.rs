@@ -3,10 +3,6 @@
 use arrow::record_batch::RecordBatch;
 use sigiro_segments::{MetricBatches, TraceId};
 
-// --------------------------------------------------------------------------
-// IngestMsg — carried across modules for routing
-// --------------------------------------------------------------------------
-
 /// Pre-transformed ingest message carrying Arrow RecordBatches, not raw bytes.
 /// Transform happens on the tokio blocking pool (parallel) BEFORE the channel,
 /// so the inserter threads only do DuckDB writes — no CPU-bound protobuf decoding.
@@ -42,10 +38,6 @@ impl IngestMsg {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// SignalTable — which DuckDB table a message targets
-// ---------------------------------------------------------------------------
 
 /// Signal types that map to DuckDB tables. Adding a new signal type
 /// (e.g. Profiles) requires only adding a variant here and handling it
@@ -97,10 +89,6 @@ impl SignalTable {
     }
 }
 
-// ---------------------------------------------------------------------------
-// StatusCode — OTel span status (replaces bare i32 magic numbers)
-// ---------------------------------------------------------------------------
-
 /// OTel span status code. Values match the OpenTelemetry specification:
 ///   Unset = 0, Ok = 1, Error = 2
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -111,10 +99,6 @@ pub enum StatusCode {
     Ok = 1,
     Error = 2,
 }
-
-// ---------------------------------------------------------------------------
-// TenantId — prevents invalid identifiers reaching storage and SQL boundaries
-// ---------------------------------------------------------------------------
 
 /// Canonical tenant identifier used for filesystem, schema, and control-plane keys.
 ///
@@ -130,10 +114,6 @@ pub enum StatusCode {
     derive(Debug, Clone, PartialEq, Eq, Hash, Into, AsRef, Display, Serialize, Deserialize)
 )]
 pub struct TenantId(String);
-
-// ---------------------------------------------------------------------------
-// TimestampMicros — prevents sec/µs confusion at API boundaries
-// ---------------------------------------------------------------------------
 
 /// Plausible contemporary Unix timestamp in microseconds.
 ///
@@ -160,10 +140,6 @@ pub struct TenantId(String);
     )
 )]
 pub struct TimestampMicros(i64);
-
-// ---------------------------------------------------------------------------
-// Typed path structs — compile-time route checking for axum router
-// ---------------------------------------------------------------------------
 
 use axum_extra::routing::TypedPath;
 use serde::{Deserialize, Serialize};

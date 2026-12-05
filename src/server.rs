@@ -29,15 +29,7 @@ use tracing_attributes::instrument;
 
 #[derive(OpenApi)]
 #[openapi(
-    /* Without this, utoipa defaults `info.title` to the crate name, "sigiro".
-     * A renderer uses `info.title` for the reference's own heading and page
-     * title, so the docs page came out as "sigiro - sigiro" — the product name
-     * twice and the section name nowhere.
-     *
-     * "sigiro API Reference" is what Stripe and Resend call the same section.
-     * Note this is the *document* title, not a per-operation summary: those stay
-     * short verb-object phrases ("List services"), which is the same convention
-     * and what a sidebar entry can hold. */
+
     info(
         title = "sigiro API Reference",
         description = "Send OpenTelemetry to sigiro and query tenant-scoped raw telemetry."
@@ -74,15 +66,7 @@ use tracing_attributes::instrument;
         )
     ),
     modifiers(&SecurityAddon),
-    /* Every operation carries an explicit `tag`.
-     *
-     * An operation without one is not untagged: utoipa falls back to the Rust
-     * module path, so routes defined in `crate::ingest` once showed up in the
-     * public reference under a section literally named `crate::ingest`.
-     *
-     * The tags name what an operation is for, not how it is reached (an earlier
-     * `query` tag described the transport and grouped everything into one
-     * heading). The API has two genuine areas. */
+
     tags(
         (name = "Authentication", description = "Discover the server's authentication mode."),
         (name = "Telemetry", description = "Read the telemetry of your workspace."),
@@ -218,7 +202,6 @@ pub struct AppState {
     /// Explicit auth mode — Open or Key. Never implicit.
     pub auth_mode: crate::auth::AuthMode,
     /// Resolved data directory.
-    /// --- DI pattern: injected at construction; never read from env at request time. ---
     /// The previous design re-derived data_dir from the SIGIRO_DATA_DIR env var
     /// on every health check, which raced with parallel tests (each test
     /// called `std::env::set_var` to set up its own data dir, and the last
@@ -230,7 +213,6 @@ pub struct AppState {
     /// created). Replaces the previous `.ready` sentinel file — typed
     /// in-memory state is checked at request time instead of a file
     /// existence check, which is faster and impossible to forget to set.
-    /// --- DI pattern: production code calls `mark_init_complete()`; tests call `.store(true)` directly. ---
     pub init_complete: Arc<AtomicBool>,
     /// Which cross-project query surface (if any) this node exposes.
     /// Currently inert — set from `SIGIRO_QUERY_SURFACE` at startup, read by
@@ -245,16 +227,6 @@ impl AppState {
         self.init_complete.store(true, Ordering::Release);
     }
 }
-
-// DuckDB's access_mode is database-level, not connection-level:
-// - `SET access_mode = 'read_only'` fails with "Cannot change access_mode setting while database is running"
-// - `Connection::open_with_flags(path, ReadOnly)` creates a separate database instance that
-//   doesn't share in-memory state with the write connection (ingested data invisible)
-//   Therefore `/v1/query` runs on reader connections that DuckDB's gatekeeper extension
-//   holds to a read-only policy, after the same policy has checked the text
-//   (see `crate::query_policy`). `conn.prepare()` only handles one statement.
-//   The quack edge, whose connections gatekeeper cannot enforce, checks every
-//   query with the same policy (`crate::quack::install_authorization_gate`).
 
 /// The public spec: everything `ApiDoc` describes, minus `/admin`.
 ///
@@ -322,8 +294,6 @@ async fn oauth_protected_resource_metadata(
 async fn validate_auth_token(
     Extension(_context): Extension<auth::AuthContext>,
 ) -> axum::Json<serde_json::Value> {
-    // The Worker only needs a validity signal. Do not reflect tenant or subject
-    // identity across the public resource-server boundary.
     axum::Json(serde_json::json!({ "authenticated": true }))
 }
 
@@ -502,9 +472,6 @@ async fn revoke_ingest_key(
 pub fn build_http_router(app_state: Arc<AppState>) -> Router {
     let rate_limit_v1 = app_state.auth_mode.requires_auth();
 
-    // v1 API routes. In hosted mode the source limiter runs before auth to
-    // bound bogus-token work, then auth injects a trusted TenantId, then the
-    // per-tenant limiter runs before the handler.
     let v1 = Router::new()
         .route("/auth/validate", axum::routing::get(validate_auth_token))
         .route(
@@ -548,18 +515,10 @@ pub fn build_http_router(app_state: Arc<AppState>) -> Router {
         ))
     };
 
-    // /admin/status is admin-token gated by a LAYER —
-    // the same shape as /v1's auth_middleware above. Previously each handler
-    // called require_admin_token() as its first line, so the gate depended on
-    // whoever wrote the next handler remembering to. Enforcing it here means a
-    // new admin route cannot be added unauthenticated by omission.
     let admin = Router::new()
         .typed_get(admin_status)
         .layer(axum_mw::from_fn(auth::admin_auth_middleware));
 
-    // Public routes + v1 API + admin. Discoverability is the single
-    // machine-readable OpenAPI contract at /openapi.json (public, no auth) —
-    // no Swagger UI or extra doc endpoints, to minimize surface area.
     let public = Router::new()
         .typed_get(health)
         .typed_get(healthz)
@@ -570,16 +529,11 @@ pub fn build_http_router(app_state: Arc<AppState>) -> Router {
         None => public,
     };
 
-    // The hosted dashboard signs in on sigiro.com; a self-hosted open-mode
-    // server has no sign-in, so it serves the dashboard itself (embedded in
-    // the binary, or SIGIRO_DASHBOARD_DIR when set). See src/dashboard.rs.
     let public = match crate::dashboard::from_env(app_state.auth_mode.requires_auth()) {
         Some(source) => crate::dashboard::routes(public, source),
         None => public,
     };
 
-    // The docs are public, so every server serves them, auth or not (embedded
-    // in the binary, or SIGIRO_DOCS_DIR when set). See src/docs.rs.
     let public = match crate::docs::from_env() {
         Some(source) => crate::docs::routes(public, source),
         None => public,
@@ -675,12 +629,6 @@ pub async fn run_servers(
     let ingest_keys = crate::ingest_keys::IngestKeys::new(alerts.admin_connection());
     let auth_mode = crate::auth::AuthMode::from_runtime_config(query_surface, ingest_keys).await?;
 
-    // The bind address enforced for EVERY listener (HTTP, OTLP-HTTP, gRPC, and
-    // quack itself) when this node is a quack edge — resolved once here so
-    // the gRPC spawn below (which happens before the quack section further
-    // down) already has it. `None` in hosted mode: every listener below then
-    // falls back to today's wildcard bind, unchanged. See
-    // `validate_quack_bind_address` for why a wildcard is rejected outright.
     let edge_bind = if query_surface == crate::config::QuerySurface::Quack {
         let raw_bind = crate::config::QUACK_BIND
             .value()
@@ -693,8 +641,7 @@ pub async fn run_servers(
     } else {
         None
     };
-    // Open-mode servers default to loopback on every platform. Network exposure
-    // must be explicit (SIGIRO_BIND), with authentication at the network perimeter.
+
     let listener_bind = match (edge_bind, crate::config::BIND.value()) {
         (Some(bind), _) => Some(bind),
         (None, Ok(raw_bind)) => Some(
@@ -709,7 +656,6 @@ pub async fn run_servers(
     };
     let (http_bind_ip, grpc_bind_ip) = resolve_listener_bind_ips(listener_bind);
 
-    // TLS configuration
     let (otlp_http_tls_config, grpc_tls_config) = match (
         crate::config::TLS_CERT.value(),
         crate::config::TLS_KEY.value(),
@@ -743,7 +689,6 @@ pub async fn run_servers(
         }
     };
 
-    // gRPC server — authenticated via Bearer token in metadata
     let grpc_server = TonicServer::builder()
         .concurrency_limit_per_connection(16)
         .load_shed(true)
@@ -778,8 +723,6 @@ pub async fn run_servers(
         ("gRPC", result)
     });
 
-    // Clone before `data_dir` moves into AppState — the storage-maintenance
-    // task samples this same directory for the disk cap.
     let maintenance_data_dir = data_dir.clone();
 
     let admin_conn = alerts.admin_connection();
@@ -797,21 +740,6 @@ pub async fn run_servers(
         query_surface,
     });
 
-    // Edge query-serving surface: served in-process, on a connection cloned
-    // from the SAME DuckDB instance ingest writes to (a DuckDB-file catalog
-    // is one-writer-XOR-many-readers, so a separate process cannot share the
-    // lock — see crate::quack module docs). `query_surface == None` (the
-    // default) changes nothing: no extension load, no server, no new port.
-    //
-    // Serving over an S3-backed "default" project (SIGIRO_S3_BUCKET set) is
-    // supported here with NO extra guard: the
-    // filesystem lockdown (`pool::lock_filesystem`) is what's skipped in that
-    // mode, not the security boundary — the gatekeeper policy
-    // (`crate::query_policy`) IS the boundary, in every storage mode, and does
-    // not depend on the filesystem lockdown at all (see
-    // `crate::quack::install_authorization_gate`, which checks every query
-    // against it). `enable_external_access` staying on in S3 mode is required
-    // for DuckLake itself to reach S3, not a hole left open for user queries.
     let quack_shutdown_tx = if let Some(bind) = edge_bind {
         let port = crate::config::QUACK_PORT
             .value()
@@ -826,8 +754,7 @@ pub async fn run_servers(
         )?;
         crate::quack::load_and_pin(&quack_conn)?;
         crate::quack::install_authorization_gate(&quack_conn)?;
-        // Derived once and moved into the shutdown task below, so the stop call
-        // cannot address a different URI than the start call — see `QuackUri`.
+
         let quack_uri = crate::quack::QuackUri::new(bind, port);
         let listen = crate::quack::start_server(&quack_conn, &quack_uri, token.as_ref())?;
         tracing::info!(
@@ -855,13 +782,6 @@ pub async fn run_servers(
         None
     };
 
-    // OTLP HTTP ingest sub-router (POST /v1/traces|logs|metrics and
-    // /v1development/profiles) — a composable Router with its own auth/DefaultBodyLimit/
-    // state. RequestDecompressionLayer is applied to THIS sub-router only, not
-    // the whole :9999 app, matching what the dedicated :4318 listener already
-    // does. Merged into the :9999 app below so there is one public port; the
-    // :4318/:4317 listeners keep running too (unexposed), reusing the same
-    // router (axum's Router is cheap to clone — Arc-backed).
     let otlp_ingest_router =
         crate::ingest::otlp_http_router(Arc::clone(&router), auth_mode, max_ingest_body_bytes)
             .layer(tower_http::decompression::RequestDecompressionLayer::new());
@@ -872,30 +792,10 @@ pub async fn run_servers(
     let http_handle = Handle::new();
     let http_server_handle = http_handle.clone();
     servers.spawn(async move {
-        let result = serve_http_app(
-            "HTTP",
-            http_addr,
-            http_app,
-            // The main HTTP API stays plaintext inside the deployment network;
-            // The managed ingress terminates public TLS before forwarding to this port.
-            None,
-            http_server_handle,
-        )
-        .await;
+        let result = serve_http_app("HTTP", http_addr, http_app, None, http_server_handle).await;
         ("HTTP", result)
     });
 
-    // Flip init-complete only once the HTTP listener is actually bound.
-    //
-    // This used to happen at the tail of `run_serve`, BEFORE this function ran,
-    // which made `HealthResponse::Starting` unreachable: nothing could connect
-    // to report 503 to. `Handle::listening()` resolves when `axum_server` has
-    // bound the socket, which is the first instant a probe can arrive — so
-    // flipping here is both the earliest correct point and the latest safe one.
-    //
-    // Spawned rather than awaited: `listening()` only resolves after the server
-    // future above starts polling, and that cannot happen while this function
-    // is still building the remaining servers. Awaiting it inline deadlocks.
     let init_complete_on_bind = Arc::clone(&init_complete);
     let http_listen_handle = http_handle.clone();
     tokio::spawn(async move {
@@ -907,7 +807,6 @@ pub async fn run_servers(
         }
     });
 
-    // OTLP HTTP — authenticated via Authorization header
     let otlp_http_app = otlp_ingest_router;
     let otlp_http_addr = SocketAddr::new(http_bind_ip, ports.otlp_http);
     let otlp_tls_config = otlp_http_tls_config;
@@ -925,13 +824,9 @@ pub async fn run_servers(
         ("OTLP HTTP", result)
     });
 
-    // Graceful shutdown: wait for SIGTERM or SIGINT, then drain.
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
 
-    // Storage-maintenance background task: routine retention cleanup plus the
-    // disk-byte cap sampler/gate (runs if either is configured). The disk gate
-    // shares the router's `DiskCapacityState` so `send` rejects when tripped.
     let retention_handle = spawn_storage_maintenance_task(
         Arc::clone(&router),
         maintenance_data_dir,
@@ -1012,8 +907,6 @@ pub async fn run_servers(
         Ok(())
     };
 
-    // Network tasks are gone, so no request can start a new writer while the
-    // existing channels are closed and drained.
     tracing::info!("stopping writers...");
     let router_cleanup = router
         .shutdown_and_wait()
@@ -1152,16 +1045,16 @@ fn spawn_storage_maintenance_task(
                             continue;
                         }
                     };
-                    // Every transition (and its log line) happens inside the
-                    // gate; this loop only runs the effect it asks for.
+
+
                     if let Some(crate::disk_gate::DiskGateEffect::SpawnHeal { .. }) =
                         disk.on_sample(bytes, reliable, retention_days > 0)
                     {
                         let r = Arc::clone(&router);
                         let heal = disk.start_heal();
                         tokio::spawn(async move {
-                            // The guard reports a failed run if this task
-                            // errors or panics, so Healing cannot outlive it.
+
+
                             match r.run_retention_cleanup(retention_days).await {
                                 Ok(()) => heal.finish(true),
                                 Err(e) => {
@@ -1209,10 +1102,6 @@ async fn health(
     _path: HealthPath,
     State(state): State<Arc<AppState>>,
 ) -> impl axum::response::IntoResponse {
-    // 1. Writer health. A writer thread that panicked fails its project's
-    //    requests until the next one replaces it, so report degraded even if
-    //    init completed. Checkpoint failures are NOT reported here: ingest
-    //    keeps committing through them, and they are listed under `storage`.
     if state.router.has_dead_writers() {
         tracing::warn!("health check: dead writers detected");
         return (
@@ -1223,13 +1112,6 @@ async fn health(
         );
     }
 
-    // 2. Init completeness — `AppState::init_complete` is flipped by
-    //    `run_servers` once `axum_server` reports the HTTP listener bound.
-    //    A probe that arrives between the socket accepting connections and
-    //    the rest of startup finishing (quack extension load, the `default`
-    //    project's DuckLake attach — which can be S3-backed) gets 503, so
-    //    k8s readiness and docker healthchecks do not route traffic to a
-    //    server that is listening but not yet serving.
     if !state.init_complete.load(Ordering::Acquire) {
         return (
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -1264,10 +1146,6 @@ pub(crate) async fn execute_sql(
     auth: &TenantId,
     sql: &str,
 ) -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
-    // Explicit DI boundary: the authenticated tenant identity selects the
-    // idempotent project setup operation. The pool itself keeps strict
-    // create/get APIs, while every process can recover its in-memory project
-    // entry after a restart or when a request lands on another Machine.
     let pool = Arc::clone(&state.pool);
     let project_id = auth.as_ref().to_owned();
     let sql_clone = sql.to_string();
@@ -1283,18 +1161,14 @@ pub(crate) async fn execute_sql(
 
     let mut query_task = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        // DuckLake ATTACH can perform network I/O and cold extension loading;
-        // keep it on the blocking worker with the query, never on Tokio's
-        // async runtime thread.
+
         let readers = pool
             .create_project(&project_id)
             .with_context(|| format!("failed to initialize project {project_id}"))?;
-        // Checked before any reader parses it: see crate::query_policy.
+
         readers.check(&sql_clone)?;
         let conn = readers.get();
-        // Sent before `prepare`/`query` so the timeout branch below can
-        // interrupt this exact connection even if it never gets a chance to
-        // run (e.g. still waiting on `readers.get()` for a free connection).
+
         handle_tx
             .send(conn.interrupt_handle())
             .map_err(|_| anyhow::anyhow!("query timed out before execution"))?;
@@ -1302,8 +1176,7 @@ pub(crate) async fn execute_sql(
         let mut stmt = conn
             .prepare(&sql_clone)
             .map_err(|e| anyhow::anyhow!("failed to prepare query: {e}"))?;
-        // Execute ONCE. Column names come from the live statement behind the
-        // Rows handle (owned Vec, so the borrow ends before we iterate).
+
         let mut rows = stmt
             .query([])
             .map_err(|e| anyhow::anyhow!("failed to execute query: {e}"))?;
@@ -1321,9 +1194,7 @@ pub(crate) async fn execute_sql(
             .unwrap_or_default();
         let mut results = Vec::new();
         let mut truncated = false;
-        // Propagate a mid-stream error instead of silently truncating the
-        // result and returning partial rows as HTTP 200. Row-cap truncation
-        // (below) is the one deliberate, reported exception.
+
         while let Some(row) = rows
             .next()
             .map_err(|e| anyhow::anyhow!("row read failed: {e}"))?
@@ -1451,18 +1322,7 @@ fn query_sql_contract() -> String {
     tag = "Telemetry",
     operation_id = "run-query",
     summary = "Run a SQL query",
-    /* `request_body(...)` rather than `request_body = String`, for the two fields
-     * that form carries: the wire format, and an example.
-     *
-     * `content_type` earns its place — `String` alone said nothing about whether to
-     * send JSON or text, and it is text.
-     *
-     * The `description` here is deliberately ONE plain sentence. Markdown was tried
-     * and reverted: Blume renders an operation's `description` as markdown but a
-     * request body's as plain text, so a list here reached the page as literal
-     * hyphens and backticks — worse than the prose it replaced. The table list and
-     * the SQL restrictions therefore live in the operation description above, which
-     * does render, and this field says only what the body is. */
+
     request_body(
         content = String,
         content_type = "text/plain",
@@ -1478,9 +1338,9 @@ AND timestamp < TIMESTAMP '2026-09-11 13:00:00' GROUP BY 1 ORDER BY 2 DESC"
         ),
     ),
     responses(
-        // An example, because the body type is untyped JSON: without one, any
-        // schema-driven renderer samples `Vec<Value>` to `[null]`, which reads as
-        // a broken endpoint rather than "rows, shaped by your SELECT".
+
+
+
         (status = 200, description = "Query results — one object per row, keyed by \
 your SELECT's column names", body = Vec<serde_json::Value>,
             example = json!([
@@ -1496,9 +1356,6 @@ async fn query_handler(
     Extension(auth): Extension<TenantId>,
     body: String,
 ) -> ApiResult<QueryResponse> {
-    // Truncated SQL preview so every query outcome (reject / fail / complete)
-    // leaves a server-side trace — a silently-throttled or errored query used
-    // to leave none, which is what let a false "data loss" RCA take hold.
     let sql_preview: String = body.chars().take(200).collect();
     match execute_sql(&state, &auth, &body).await {
         Ok((results, truncated)) => {
@@ -1508,8 +1365,7 @@ async fn query_handler(
                 sql = %sql_preview,
                 "query completed"
             );
-            // SIGIRO_MAX_RESULT_ROWS was hit — the client must not mistake a
-            // capped result for the complete answer.
+
             let truncated_header = [(
                 "x-sigiro-truncated",
                 if truncated { "true" } else { "false" },
@@ -1898,8 +1754,7 @@ async fn trace_detail_handler(
                 &format!("invalid span_id: {e}"),
             )
         })?;
-        // Exporters retry, so a span can arrive more than once. A span ID is
-        // unique within a trace; keep its first copy.
+
         if span_map.contains_key(&span_id) {
             continue;
         }
@@ -2032,7 +1887,6 @@ async fn trace_detail_handler(
         ));
     }
 
-    // Determine root span
     let root_span = if let Some(root_id) = root_span_id {
         span_map
             .get(&root_id)
@@ -2042,7 +1896,6 @@ async fn trace_detail_handler(
         max_duration_span.unwrap()
     };
 
-    // Compute critical path (longest path from root to leaf by duration sum)
     let critical_path = compute_critical_path(&root_span.span_id, &parent_to_children, &span_map);
 
     let trace_start_us = earliest_start_us.expect("non-empty traces have a start timestamp");
@@ -2054,8 +1907,6 @@ async fn trace_detail_handler(
         )
     })?;
 
-    // Service durations remain cumulative inclusive work; their percentages
-    // therefore use cumulative work rather than elapsed wall-clock time.
     let service_breakdown = compute_service_breakdown(&spans, inclusive_duration_us);
 
     Ok(Json(TraceDetailResponse {
@@ -2161,10 +2012,6 @@ fn compute_service_breakdown(
     breakdown
 }
 
-// --- Admin endpoints ---
-// All endpoints, including status, are admin-token gated by the
-// admin_auth_middleware LAYER on the /admin router (see build_router).
-
 /// GET /admin/status — returns all instance_status rows as JSON object.
 #[utoipa::path(
     get,
@@ -2178,8 +2025,6 @@ async fn admin_status(
     _path: AdminStatusPath,
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<Json<AdminStatusResponse>> {
-    // Take the lock inside spawn_blocking so both the wait and the SQLite
-    // query stay off the async worker.
     let admin_conn = Arc::clone(&state.admin_conn);
     let mut map = tokio::task::spawn_blocking(move || {
         let mut guard = admin_conn.lock();
@@ -2341,7 +2186,6 @@ mod critical_path_tests {
 
     #[test]
     fn follows_the_longest_duration_sum() {
-        // 0 -> 1 (5) -> 3 (1), 0 -> 2 (2) -> 4 (10)
         let (children, spans) = trace(&[(0, 1), (0, 2), (1, 3), (2, 4)], &[1, 5, 2, 1, 10]);
         assert_eq!(
             compute_critical_path(&id(0), &children, &spans),
@@ -2351,8 +2195,6 @@ mod critical_path_tests {
 
     #[test]
     fn repeated_children_do_not_multiply_the_work() {
-        // A 40-deep chain where every child is listed 34 times, as when an
-        // exporter retried every request: 34^40 paths if walked one by one.
         let depth = 40;
         let edges: Vec<_> = (0..depth)
             .flat_map(|n| std::iter::repeat_n((n, n + 1), 34))

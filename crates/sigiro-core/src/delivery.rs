@@ -90,7 +90,7 @@ mod tests {
     }
 }
 
-// Kani proof harnesses (`cargo kani -p sigiro-core`, CONTRIBUTING.md).
+/// Kani proof harnesses (`cargo kani -p sigiro-core`, CONTRIBUTING.md).
 #[cfg(kani)]
 mod proofs {
     use super::*;

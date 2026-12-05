@@ -52,7 +52,7 @@ fn site(source: Source) -> Site {
     Site {
         source,
         immutable_prefix: IMMUTABLE_PREFIX,
-        // Blume's own "page not found" page, in the docs shell, with search.
+
         not_found_page: Some("404.html"),
     }
 }

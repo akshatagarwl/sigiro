@@ -197,8 +197,6 @@ impl IngestKeys {
         F: FnOnce(&mut AdminConnection) -> Result<T> + Send + 'static,
         T: Send + 'static,
     {
-        // SQLite blocks on disk I/O; keep it off the runtime threads (see
-        // `admin::with_admin_blocking`).
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || f(&mut conn.lock()))
             .await
@@ -292,8 +290,7 @@ impl IngestKeys {
                         tracing::warn!("ingest key lookup failed: {error:#}");
                         KeyRejection::Unavailable
                     })?;
-                // Unknown ids are not cached: they would let anyone grow the
-                // map without bound. The source rate limiter bounds their cost.
+
                 let Some((project_id, key_hash, revoked_at)) = row else {
                     return Err(KeyRejection::Unknown);
                 };
@@ -307,8 +304,7 @@ impl IngestKeys {
                 resolved
             }
         };
-        // Constant-time comparison of the secret's hash. "Revoked" is told only
-        // to a caller who holds the secret, so it reveals nothing to a guesser.
+
         if !controller().check_hash(&key, &resolved.key_hash) {
             return Err(KeyRejection::Unknown);
         }
@@ -504,7 +500,7 @@ mod tests {
                 "{malformed}"
             );
         }
-        // Revoked is only reported to the holder of the secret.
+
         keys.revoke(&tenant("acme"), &created.info.id)
             .await
             .unwrap();
@@ -517,7 +513,7 @@ mod tests {
         let acme = tenant("acme");
         let created = keys.create(&acme, "k", "user-1").await.unwrap();
         assert_eq!(keys.verify(&created.key).await, Ok(acme.clone()));
-        // Another process revokes it: same database, a different cache.
+
         let other = IngestKeys {
             conn: Arc::clone(&keys.conn),
             cache: Arc::new(DashMap::new()),

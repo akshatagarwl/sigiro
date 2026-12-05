@@ -95,8 +95,6 @@ pub fn init_telemetry(config: TelemetryConfig) -> Result<Option<TelemetryGuard>>
         ))
         .build();
 
-    // Auth headers for self-ingestion — auth_key read at app entry, not at runtime.
-    // Require auth key when endpoint is configured; do not fall back to a hardcoded default.
     let auth_key = match config.auth_key {
         Some(ref key) => key.as_ref(),
         None => {
@@ -108,15 +106,11 @@ pub fn init_telemetry(config: TelemetryConfig) -> Result<Option<TelemetryGuard>>
     };
     let mut headers = std::collections::HashMap::new();
     headers.insert("authorization".to_string(), format!("Bearer {auth_key}"));
-    // Build OTLP HTTP exporters with auth headers
-    // Note: with_endpoint() does NOT auto-append signal paths — must include full path
+
     let traces_url = format!("{}/v1/traces", config.endpoint.trim_end_matches('/'));
     let logs_url = format!("{}/v1/logs", config.endpoint.trim_end_matches('/'));
     let metrics_url = format!("{}/v1/metrics", config.endpoint.trim_end_matches('/'));
 
-    // The exporters' default client trusts only the system store and panics
-    // without one; give them sigiro's (crate::tls). Built on its own thread:
-    // a blocking client must not be created or dropped on the async runtime.
     let http_client = std::thread::spawn(|| crate::tls::blocking_http_client().build())
         .join()
         .map_err(|_| anyhow::anyhow!("building the OTLP HTTP client panicked"))?
@@ -130,7 +124,6 @@ pub fn init_telemetry(config: TelemetryConfig) -> Result<Option<TelemetryGuard>>
         .build()
         .context("failed to build OTLP HTTP span exporter")?;
 
-    // Use batch exporter with 3s scheduled delay (default is 5s)
     let batch_config = opentelemetry_sdk::trace::BatchConfigBuilder::default()
         .with_scheduled_delay(std::time::Duration::from_secs(3))
         .build();
@@ -143,7 +136,6 @@ pub fn init_telemetry(config: TelemetryConfig) -> Result<Option<TelemetryGuard>>
         .with_span_processor(batch_processor)
         .build();
 
-    // Register globally so #[instrument] macro can find the tracer
     opentelemetry::global::set_tracer_provider(tracer_provider.clone());
     let tracer = tracer_provider.tracer("sigiro");
 

@@ -232,7 +232,7 @@ impl TraceService for OtlpGrpcService {
         request: Request<ExportTraceServiceRequest>,
     ) -> Result<Response<ExportTraceServiceResponse>, Status> {
         let project_id = extract_project_id_grpc(&self.auth_mode, request.metadata()).await?;
-        // Transform on tokio blocking pool — no double decode.
+
         let bytes = Bytes::from(request.into_inner().encode_to_vec());
         let SplitTraces {
             spans: batch,
@@ -368,8 +368,6 @@ impl ProfilesService for OtlpGrpcService {
         }))
     }
 }
-
-// OTLP HTTP endpoints on :4318
 
 pub(crate) struct OtlpHttpState {
     router: Arc<MsgRouter>,
@@ -674,9 +672,7 @@ async fn ingest_traces(
             return transform_http_status(&e);
         }
     };
-    // F-05: empty batch is a valid no-op (e.g. OTel SDK shutdown sends an
-    // empty final flush). Return 200 OK with no body — not 400 with WARN
-    // "trace data lost" — so the sender doesn't log an error.
+
     if batch.num_rows() == 0 {
         return StatusCode::OK;
     }
@@ -720,12 +716,11 @@ async fn ingest_logs(
             return transform_http_status(&e);
         }
     };
-    // Per-record failures (e.g. unusable service.name) skip that record rather
-    // than rejecting the batch; valid siblings are still routed.
+
     if rejected > 0 {
         tracing::warn!(project_id, rejected, "otlp logs: skipped unusable records");
     }
-    // F-05: empty batch is a valid no-op (see otlp_http_traces).
+
     if batch.num_rows() == 0 {
         return StatusCode::OK;
     }
@@ -779,7 +774,6 @@ async fn otlp_http_metrics(
         error_message: batches.skipped.message(),
     });
     if !has_data {
-        // F-05: empty batch is a valid no-op (see otlp_http_traces).
         return metrics_http_response(fmt, StatusCode::OK, partial_success);
     }
     let status = route_ingest_msg(
@@ -898,7 +892,6 @@ mod ingest_auth_reason_tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert!(body["message"].as_str().unwrap().contains("revoked"));
 
-        // Protobuf senders get a google.rpc.Status their SDK decodes.
         let response = failure.otlp_response(InputFormat::Protobuf);
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
             .await

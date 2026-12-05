@@ -280,8 +280,6 @@ rows render timestamps as microseconds since the Unix epoch, and `duration` and 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for SigiroMcp {
     fn get_info(&self) -> ServerConfig {
-        // ServerConfig is #[non_exhaustive]: build from Default and set fields,
-        // so an added upstream field is a recompile rather than a break.
         let mut info = ServerConfig::default();
         info.instructions = Some(
             "Observability tools over a sigiro server. Use `list_services` to find a \

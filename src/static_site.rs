@@ -140,9 +140,7 @@ fn content_type(name: &str) -> &'static str {
         Some("json" | "map") => "application/json",
         Some("webmanifest") => "application/manifest+json",
         Some("txt") => "text/plain; charset=utf-8",
-        // The docs publish a raw-Markdown twin of every page (`/docs/x.md`).
-        // Without a charset a browser decodes the Japanese, Korean and Chinese
-        // pages as Windows-1252.
+
         Some("md" | "mdx") => "text/markdown; charset=utf-8",
         Some("xml") => "application/xml",
         Some("svg") => "image/svg+xml",

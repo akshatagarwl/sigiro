@@ -112,10 +112,6 @@ pub enum HealthResponse {
     Degraded { reason: String },
 }
 
-// ---------------------------------------------------------------------------
-// GET /v1/traces/{trace_id} — trace detail and tree responses
-// ---------------------------------------------------------------------------
-
 /// Complete trace detail response with critical path and service breakdown.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct TraceDetailResponse {

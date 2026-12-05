@@ -46,22 +46,15 @@ pub mod workload;
 use anyhow::{Context, Result};
 use camino::Utf8PathBuf;
 
-// ---------------------------------------------------------------------------
-// Shared type re-exports
-// ---------------------------------------------------------------------------
-// These types are used across multiple modules and re-exported at the crate
-// root so consumers can use `sigiro::IngestMsg` instead of digging through
-// `sigiro::ingest` or `sigiro::inserter`.
-
 pub use types::{IngestMsg, SignalTable, TenantId, TimestampMicros};
-// Re-export MsgRouter from inserter (not in types — it's a runtime router, not a data type)
+
 pub use inserter::MsgRouter;
 
 pub fn data_dir() -> Result<Utf8PathBuf> {
     if let Ok(path) = crate::config::DATA_DIR.value() {
         return Ok(Utf8PathBuf::from(path));
     }
-    // Fallback to platform-specific data directory
+
     let base = dirs::data_dir().context("cannot determine data directory")?;
     let base = Utf8PathBuf::from_path_buf(base)
         .map_err(|_| anyhow::anyhow!("data directory path is not valid UTF-8"))?;

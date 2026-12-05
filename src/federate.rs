@@ -40,10 +40,6 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
-// ---------------------------------------------------------------------------
-// Edge resolution
-// ---------------------------------------------------------------------------
-
 /// One query-able edge: a self-hosted sigiro node serving `quack` reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
@@ -84,10 +80,6 @@ pub(crate) fn resolve_edges(cli_edges: &[String]) -> Result<Vec<Edge>> {
          the SQL to /v1/query (see https://sigiro.com/docs/reference/cli#query)."
     );
 
-    // ponytail: best-effort textual normalization only (lowercase +
-    // loopback-alias folding) — does not resolve DNS or compare IPs
-    // numerically, so e.g. a hostname that merely resolves to the same box
-    // as another entry still slips through as a "different" edge.
     let mut seen: std::collections::HashMap<(String, u16), &str> = std::collections::HashMap::new();
     for edge in &edges {
         if let Some(prev_name) =
@@ -138,11 +130,6 @@ fn parse_edge_spec(spec: &str) -> Result<Edge> {
         port,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Query planning: DuckDB's own parser (json_serialize_sql) -> a validated,
-// narrow AST -> per-edge PARTIAL SQL + coordinator FINAL fold SQL.
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AggKind {
@@ -303,11 +290,6 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
         field_str(node, "type")?
     );
 
-    // Required, not defaulted: `cte_map.map` absent would make every CTE
-    // invisible and let a WITH clause through the check below. See the
-    // strictness note on the TABLE_FUNCTION arm — a guard that reads a
-    // missing field as "nothing to reject" turns a parser change into a
-    // disabled guard instead of a loud failure.
     let cte_count = field(field(node, "cte_map")?, "map")?
         .as_array()
         .context("cte_map.map is not an array")?
@@ -346,8 +328,7 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
                 is_null_field(from_table, "at_clause"),
                 "DuckLake time-travel (AT (...)) is not supported in a federated query"
             );
-            // Required, not defaulted: an absent catalog_name/schema_name read
-            // as "" would pass these qualifier checks silently.
+
             let catalog_name = field_str(from_table, "catalog_name")?;
             anyhow::ensure!(
                 catalog_name.is_empty(),
@@ -377,10 +358,6 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
         .unwrap_or("")
         .to_string();
 
-    // GROUP BY: plain grouping only (reject GROUPING SETS/ROLLUP/CUBE).
-    // Required, not defaulted: `group_sets` read as empty skips the
-    // GROUPING SETS/ROLLUP/CUBE rejection below entirely, and a defaulted
-    // `group_expressions` would then compare against the wrong arity.
     let group_expressions = field(node, "group_expressions")?
         .as_array()
         .context("group_expressions is not an array")?
@@ -414,7 +391,6 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
         group_keys.push(column_ref_name(expr, &table, &table_alias)?);
     }
 
-    // Modifiers: ORDER BY (column/alias only) and LIMIT (no OFFSET) only.
     let mut order_by = Vec::new();
     let mut limit = None;
     for modifier in node
@@ -482,7 +458,6 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
         }
     }
 
-    // SELECT list.
     let select_list = node
         .get("select_list")
         .and_then(Value::as_array)
@@ -502,10 +477,6 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
                 select_items.push(SelectItem::Column(ColumnItem { name, output }));
             }
             "FUNCTION" => {
-                // Required, not defaulted: a DISTINCT aggregate read as
-                // non-DISTINCT would be folded as if it were additive, which
-                // is exactly the silent-wrong-number case this module's
-                // partial/fold split exists to prevent.
                 anyhow::ensure!(
                     !field(item, "distinct")?
                         .as_bool()
@@ -524,9 +495,7 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
                     .is_some_and(|o| !o.is_empty());
                 anyhow::ensure!(!has_order_bys, "ordered aggregates are not federatable");
                 let function_name = field_str(item, "function_name")?.to_lowercase();
-                // DuckDB v2 represents each function argument as a named
-                // wrapper around its expression. Federated aggregates accept
-                // positional expressions only.
+
                 let arguments = field(item, "arguments")?
                     .as_array()
                     .context("aggregate arguments is not an array")?;
@@ -562,13 +531,7 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
                         AggKind::Avg,
                         Some(single_column_arg(&children, &table, &table_alias)?),
                     ),
-                    // Do NOT call this an aggregate: we parse with
-                    // json_serialize_sql, which is parse-only, and aggregate-ness
-                    // is resolved at BIND time — so a scalar call like
-                    // round(...) or json_extract_string(...) arrives as the same
-                    // "FUNCTION" class as sum(...). Claiming "aggregate round(...)"
-                    // sent a real debugging session looking for an aggregate that
-                    // was never there. Name both possibilities and the way out.
+
                     other => anyhow::bail!(
                         "{other}(...) cannot be federated across edges. Foldable aggregates are \
                          limited to count/sum/min/max/avg, and scalar functions (round, \
@@ -622,23 +585,12 @@ fn plan_query(conn: &duckdb::Connection, sql: &str) -> Result<ParsedQuery> {
         }
     }
 
-    // WHERE: deparse a narrow expression grammar, then check for a bound on
-    // "timestamp" anywhere in the tree (the required time-bound rule).
     let where_clause = node.get("where_clause").filter(|v| !v.is_null());
     let where_sql = where_clause
         .map(|w| deparse_expr(w, &table, &table_alias))
         .transpose()?;
     let has_time_bound = where_clause.is_some_and(|w| contains_column_named(w, "timestamp"));
 
-    // ORDER BY may reference a SELECT-list alias (e.g. `SELECT duration AS d
-    // ... ORDER BY d`) rather than the real column — `json_serialize_sql`
-    // runs pre-bind, so an alias reference and a real column reference parse
-    // identically as a bare COLUMN_REF (same as the struct-field ambiguity
-    // `column_ref_name` already documents). Rewrite any ORDER BY key that
-    // matches a Column alias back to the real underlying column name: the
-    // real name is the only thing that is ever a genuine column at the
-    // per-edge push and in the coordinator fold's FROM scope — the alias is
-    // applied exactly once, in the final SELECT list.
     let alias_to_col: std::collections::HashMap<String, String> = select_items
         .iter()
         .filter_map(|item| match item {
@@ -852,10 +804,6 @@ fn sanitize_ident(s: &str) -> String {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// PARTIAL (per-edge) / FINAL (coordinator fold) SQL construction.
-// ---------------------------------------------------------------------------
-
 /// Per-edge additive partial columns for one aggregate, keyed by its
 /// position (`idx`) in the SELECT list so names never collide.
 fn partial_cols(idx: usize, agg: &AggregateItem) -> Vec<(String, String)> {
@@ -1018,9 +966,7 @@ fn build_partial_sql(parsed: &ParsedQuery, row_cap: usize) -> String {
     for col in passthrough_extra_order_cols(parsed) {
         select_parts.push(quote_ident(&col));
     }
-    // The FROM relation renders itself as a DuckLake catalog-qualified table.
-    // final fold (build_final_sql) runs on local materialized tables, so it
-    // is never qualified.
+
     let mut inner = format!(
         "SELECT {} FROM {}",
         select_parts.join(", "),
@@ -1033,14 +979,7 @@ fn build_partial_sql(parsed: &ParsedQuery, row_cap: usize) -> String {
         let keys: Vec<String> = parsed.group_keys.iter().map(|k| quote_ident(k)).collect();
         inner.push_str(&format!(" GROUP BY {}", keys.join(", ")));
     }
-    // Passthrough with a user ORDER BY / LIMIT: push both down. A passthrough
-    // top-N (`ORDER BY ... LIMIT n`) needs a per-edge ORDER BY too, not just
-    // the LIMIT — without it, each edge's LIMIT n keeps n ARBITRARY
-    // scan-order rows, and the coordinator's final sort-then-limit is then
-    // sorting garbage, not the true global top-N. GROUP BY/aggregate shapes
-    // need COMPLETE per-edge groups, so neither is pushed for those — the
-    // user's ORDER BY/LIMIT is applied once, after the fold, in
-    // `build_final_sql`.
+
     if parsed.group_keys.is_empty() && !parsed.is_aggregate() {
         if !parsed.order_by.is_empty() {
             inner.push_str(&format!(" ORDER BY {}", order_by_sql(&parsed.order_by)));
@@ -1094,12 +1033,8 @@ fn build_final_sql(parsed: &ParsedQuery, part_tables: &[String]) -> String {
     sql
 }
 
-// ---------------------------------------------------------------------------
-// Scatter / gather orchestration.
-// ---------------------------------------------------------------------------
-
-// Keep the coordinator's fanout bounded even for a long edge list. These are deliberately simple process-wide limits: the
-// query timeout still bounds each individual edge request.
+/// Keep the coordinator's fanout bounded even for a long edge list. These are deliberately simple process-wide limits: the
+/// query timeout still bounds each individual edge request.
 const MAX_FEDERATED_EDGES: usize = 64;
 const MAX_IN_FLIGHT_EDGE_FETCHES: usize = 8;
 
@@ -1258,8 +1193,7 @@ pub async fn run_federated_query(
         .context("failed to load the json extension needed to plan the federated query")?;
 
     let parsed = plan_query(&coord, sql)?;
-    // The time-bound requirement stops an un-prunable scan of stored telemetry
-    // across every edge.
+
     anyhow::ensure!(
         parsed.has_time_bound || allow_full_scan,
         "federated query has no bound on the timestamp column in its WHERE clause — this is the \

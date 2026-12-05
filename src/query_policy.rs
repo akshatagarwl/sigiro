@@ -53,9 +53,6 @@ pub struct QueryRejected {
 /// matched by their resolved identity in the DuckLake catalog, whichever name
 /// the query used (`sigiro_spans`, `lake.sigiro_spans`, `main.sigiro_spans`).
 pub(crate) fn install(conn: &Connection) -> Result<()> {
-    // Extension autoloading is compiled out, so the extensions a query may use
-    // are loaded here, in every storage mode (only local mode's filesystem
-    // lockdown loads them otherwise). gatekeeper itself is already loaded.
     crate::storage::load_extensions(conn, crate::storage::LOCKDOWN_PRELOADED_EXTENSIONS)?;
     conn.execute_batch(&query_policy::install_sql(
         "lake",
@@ -94,7 +91,7 @@ pub(crate) fn check(validator: &Connection, sql: &str) -> Result<(), QueryReject
                 .unwrap_or_else(|| "denied".to_string());
             Err(QueryRejected { code, detail })
         }
-        // No decision is a denial.
+
         Err(error) => Err(QueryRejected {
             code: "invalid_input".to_string(),
             detail: error.to_string(),
@@ -156,7 +153,7 @@ mod tests {
                 query(&readers, sql)
             );
         }
-        // Window functions compute over the rows, not just pass the policy.
+
         assert_eq!(
             query(
                 &readers,
@@ -169,7 +166,7 @@ mod tests {
             query(&readers, "SELECT lag(body, 1, 'none') OVER (ORDER BY timestamp) FROM sigiro_logs ORDER BY timestamp").unwrap(),
             ["Text(\"none\")", "Text(\"ok\")"]
         );
-        // DuckLake rows, read through the policy.
+
         assert_eq!(
             query(&readers, "SELECT count(*) FROM sigiro_logs WHERE timestamp >= TIMESTAMP '2026-11-26 00:00:00'").unwrap(),
             ["BigInt(2)"]
@@ -239,7 +236,7 @@ mod tests {
         let (_dir, pool, _readers) = project();
         let edge = pool.clone_connection("p").unwrap();
         edge.execute_batch("LOAD httpfs;").unwrap();
-        // The same calls as `sigiro serve`'s quack startup, after the lockdown.
+
         crate::quack::load_and_pin(&edge).unwrap();
         crate::quack::install_authorization_gate(&edge).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

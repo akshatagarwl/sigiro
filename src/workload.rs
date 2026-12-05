@@ -135,10 +135,7 @@ impl Drop for TenantSlot {
     fn drop(&mut self) {
         drop(self.permit.take());
         let mut tenants = self.state.tenants.lock();
-        // The map and this slot are the only owners: no admitted query (each
-        // permit owns a clone) and no waiter (each `acquire_owned` future owns
-        // one) is left. New claims clone under this same lock, so the count
-        // cannot grow while it is held.
+
         if Arc::strong_count(&self.semaphore) == 2 {
             tenants.remove(&self.tenant);
         }
@@ -442,7 +439,6 @@ mod tests {
         );
         assert_eq!(budget.rejected(WorkloadClass::Query), 1);
 
-        // Another tenant is not held back by the first one's cap.
         budget
             .acquire_query_within("b", SHORT)
             .await

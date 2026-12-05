@@ -200,7 +200,6 @@ fn otlp_mutex_request() -> Vec<u8> {
                 lines: vec![line(1)],
                 ..Default::default()
             },
-            // `inlined` was inlined into `lock`.
             Location {
                 lines: vec![line(3), line(2)],
                 ..Default::default()
@@ -302,7 +301,6 @@ fn an_exported_profile_round_trips_through_the_otlp_transform() {
                 time_unix_nano: 1_700_000_000_000_000_000,
                 duration_nano: 10_000_000_000,
                 samples: vec![
-                    // Leaf first, with `inlined` inlined into `work`.
                     ExportSample {
                         frames: vec![frame("inlined", 7), frame("work", 3), frame("main", 1)],
                         value: 30_000_000,
@@ -313,7 +311,6 @@ fn an_exported_profile_round_trips_through_the_otlp_transform() {
                         value: 20_000_000,
                         attributes: thread("worker-2"),
                     },
-                    // Zero samples carry nothing and are not sent.
                     ExportSample {
                         frames: vec![frame("main", 1)],
                         value: 0,
@@ -338,7 +335,7 @@ fn an_exported_profile_round_trips_through_the_otlp_transform() {
     let bytes = encode_profiles_request(&request);
     let decoded = ExportProfilesServiceRequest::decode(bytes.as_slice()).unwrap();
     let dictionary = decoded.dictionary.as_ref().unwrap();
-    // The two `main` frames at line 1 share one location.
+
     assert_eq!(dictionary.location_table.len(), 1 + 5);
 
     let batch = transform_otlp_profiles(&bytes).unwrap();

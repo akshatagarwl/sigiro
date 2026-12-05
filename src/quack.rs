@@ -132,11 +132,15 @@ impl VScalar for QuackAuthorizeScalar {
         output: &mut dyn WritableVector,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let len = input.len();
-        // Param 0 is `connection_id` (ignored); param 1 is `query`.
+
         let query_col = input.flat_vector(1);
+        // SAFETY: column 1 is the VARCHAR `query` parameter, so it holds `len`
+        // duckdb_string_t values for this chunk of `len` rows.
         let query_ptrs = unsafe { query_col.as_slice_with_len::<duckdb_string_t>(len) };
 
         let mut output_vec = output.flat_vector();
+        // SAFETY: the function returns BOOLEAN, so the output vector holds bools,
+        // one for each of the chunk's rows.
         let out_slice = unsafe { output_vec.as_mut_slice::<bool>() };
         for (i, ptr) in query_ptrs.iter().enumerate().take(len) {
             out_slice[i] = if query_col.row_is_null(i as u64) {
@@ -216,11 +220,6 @@ pub(crate) fn install_authorization_gate(conn: &Connection) -> Result<()> {
     self_test_authorization_gate(conn)
         .context("quack authorization gate self-test failed immediately after registration")?;
 
-    // Quack's authorization callback runs in a fresh, transient server-side
-    // connection per call (per quack's own docs) — NOT the connection this
-    // gate is installed from. A Rust-registered scalar UDF resolves there by
-    // its UNQUALIFIED name; `memory.main.<name>` does NOT resolve for a UDF
-    // (only for a macro), so qualifying it would break every check.
     conn.execute_batch(&format!(
         "SET GLOBAL quack_authorization_function = '{AUTH_FUNCTION_NAME}';"
     ))
