@@ -21,6 +21,8 @@ rust-version = "1.89"
 license = "FSL-1.1-ALv2"
 
 [workspace.lints.clippy]
+# The one plain comment allowed (ast-grep/rules/no-plain-comments-rust.yml).
+undocumented_unsafe_blocks = "deny"
 # Disallowed patterns (configured in clippy.toml)
 disallowed_methods = "deny"
 disallowed_macros = "deny"

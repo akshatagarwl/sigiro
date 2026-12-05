@@ -5,6 +5,7 @@
 {
   lib,
   writeShellApplication,
+  ast-grep,
   git,
   gitleaks,
   nixfmt,
@@ -13,6 +14,7 @@
 writeShellApplication {
   name = "pre-commit";
   runtimeInputs = [
+    ast-grep
     git
     gitleaks
     nixfmt
@@ -34,6 +36,14 @@ writeShellApplication {
       }
     fi
 
+    mapfile -d "" code < <(staged '*.rs' '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs')
+    if [ "''${#code[@]}" -gt 0 ]; then
+      ast-grep scan --error -- "''${code[@]}" || {
+        echo "pre-commit: plain comments are not allowed (sgconfig.yml)" >&2
+        status=1
+      }
+    fi
+
     mapfile -d "" nixFiles < <(staged '*.nix')
     if [ "''${#nixFiles[@]}" -gt 0 ]; then
       nixfmt --check -- "''${nixFiles[@]}" || {
@@ -49,6 +59,6 @@ writeShellApplication {
 
     exit "$status"
   '';
-  meta.description = "sigiro's pre-commit checks: rustfmt, nixfmt and gitleaks on staged files";
+  meta.description = "sigiro's pre-commit checks: rustfmt, ast-grep, nixfmt and gitleaks on staged files";
   meta.platforms = lib.platforms.all;
 }

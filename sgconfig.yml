@@ -1,0 +1,6 @@
+# ast-grep: structural lint rules (ast-grep/rules), checked by the
+# `ast-grep` flake check (nix/ast-grep-check.nix): `ast-grep test` against
+# ast-grep/rule-tests, then `ast-grep scan --error`.
+ruleDirs: [ast-grep/rules]
+testConfigs:
+  - testDir: ast-grep/rule-tests
