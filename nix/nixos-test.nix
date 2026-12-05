@@ -44,7 +44,9 @@ testers.runNixOSTest {
 
     with subtest("client commands follow a non-default port"):
         exposed.succeed("bash -lc 'test \"$SIGIRO_ENDPOINT\" = http://127.0.0.1:19999'")
-        exposed.succeed("bash -lc 'sigiro status' | grep -q '127.0.0.1:19999'")
+        # Read the whole output: `grep -q` closes the pipe on the first match,
+        # and sigiro then panics writing the rest (exit 101) under pipefail.
+        assert "127.0.0.1:19999" in exposed.succeed("bash -lc 'sigiro status'")
 
     with subtest("the default bind stays on loopback"):
         server.succeed("ss -ltnH | grep -q '127.0.0.1:9999'")
