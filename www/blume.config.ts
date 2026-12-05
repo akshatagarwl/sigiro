@@ -81,8 +81,7 @@ const sigiro = ({ binary }: { binary: boolean }): AstroIntegration => ({
           },
         },
       });
-      // The binary's copy is static and offline: no R2 download route and no
-      // WebMCP client, which signs in against sigiro.com.
+
       if (binary) return;
       injectRoute({
         pattern: "/dl/[...key]",
@@ -264,25 +263,6 @@ export default defineConfig({
    * that took.
    */
   redirects: [
-    /* GROUP 1 — the API reference's old per-operation URLs.
-     *
-     * Closed set, and enumerated because it has to be: these came from two
-     * generations of `fumadocs-openapi`, both deleted, so nothing can add a
-     * twelfth *of this kind*. Recovered with `git log --all --name-only --
-     * 'www/content/docs/api/**' 'www/src/app/docs/api/**'`.
-     *
-     * "Nothing can add an eleventh" was the original claim and it still holds for
-     * this group. It was never a claim about the array — group 2 is a different
-     * set from a different cause, so it is listed separately rather than appended
-     * here, which would have made this paragraph false.
-     *
-     * The `/admin/*` operations are absent deliberately. They are filtered
-     * out of the public `/openapi.json`, so there is no page to send anyone to,
-     * and a redirect would be the one place still advertising that they exist.
-     *
-     * The section root moved from `/api` to `/reference` — see `openapi.route`.
-     * That first rule carries every inbound link to `/docs/api`, including the one
-     * in the footer of every page this site has served. */
     { from: "/api", to: "/reference", status: 302 },
     { from: "/api/get-trace", to: "/reference", status: 302 },
     { from: "/api/list-services", to: "/reference", status: 302 },
@@ -291,21 +271,6 @@ export default defineConfig({
     { from: "/api/v1/services/get", to: "/reference", status: 302 },
     { from: "/api/v1/traces/trace_id/get", to: "/reference", status: 302 },
 
-    /* GROUP 2 — the three flat guide URLs, retired when the docs were sorted into
-     * Diátaxis sections (tutorial / how-to / reference / explanation).
-     *
-     * The pages did not change identity, only mode: the quickstart is the tutorial
-     * and the other two are how-to guides, so each old URL has exactly one new
-     * home and the mapping is 1:1. Slugs are deliberately unchanged, so this list
-     * is a directory rewrite and nothing else.
-     *
-     * `.md` and `.mdx` are listed as well because they are real served URLs, not
-     * an implementation detail. Blume writes a raw-Markdown variant beside every
-     * page, `_headers` gives `/docs/*.md` a `text/markdown` content type, and each
-     * page advertises its own variant in a `Link: rel="alternate"` header. An
-     * agent that kept `/docs/quickstart.md` is exactly the reader this product is
-     * for, so the extensionless form alone would have covered browsers and missed
-     * them. */
     { from: "/quickstart", to: "/tutorials/quickstart", status: 302 },
     { from: "/quickstart.md", to: "/tutorials/quickstart.md", status: 302 },
     { from: "/quickstart.mdx", to: "/tutorials/quickstart.mdx", status: 302 },
@@ -409,21 +374,19 @@ export default defineConfig({
     defaultLocale: "en",
     locales: [
       { code: "en", label: "English" },
-      /* Simplified, mainland conventions. Technical register — this reader is
-         installing a binary, not reading marketing. */
+
       {
         code: "zh",
         label: "简体中文",
         style: "Simplified Chinese, mainland technical register",
       },
-      /* です/ます rather than plain form: the standard register for Japanese
-         software documentation. */
+
       {
         code: "ja",
         label: "日本語",
         style: "Polite です/ます form, technical documentation register",
       },
-      /* 합니다 style, the formal-polite register Korean technical docs use. */
+
       {
         code: "ko",
         label: "한국어",
@@ -490,11 +453,7 @@ export default defineConfig({
     ? { base: "/docs", site: "https://sigiro.com" }
     : cloudflare({
         site: "https://sigiro.com",
-        // Named rather than left to auto-detection, which keys off CI environment
-        // variables and would pick nothing on a laptop — the dev server warned that
-        // there was no adapter and a build would fail.
-        //
-        // `server` and not `static` because the MCP route below is request-time.
+
         output: "server",
 
         /**

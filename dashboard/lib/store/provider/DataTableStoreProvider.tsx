@@ -45,7 +45,7 @@ export function DataTableStoreProvider<T extends Record<string, unknown>>({
     [adapter],
   );
 
-  // Cleanup on unmount
+  
   useEffect(() => {
     return () => {
       adapter.destroy();

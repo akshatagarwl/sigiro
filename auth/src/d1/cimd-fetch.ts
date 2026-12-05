@@ -46,7 +46,7 @@ const isBlockedHost = (hostname: string): boolean => {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (BLOCKED_HOSTNAMES.has(host)) return true;
   if (host.endsWith(".localhost") || host.endsWith(".internal")) return true;
-  // IPv4 literals in private / loopback / link-local / CGNAT ranges.
+
   if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host))
     return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
@@ -56,7 +56,7 @@ const isBlockedHost = (hostname: string): boolean => {
   )
     return true;
   if (/^0\./.test(host)) return true;
-  // IPv6 loopback, link-local, and unique-local.
+
   if (host === "::1" || host === "::") return true;
   if (
     host.startsWith("fe80:") ||
@@ -94,16 +94,6 @@ export const fetchClientMetadataResource: ClientMetadataResourceFetch = async (
   init
 ) => {
   try {
-    // A Worker cannot fetch a hostname served by another Worker on the same
-    // zone over the public internet: Cloudflare refuses the loopback with
-    // `403 error code: 1014` ("CNAME Cross-User Banned"). The CLI's client_id
-    // is our own first-party document, so the request never needs to leave the
-    // isolate. Serve it from the shared module instead — this is both the fix
-    // and strictly less work than a public round-trip.
-    //
-    // Deliberately an exact match on the first-party client_ids. Any
-    // other URL, including another path on the same origin, still goes through
-    // the full validated network path below.
     const firstParty = FIRST_PARTY_DOCUMENTS.get(String(url));
     if (firstParty) {
       return new Response(firstParty, {
@@ -113,12 +103,6 @@ export const fetchClientMetadataResource: ClientMetadataResourceFetch = async (
     }
     return await fetchClientMetadata(url, init);
   } catch (error) {
-    // `@better-auth/cimd` catches everything this throws and reports one
-    // generic `invalid_client` / "Failed to fetch metadata document (network
-    // error or redirect blocked)". That collapses a rejected fetch option, a
-    // refused redirect, a blocked host and a genuine outage into the same
-    // opaque string, which is why a 304 handled in the wrong order took four
-    // attempts to find. Log the real cause before it is swallowed.
     console.error("cimd: client metadata fetch failed", {
       url: String(url),
       error:
@@ -146,15 +130,9 @@ const fetchClientMetadata: ClientMetadataResourceFetch = async (url, init) => {
     redirect: "manual",
     signal: init?.signal ?? AbortSignal.timeout(10_000),
   });
-  // 304 MUST be checked before the redirect range. It is a conditional
-  // response, not a redirect: the caller sends `If-None-Match` from its cache
-  // entry and joins the 304 back onto it. Checking `>= 300` first swallowed
-  // every revalidation and reported it as a blocked redirect, which is the
-  // generic `invalid_client` the plugin surfaces.
+
   if (response.status === 304) return response;
-  // A real redirect (301/302/307/308), or an opaque one on runtimes that
-  // report `manual` that way, is refused: following it would fetch client
-  // metadata from an unchecked second destination.
+
   if (
     response.type === "opaqueredirect" ||
     (response.status >= 300 && response.status < 400)
@@ -164,9 +142,6 @@ const fetchClientMetadata: ClientMetadataResourceFetch = async (url, init) => {
     );
   }
   if (!response.ok) {
-    // Include a snippet of the body: a 403 from an edge/WAF layer names itself
-    // there, and without it the status alone is indistinguishable from an
-    // origin refusal.
     const detail = (await response.text().catch(() => ""))
       .slice(0, 200)
       .replace(/\s+/g, " ")
@@ -176,15 +151,6 @@ const fetchClientMetadata: ClientMetadataResourceFetch = async (url, init) => {
     );
   }
 
-  // Do NOT read the body here. The caller streams it itself with its own byte
-  // limit (`readBodyWithLimit`), and an earlier version of this function read
-  // the text and returned `new Response(body, { headers: response.headers })`.
-  // That copies `content-length` (and any `content-encoding`) from the
-  // compressed upstream response onto a body that has already been decoded, so
-  // the caller's reader disagreed with the declared length and threw — which
-  // the plugin reports as the same generic "failed to fetch" as a network
-  // error. Enforce the size limit from the declared length and hand back the
-  // untouched response.
   const declared = response.headers.get("content-length");
   if (declared !== null && Number.parseInt(declared, 10) > MAX_BYTES) {
     await response.body?.cancel();

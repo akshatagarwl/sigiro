@@ -95,7 +95,7 @@ try {
   } finally {
     rmSync(profiles, { recursive: true, force: true });
   }
-  // Only OTLP carries profiles; the old non-OTLP profile paths are gone.
+
   await expectStatus(
     await post("/ingest", otlpProfileBody("gone"), ingest, protobuf),
     404
@@ -208,7 +208,6 @@ try {
     "survives restart exactly once"
   );
 
-  // /health: tenant-scoped ingest lag and parked rows, behind a token.
   await expectStatus(await get("/health"), 401);
   await expectStatus(await get("/health", token("acme", "services:read")), 403);
   await waitFor(async () => {
@@ -230,8 +229,6 @@ try {
     "traces",
   ]);
 
-  // Past FLUSH_BYTES the write still answers 202 straight away; the flush
-  // runs from the alarm, never in the request path.
   fleet.deploy({
     FLUSH_SECONDS: "600",
     FLUSH_BYTES: "1",

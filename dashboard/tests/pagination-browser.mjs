@@ -8,8 +8,7 @@ const browser = await chromium.launch(
 );
 try {
   const page = await browser.newPage();
-  // Rows 49 and 50 share a timestamp across the page boundary: the second
-  // page must resume after (timestamp, key) of row 49, not skip row 50.
+
   const tsOf = (i) => 1794243364481000 - (i > 49 ? i - 1 : i) * 1000;
   const data = Array.from({ length: 60 }, (_, i) => ({
     timestamp: tsOf(i),
@@ -23,7 +22,7 @@ try {
     span_id: String(i),
   }));
   let requests = 0;
-  // The second page fails once, then succeeds on the inline retry.
+
   let pageFailures = 1;
   const cursors = [];
   await page.route("**/v1/query", async (route) => {
@@ -71,8 +70,7 @@ try {
   await page
     .getByRole("button", { name: "Load more events", exact: true })
     .click();
-  // A failed page is reported at the bottom, never as the table-level error,
-  // and the loaded rows stay.
+
   await page
     .getByRole("alert")
     .filter({ hasText: "Could not load more events" })

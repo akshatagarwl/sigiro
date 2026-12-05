@@ -1,13 +1,5 @@
 #!/usr/bin/env node
-// Opens the release PR: `pnpm run release:pr`.
-//
-// From origin/main it runs `pnpm run release:version` (changeset version, then
-// Cargo.toml/Cargo.lock sync), commits the result on release/v<version>, pushes
-// it and opens a PR with `gh`. A person or agent opens that PR, so CI runs on
-// it like any other. Merging it lets the ci.yml release job tag and release.
-//
-// `--dry-run` makes the commit, prints it, then deletes the branch: nothing is
-// pushed. Either way the checkout returns to the branch it started on.
+
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 
@@ -44,7 +36,6 @@ try {
   if (git("ls-remote", "--tags", "origin", tag))
     fail(`origin already has the tag ${tag}`);
 
-  // The new section: from its heading to the next version heading.
   const changelog = readFileSync("CHANGELOG.md", "utf8");
   const from = changelog.indexOf(`## ${version}\n`);
   const to = changelog.indexOf("\n## ", from + 1);

@@ -38,7 +38,7 @@ export function useDataTableStoreSync() {
 
   const columnFilters = table.state.columnFilters;
 
-  // Sync column filters
+  
   useEffect(() => {
     if (!context) return;
     if (isInitialMount.current) {
@@ -53,8 +53,8 @@ export function useDataTableStoreSync() {
         }
       }
 
-      // Seed table from BYOS on initial mount (handles URL hydration where
-      // useState(defaultColumnFilters) missed the URL-derived values)
+      
+      
       const byosState = context.adapter.getSnapshot().state as Record<
         string,
         unknown
@@ -92,8 +92,8 @@ export function useDataTableStoreSync() {
 
     const updates: Record<string, unknown> = { ...currentFilters };
 
-    // Only null out keys that we previously sent — never clear BYOS filters
-    // that were set externally (e.g. from URL) and not managed by this sync.
+    
+    
     for (const key of Object.keys(lastSentFiltersRef.current)) {
       if (!(key in currentFilters)) {
         updates[key] = null;
@@ -105,7 +105,7 @@ export function useDataTableStoreSync() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [columnFilters, context, filterFields, setFilters]);
 
-  // Sync sorting
+  
   useEffect(() => {
     if (!context) return;
     if (isInitialMount.current) return;
@@ -121,8 +121,8 @@ export function useDataTableStoreSync() {
     setFilters({ sort: newSort });
   }, [sorting, context, setFilters]);
 
-  // Sync row selection (single-select only — skip when multi-row selection is
-  // enabled because rowSelection is used for checkbox bulk actions, not sheet)
+  
+  
   useEffect(() => {
     if (!context) return;
     if (isInitialMount.current) return;

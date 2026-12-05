@@ -72,13 +72,7 @@ const sendEmail = async (
     throw new Error(
       "email delivery is unavailable without Cloudflare credentials"
     );
-  // Use the SDK rather than a hand-rolled fetch. The hand-rolled version posted
-  // to `/email/routing/send` with a SendGrid-shaped `personalizations` body;
-  // that route does not exist (400, code 7000 "No route for that URI"), so every
-  // verification code was silently dropped while the endpoint still returned
-  // `{"success":true}` to the caller. Email Sending is `/email/sending/send`
-  // with a flat `{from, to[], subject, text}` body, which is exactly what
-  // `client.emailSending.send` builds.
+
   await sendCloudflareEmail(
     new Cloudflare({ apiToken: token }),
     accountId,
@@ -95,8 +89,6 @@ const buildAuth = (env: Env) => {
   if (secret.length < 32)
     throw new Error("BETTER_AUTH_SECRET must be at least 32 characters");
 
-  // Load-bearing, carried over verbatim from the Node host: a test OTP
-  // reachable in production is a complete authentication bypass.
   if (environment === "production" && env.AUTH_TEST_OTP !== undefined) {
     throw new Error("AUTH_TEST_OTP must not be configured in production");
   }
@@ -109,8 +101,7 @@ const buildAuth = (env: Env) => {
     secret,
     resource: required(env, "SIGIRO_RESOURCE"),
     emailFrom: required(env, "EMAIL_FROM"),
-    // Passing `schema` arms better-auth's internal schema check, so a drifted
-    // table is a boot error rather than a runtime surprise.
+
     database: drizzleAdapter(db, {
       provider: "sqlite",
       schema,
@@ -217,7 +208,6 @@ const ensurePersonalOrganization = async (
   });
   let created = false;
   if (organizations.length === 0) {
-    // SubtleCrypto, not node:crypto createHash \u2014 the Node builtin is absent here.
     const digest = await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(session.user.id)
@@ -305,16 +295,11 @@ const dispatch = async (env: Env, request: Request): Promise<Response> => {
       });
     }
 
-    // Local-only schema bootstrap. D1 cannot be reached by better-auth's CLI,
-    // and celld's `d1 execute` targets remote buckets rather than the dev
-    // database, so applying the generated DDL through the binding itself is the
-    // only path that works locally. Gated on ENVIRONMENT=test so it can never
-    // be reachable in production.
     if (request.method === "POST" && url.pathname === "/__bootstrap-schema") {
       if (env.ENVIRONMENT !== "test")
         return new Response(null, { status: 404 });
       const sql = await request.text();
-      // D1Database.exec takes ONE statement per call.
+
       const statements = sql
         .split(";\n")
         .map((statement) => statement.trim())

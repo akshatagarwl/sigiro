@@ -19,10 +19,7 @@ const HELD_MS = 1500;
 function useCopyButton(onCopy: () => Promise<void>): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
-  // A ref, so the callback identity below stays stable while `code` changes.
-  // Updated in an effect, not during render: writing a ref while rendering made
-  // the React Compiler skip this whole component. A click always lands after
-  // the commit, so the ref is current by then.
+
   const latest = useRef(onCopy);
   useEffect(() => {
     latest.current = onCopy;
@@ -32,8 +29,7 @@ function useCopyButton(onCopy: () => Promise<void>): [boolean, () => void] {
 
   const click = useCallback(() => {
     if (timer.current) window.clearTimeout(timer.current);
-    // No `catch`: a rejected write must not raise the check, and this repo's
-    // rules say a failure is reported rather than swallowed.
+
     latest.current().then(() => {
       setCopied(true);
       timer.current = window.setTimeout(() => setCopied(false), HELD_MS);

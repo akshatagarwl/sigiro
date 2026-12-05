@@ -1,4 +1,3 @@
-// Adapted from Laminar, Apache-2.0. See public/licenses/laminar-Apache-2.0.txt.
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 export const MIN_ZOOM = 1;

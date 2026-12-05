@@ -104,8 +104,7 @@ export function sqlTransport<TRow extends { timestamp: Date }>(
     const cursor = (search.cursor as Date | null | undefined) ?? to;
     const after = decodeKeyset(search.after);
     const newer = search.direction === "prev";
-    // The first page starts strictly before the anchor time; later pages
-    // resume after the last (timestamp, key) pair they returned.
+
     const bound = after
       ? `(timestamp ${newer ? ">" : "<"} ${tsMicros(after.micros)} OR (timestamp = ${tsMicros(after.micros)} AND ${source.key} ${newer ? ">" : "<"} ${sqlString(after.key)}))`
       : `timestamp ${newer ? ">" : "<"} ${ts(cursor)}`;
@@ -194,7 +193,6 @@ export function sqlTransport<TRow extends { timestamp: Date }>(
     const data = rows.map(source.toRow);
     const keyset = (row: Row) =>
       encodeKeyset({
-        // `/v1/query` sends TIMESTAMP columns as epoch microseconds.
         micros: num(row.timestamp),
         key: String(row.sigiro_cursor_key ?? ""),
       });

@@ -102,8 +102,6 @@ export function ControlsProvider({ children }: { children: React.ReactNode }) {
 
   React.useEffect(refresh, [range, timeStart, timeEnd, refresh]);
 
-  // Honor existing profile links and table chart selections as well as the
-  // header's new relative/absolute endpoints; every page sees the same window.
   const legacyDates = timestamp?.match(/^(\d+)(?:-(\d+))?$/);
   const invalidLegacyTimestamp = timestamp !== null && !legacyDates;
   const legacyStart =
@@ -154,8 +152,7 @@ export function ControlsProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo<Controls>(
     () => ({
       range,
-      // A deliberate relative-range choice replaces view-local time overrides
-      // in one URL transaction; changing range must change the actual SQL window.
+
       setRange: (next) =>
         void setTime({
           range: next,
@@ -245,8 +242,7 @@ export function useSql(name: string, sql: (window: Window) => string) {
     queryKey: [name, text, scope, tick],
     queryFn: ({ signal }) => query(text, signal),
     enabled: windowError === null,
-    // Refresh can retain the last snapshot with an Updating state. A different
-    // service or range must not inherit data labeled with the new scope.
+
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[2] === scope ? previous : undefined,
     retry: false,

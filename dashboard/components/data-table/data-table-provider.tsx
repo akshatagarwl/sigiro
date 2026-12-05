@@ -15,8 +15,8 @@ import type {
 import { createContext, useContext, useMemo } from "react";
 import { DataTableStoreSync } from "./data-table-store-sync";
 
-// REMINDER: read about how to move controlled state out of the useTable hook
-// https://github.com/TanStack/table/discussions/4005#discussioncomment-7303569
+
+
 
 interface DataTableStateContextType {
   columnFilters: ColumnFiltersState;
@@ -43,9 +43,9 @@ interface DataTableBaseContextType<
   TData extends RowData = RowData,
   TValue = unknown,
 > {
-  // `ReactTable`, not the core `Table`: `table.state` (v9's replacement for
-  // `getState()`), `table.Subscribe` and `table.FlexRender` are added by
-  // `useTable` and consumers of this context read them.
+  
+  
+  
   table: ReactTable<DataTableFeatures, TData>;
   filterFields: DataTableFilterField<TData>[];
   columns: ColumnDef<DataTableFeatures, TData, TValue>[];
@@ -116,10 +116,10 @@ export function DataTableProvider<TData extends RowData, TValue>({
   );
 
   return (
-    // `TData` is invariant in v9, so a concrete `DataTableContextType<TData>`
-    // is not assignable to the erased `<any, any>` the context is declared
-    // with — even though `any` is involved. React contexts cannot be generic,
-    // so the erasure happens here and `useDataTable` casts it back.
+    
+    
+    
+    
     <DataTableContext.Provider value={value as DataTableContextType<any, any>}>
       <ControlsProvider
         defaultOpen={controlsDefaultOpen}

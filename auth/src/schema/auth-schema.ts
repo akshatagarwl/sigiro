@@ -68,13 +68,6 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-// --------------------------------------------------------------------------
-// Core — better-auth core tables (betterAuth() itself)
-// `session.activeOrganizationId` is contributed by the organization plugin;
-// `verification` is reused verbatim by emailOTP({ storeOTP: 'hashed' }), which
-// adds no table of its own.
-// --------------------------------------------------------------------------
-
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -162,10 +155,6 @@ export const verification = sqliteTable(
   (table) => [index("verification_identifier_idx").on(table.identifier)]
 );
 
-// --------------------------------------------------------------------------
-// organization({ organizationLimit: 1 })
-// --------------------------------------------------------------------------
-
 export const organization = sqliteTable(
   "organization",
   {
@@ -222,10 +211,6 @@ export const invitation = sqliteTable(
   ]
 );
 
-// --------------------------------------------------------------------------
-// jwt({ jwks: { keyPairConfig: { alg: 'EdDSA', crv: 'Ed25519' } } })
-// --------------------------------------------------------------------------
-
 export const jwks = sqliteTable("jwks", {
   id: text("id").primaryKey(),
   publicKey: text("publicKey").notNull(),
@@ -235,10 +220,6 @@ export const jwks = sqliteTable("jwks", {
   alg: text("alg"),
   crv: text("crv"),
 });
-
-// --------------------------------------------------------------------------
-// passkey()
-// --------------------------------------------------------------------------
 
 export const passkey = sqliteTable(
   "passkey",
@@ -262,10 +243,6 @@ export const passkey = sqliteTable(
     index("passkey_credentialID_idx").on(table.credentialID),
   ]
 );
-
-// --------------------------------------------------------------------------
-// agentAuth({ modes: ['delegated'], ... })
-// --------------------------------------------------------------------------
 
 export const agentHost = sqliteTable(
   "agentHost",
@@ -387,10 +364,6 @@ export const approvalRequest = sqliteTable(
     index("approvalRequest_status_idx").on(table.status),
   ]
 );
-
-// --------------------------------------------------------------------------
-// mcp({ ... }) — via @better-auth/oauth-provider
-// --------------------------------------------------------------------------
 
 export const oauthClient = sqliteTable(
   "oauthClient",
@@ -586,10 +559,6 @@ export const oauthClientAssertion = sqliteTable("oauthClientAssertion", {
   id: text("id").primaryKey(),
   expiresAt: integer("expiresAt", { mode: "timestamp_ms" }).notNull(),
 });
-
-// --------------------------------------------------------------------------
-// oauthDeviceAuthorization({ verificationUri })
-// --------------------------------------------------------------------------
 
 export const deviceCode = sqliteTable(
   "deviceCode",

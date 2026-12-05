@@ -374,17 +374,17 @@ export interface ColBuilder<T, F extends FilterType = FilterType> {
 
 export type TableSchemaDefinition = Record<string, ColBuilder<unknown, any>>;
 
-// Infer the data row type from a table schema definition
+
 export type InferTableType<T extends TableSchemaDefinition> = {
   [K in keyof T]: T[K] extends ColBuilder<infer U, any> ? U : never;
 };
 
-// ── Serializable descriptors (function-free) ────────────────────────────────
-//
-// `ColumnDescriptor` is TOTAL: no serializable property of a column may live
-// outside it. `ColRenderers` holds everything that cannot survive JSON. The two
-// are disjoint — they share no property name — and that disjointness is
-// asserted at compile time in `descriptor-laws.test-d.ts`.
+
+
+
+
+
+
 
 /** A JSON value. Used for `Provenance.args`. */
 export type JsonValue =

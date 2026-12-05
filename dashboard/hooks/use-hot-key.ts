@@ -5,7 +5,7 @@ export function useHotKey(
   key: string,
   options?: { shift?: boolean },
 ): void {
-  // Use ref to always have the latest callback without re-registering the listener
+  
   const callbackRef = useRef(callback);
   // eslint-disable-next-line react-hooks/refs
   callbackRef.current = callback;
@@ -18,7 +18,7 @@ export function useHotKey(
         (e.metaKey || e.ctrlKey) &&
         shiftMatch
       ) {
-        // e.preventDefault();
+        
         callbackRef.current();
       }
     }

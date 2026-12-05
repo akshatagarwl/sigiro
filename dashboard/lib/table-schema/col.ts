@@ -20,7 +20,7 @@ import type {
   TableSchemaDefinition,
 } from "./types";
 
-// ── Per-kind defaults — the ONE definition ──────────────────────────────────
+
 
 /**
  * The default cell display for a column kind.
@@ -109,7 +109,7 @@ export function fromPresetDescriptor(
   };
 }
 
-// ── The builder ─────────────────────────────────────────────────────────────
+
 
 /**
  * Build a `ColBuilder` over an explicit descriptor + renderers pair.
@@ -121,9 +121,9 @@ export function createColBuilder<T, F extends FilterType = FilterType>(
   descriptor: ColumnDescriptor,
   renderers: ColRenderers = {},
 ): ColBuilder<T, F> {
-  // The implementation uses loose parameter types to satisfy all overload
-  // signatures at once. TypeScript enforces the constraints at call sites
-  // via the ColBuilder<T, F> interface overloads, not here.
+  
+  
+  
   const next = <U, G extends FilterType>(
     patch: Partial<ColumnDescriptor>,
     rendererPatch?: ColRenderers,
@@ -158,9 +158,9 @@ export function createColBuilder<T, F extends FilterType = FilterType>(
     },
 
     display(type: string, options?: Record<string, unknown>): ColBuilder<T, F> {
-      // "custom" is not a descriptor state — the closure goes to the renderers
-      // half and the descriptor keeps whatever serializable display it had, so
-      // it is already the correct fallback for the sheet and for toJSON().
+      
+      
+      
       if (type === "custom") {
         const { cell, colorMap } = options as {
           cell: ColRenderers["cell"];
@@ -211,8 +211,8 @@ export function createColBuilder<T, F extends FilterType = FilterType>(
         type: filterType,
         defaultOpen: existing?.defaultOpen ?? false,
         commandDisabled: existing?.commandDisabled ?? false,
-        // Preserve auto-derived options when the filter type stays the same
-        // and no explicit options are provided by the caller.
+        
+        
         ...(sameType && existing?.options ? { options: existing.options } : {}),
         ...compact(rest),
         ...(rawOptions ? { options: toOptionDescriptors(rawOptions) } : {}),
@@ -231,7 +231,7 @@ export function createColBuilder<T, F extends FilterType = FilterType>(
     notFilterable(): ColBuilder<T, never> {
       return createColBuilder<T, never>(
         { ...descriptor, filter: null },
-        // The filter component is meaningless without a filter.
+        
         withoutRenderers("filterComponent"),
       );
     },
@@ -323,7 +323,7 @@ export function withProvenance<T, F extends FilterType>(
   );
 }
 
-// ── The public read model ───────────────────────────────────────────────────
+
 
 /**
  * Read a column's complete state — both halves — through one public accessor.
@@ -331,8 +331,8 @@ export function withProvenance<T, F extends FilterType>(
  * Prefer this over reaching into `_descriptor` / `_renderers`, which are
  * `@internal` and may change shape.
  */
-// `any` on the filter-type parameter: callers hold builders of every filter
-// type at once, and the read model does not depend on which one it is.
+
+
 export function resolveColumn(
   builder: ColBuilder<unknown, any>,
 ): ResolvedColumn {
@@ -349,7 +349,7 @@ export function resolveColumns(
   }));
 }
 
-// ── Factories ───────────────────────────────────────────────────────────────
+
 
 /** The descriptor every `col.*` factory starts from, before kind-specific bits. */
 function base(kind: ColKind): ColumnDescriptorCommon {

@@ -223,16 +223,10 @@ export const KO: LandingCopy = {
       body: "트레이스, 로그, 메트릭, 프로파일은 쿼리 하나로 조인할 수 있는 테이블입니다.",
     },
     {
-      /* 명령어 하나 ("one command"), not 컨테이너 하나 ("one container"): the
-         binary is the lead install path now that `/install` works. */
       title: "5분이면 설치가 끝납니다",
       body: "명령어 하나와 환경 변수 두 개면 됩니다. 코드는 바꾸지 않습니다.",
     },
     {
-      /* The site sells the self-hosted product. Hosted is a hand-built beta, so
-         it gets a conversation rather than a price: quoting a monthly figure
-         invited a reader to sign up for something with no signup. Keep the
-         second sentence an invitation to talk — no number, no 가입, no 무료 체험. */
       title: "직접 설치하면 무료입니다",
       body: "호스트 수, 사용자 수, 데이터 양에 따른 요금이 없습니다. 호스팅 베타의 가격은 아직 공개하지 않았습니다. 문의해 주십시오.",
     },
@@ -294,34 +288,25 @@ export const KO: LandingCopy = {
    *    would invite the assistant to fill in one from training data.
    */
   askAi: [
-    // Coding agent in a loop — the primary use case in product-marketing.md.
     "제 코딩 에이전트는 프로덕션을 볼 수 없어서 짐작으로 패치를 작성합니다. sigiro가 그 루프를 닫아 줄 수 있습니까?",
     "저는 에이전트가 장애를 탐지하고, 패치하고, 수정이 효과가 있었는지 확인하기를 원합니다. sigiro는 그 루프의 어디에 들어갑니까?",
     "제 에이전트는 sigiro에 어떻게 쿼리하고, 무엇을 돌려받습니까?",
 
-    // Language and stack entry points — the "I have an X app" shape.
     "계측이 전혀 없는 Go 서비스가 있습니다. sigiro로 디버깅하려면 무엇을 해야 합니까?",
     "이미 OpenTelemetry를 다른 곳으로 보내고 있는 Node 앱이 있습니다. 이것을 sigiro로 돌리면 무엇이 달라집니까?",
     "서버 한 대에서 서비스를 몇 개 운영합니다. sigiro는 과한 편입니까, 아니면 적당한 편입니까?",
 
-    // LLM app debugging — a named use case.
     "제 LLM 앱이 멈추는데 어떤 모델 호출 때문인지 알 수 없습니다. sigiro가 그것을 보여 줍니까?",
 
-    // 3am incident with an agent on call.
     "새벽 3시에 프로덕션이 망가졌는데 깨어 있는 사람이 없었습니다. sigiro라면 예약 실행된 에이전트에게 무엇을 알려 주었겠습니까?",
 
-    // Solo founder persona: price and setup time.
     "저는 혼자 개발하고 배포해서 사용자 수 기준 옵저버빌리티 요금을 감당할 근거가 없습니다. sigiro는 저에게 비용이 얼마나 듭니까?",
     "sigiro를 설정하는 데 얼마나 걸리고, 그 뒤에는 무엇을 유지 관리해야 합니까?",
 
-    // Privacy-conscious persona: data ownership.
     "고객 텔레메트리가 제 인프라 밖으로 나가지 않기를 바랍니다. sigiro는 그것을 어디에 저장합니까?",
 
-    // Small platform team: dashboard rot.
     "아무도 보지 않는 대시보드에 매주 몇 시간씩 씁니다. sigiro는 무엇을 대체합니까?",
 
-    // The honest one. A reader who asks this and gets a straight answer trusts
-    // the rest.
     "sigiro가 맞지 않는 경우는 언제이고, 아직 하지 못하는 일은 무엇입니까?",
   ],
 } as const;

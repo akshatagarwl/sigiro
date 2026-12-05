@@ -80,16 +80,16 @@ export function createNuqsSearchParams<
 ): NuqsSearchParamsResult<TSchema, TExtra> {
   const { extraParsers = {} as TExtra } = options;
 
-  // Generate parsers from schema
+  
   const schemaParsers = schemaToNuqsParsers(schema);
 
-  // Combine with extra parsers
+  
   const searchParamsParser = {
     ...schemaParsers,
     ...extraParsers,
   } as SchemaToNuqsParsers<TSchema> & TExtra;
 
-  // Create cache and serializer
+  
   const searchParamsCache = createSearchParamsCache(searchParamsParser);
   const searchParamsSerializer = createSerializer(searchParamsParser);
 
@@ -100,7 +100,7 @@ export function createNuqsSearchParams<
   };
 }
 
-// Re-export commonly used nuqs parsers for convenience
+
 export {
   parseAsArrayOf,
   parseAsBoolean,
@@ -113,5 +113,5 @@ export {
   type inferParserType,
 } from "nuqs/server";
 
-// Re-export schema parser utilities
+
 export { schemaToNuqsParsers, createSchemaSerializer } from "./parser-bridge";

@@ -115,8 +115,7 @@ export const d1SecondaryStorage = (db: D1Database): SecondaryStorage => ({
       .first<{ value: string }>();
 
     const value = Number(row?.value);
-    // Fail loudly. A silent 0 here reads as "under the limit" to the rate
-    // limiter and as a usable counter to every other caller.
+
     if (!Number.isSafeInteger(value)) {
       throw new Error(
         `secondary-storage increment returned no usable value for ${key}`

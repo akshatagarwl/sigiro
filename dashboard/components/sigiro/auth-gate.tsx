@@ -84,8 +84,6 @@ const autoSignIn = async (): Promise<boolean> => {
   try {
     await auth.beginAuthorization();
   } catch (error) {
-    // beginAuthorization always throws once it has navigated away; anything
-    // else (the client document failed to load) falls back to the card.
     if (String(error).includes("sign-in flow has started")) return true;
   }
   return false;
@@ -102,7 +100,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     try {
       await auth.beginAuthorization();
     } catch (error) {
-      // Navigation deliberately rejects; only real failures belong in the UI.
       if (String(error).includes("sign-in flow has started")) return;
       setPhase({
         kind: "signed-out",
@@ -126,7 +123,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         return;
       }
       if (config.mode === "open") {
-        // Local operation never contacts the hosted identity service.
         auth.forget();
         setPhase({ kind: "signed-in", workspace: "Local Sigiro", local: true });
         return;
@@ -156,8 +152,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         return;
       }
       const tid = tenantOf(token);
-      // The id itself (YEx3T2PJ…) means nothing to a reader, so only a
-      // resolved name is ever shown.
+
       setPhase({ kind: "signed-in" });
       if (tid) {
         const name = await nameOf(tid);

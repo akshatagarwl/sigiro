@@ -29,7 +29,6 @@ const expectOk = async (response: Response, label: string) => {
   return response;
 };
 
-// 1. sign in
 const email = `agent-e2e-${Date.now()}@sigiro.local`;
 await expectOk(
   await request("/email-otp/send-verification-otp", { email, type: "sign-in" }),
@@ -44,7 +43,6 @@ await expectOk(
   "sign-in"
 );
 
-// 2. personal org (the tenant the agent must bind to)
 const org = (await (
   await expectOk(
     await fetch(`${BASE}/api/auth/onboarding/ensure-personal-organization`, {
@@ -56,7 +54,6 @@ const org = (await (
 ).json()) as { organization: { id: string } };
 console.log("tenant:", org.organization.id);
 
-// 3. enroll a host, connect an agent, mint an agent+jwt
 const hostEnrollment = (await (
   await expectOk(
     await request("/host/create", {
@@ -93,7 +90,6 @@ const agentToken = await agentClient.signJwt({
   audience: BASE,
 });
 
-// 4. THE path src/auth.rs uses for typ=agent+jwt
 const session = await fetch(`${BASE}/api/auth/sigiro/agent/session`, {
   headers: { authorization: `Bearer ${agentToken.token}` },
 });
@@ -115,7 +111,6 @@ if (
 }
 console.log("PASS: active + tenant bound + capability granted");
 
-// 5. REPLAY — the security property. Same token, second presentation.
 const replay = await fetch(
   `${SECONDARY ?? BASE}/api/auth/sigiro/agent/session`,
   {
@@ -133,7 +128,6 @@ if (replay.status !== 401)
   );
 console.log("PASS: replay rejected 401");
 
-// 6. revocation
 await agentClient.rotateAgentKey(connection.agentId);
 const revokedToken = await agentClient.signJwt({
   agentId: connection.agentId,

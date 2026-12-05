@@ -33,7 +33,6 @@ export default function SqlPage() {
   React.useEffect(() => () => request.current?.abort(), []);
 
   const run = async (submitted = sql) => {
-    // The ref guards synchronous repeated keyboard submits, before React commits.
     if (request.current || !submitted.trim()) return;
     const controller = new AbortController();
     request.current = controller;

@@ -33,13 +33,13 @@ export function createTextParser<T extends SchemaDefinition>(
     keyValueDelimiter = ":",
   } = options;
 
-  // Build reverse alias map
+  
   const reverseAliases: Record<string, string> = {};
   for (const [alias, field] of Object.entries(aliases)) {
     reverseAliases[field] = alias;
   }
 
-  // Resolve alias to field name
+  
   const resolveAlias = (key: string): string => {
     return aliases[key] || key;
   };
@@ -52,7 +52,7 @@ export function createTextParser<T extends SchemaDefinition>(
         return result as Partial<InferSchemaType<T>>;
       }
 
-      // Split by field delimiter, but handle quoted values
+      
       const parts = input
         .trim()
         .split(new RegExp(`\\s*${escapeRegex(fieldDelimiter)}\\s*`));
@@ -81,7 +81,7 @@ export function createTextParser<T extends SchemaDefinition>(
             result[fieldKey] = parsed;
           }
         } catch {
-          // Skip invalid values
+          
         }
       }
 
@@ -104,7 +104,7 @@ export function createTextParser<T extends SchemaDefinition>(
             parts.push(`${key}${keyValueDelimiter}${serialized}`);
           }
         } catch {
-          // Skip invalid values
+          
         }
       }
 
@@ -112,16 +112,16 @@ export function createTextParser<T extends SchemaDefinition>(
     },
 
     getWordAtCaret(input: string, caretPosition: number) {
-      // Find word boundaries
+      
       let start = caretPosition;
       let end = caretPosition;
 
-      // Move start backwards to find word start
+      
       while (start > 0 && input[start - 1] !== fieldDelimiter) {
         start--;
       }
 
-      // Move end forwards to find word end
+      
       while (end < input.length && input[end] !== fieldDelimiter) {
         end++;
       }
@@ -136,7 +136,7 @@ export function createTextParser<T extends SchemaDefinition>(
         field = resolveAlias(word.slice(0, colonIndex));
         value = word.slice(colonIndex + 1);
       } else {
-        // Could be a partial field name
+        
         field = null;
         value = null;
       }
@@ -167,7 +167,7 @@ export function createTextParser<T extends SchemaDefinition>(
     ) {
       const { word, field, value } = this.getWordAtCaret(input, caretPosition);
 
-      // If we have a field and are typing a value
+      
       if (field && value !== null) {
         const options = fieldOptions[field] || [];
         const filtered = options.filter((opt) =>
@@ -181,7 +181,7 @@ export function createTextParser<T extends SchemaDefinition>(
         };
       }
 
-      // Otherwise, suggest field names
+      
       const schemaKeys = Object.keys(schema);
       const aliasKeys = Object.keys(aliases);
       const allFields = [...schemaKeys, ...aliasKeys];

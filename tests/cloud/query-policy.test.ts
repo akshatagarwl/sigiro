@@ -1,9 +1,3 @@
-// The hosted Query worker, run in workerd by Miniflare, holds /v1/query to
-// the policy `sigiro serve` enforces. The allowed and refused queries are the
-// native tests' own (crates/segments/tests/{allowed,refused}-queries.json).
-//
-// Needs the built Workers: `pnpm run build:wasm` and `pnpm run build:query`
-// in cloud/.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -22,7 +16,7 @@ import {
 
 const root = join(import.meta.dirname, "../..");
 const cloud = join(root, "cloud");
-// miniflare is cloud/'s dependency (the version wrangler runs).
+
 const { Miniflare, convertV4MiniflareOptions } = (await import(
   pathToFileURL(createRequire(join(cloud, "package.json")).resolve("miniflare"))
     .href
@@ -64,7 +58,7 @@ before(async () => {
         {
           name: "query",
           modulesRoot: bundle,
-          // The bundle wrangler would upload: the script and its .wasm modules.
+
           modules: readdirSync(bundle)
             .filter((file) => file.endsWith(".js") || file.endsWith(".wasm"))
             .sort((a) => (a === "query.js" ? -1 : 1))
@@ -76,7 +70,6 @@ before(async () => {
           r2Buckets: ["SEGMENTS"],
         },
         {
-          // Calls the Query entrypoint as the API worker does, over RPC.
           name: "caller",
           modules: true,
           script: `export default {
@@ -107,7 +100,7 @@ async function run(sql: string): Promise<QueryOutcome> {
     sql,
     maxRows: 100,
     policy: query_policy("temp"),
-    // The API worker creates a view for each sigiro_* table the text names.
+
     views: Object.fromEntries(
       ["sigiro_logs", "sigiro_spans"]
         .filter((view) => sql.includes(view))
@@ -132,8 +125,6 @@ test("the Query worker runs what sigiro serve runs", async () => {
   }
 });
 
-// #242: the same instants and the same UTC output as sigiro serve's
-// every_connection_runs_in_utc_whatever_the_host_zone.
 test("the Query worker computes time as sigiro serve does", async () => {
   const outcome = await run(
     `SELECT date_trunc('hour', make_timestamptz(1796010057317000))::VARCHAR AS trunc_h,

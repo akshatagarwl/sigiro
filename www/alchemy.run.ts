@@ -23,13 +23,9 @@ export default Alchemy.Stack(
       (yield* Alchemy.Stack).stage
     ).pipe(Effect.orDie);
 
-    // The same secret the Node service used. A rotated BETTER_AUTH_SECRET is
-    // indistinguishable from a key re-mint and would invalidate every token.
     const authSecret = yield* Config.Redacted("BETTER_AUTH_SECRET");
     const emailToken = yield* Config.Redacted("CLOUDFLARE_EMAIL_API_TOKEN");
-    // Deployment-specific names come from the deploying environment, not the
-    // repository: the adopted origin tunnel's name, extra hostnames it serves
-    // (comma-separated, may be empty), and the optimizer operator's tenant.
+
     const originTunnelName = yield* Config.String("SIGIRO_ORIGIN_TUNNEL_NAME");
     const extraOriginHostnames = (yield* Config.String(
       "SIGIRO_EXTRA_ORIGIN_HOSTNAMES"
@@ -61,10 +57,7 @@ export default Alchemy.Stack(
         name: "sigiro.com",
       })
     );
-    // The auth service runs as a Worker on D1. The website reaches it through a
-    // service binding below, so there is no auth-origin DNS record, no tunnel,
-    // and no public hop: auth is no longer addressable from the internet except
-    // through sigiro.com/api/auth.
+
     const authDatabase = yield* productionResource(
       Cloudflare.D1.Database("AuthDatabase", {
         name: "sigiro-auth",
@@ -93,8 +86,7 @@ export default Alchemy.Stack(
         },
       })
     );
-    // The Hetzner host takes no inbound web traffic: cloudflared on the host
-    // dials out, and kamal-proxy serves plain HTTP on 127.0.0.1:80 behind it.
+
     const originTunnel = yield* productionResource(
       Cloudflare.Tunnel.Tunnel("OriginTunnel", {
         name: originTunnelName,
@@ -120,8 +112,6 @@ export default Alchemy.Stack(
         ttl: 1,
       })
     );
-    // DNS records for the extra origin hostnames live in their own zones and
-    // are managed outside this stack.
 
     const website = yield* productionResource(
       Cloudflare.Worker("Website", {
@@ -168,19 +158,13 @@ export default Alchemy.Stack(
         },
         env: {
           API_ORIGIN_URL: "https://api-origin.sigiro.com",
-          // A service binding, not a URL: the request goes worker-to-worker
-          // without leaving Cloudflare, so auth has no public origin to attack
-          // and no tunnel to keep alive.
+
           AUTH: authWorker,
           DOWNLOADS: downloads,
         },
       })
     );
-    // sigiro.com/dashboard: its own app (../dashboard, a Next static export)
-    // on an assets-only Worker. No Worker code runs; the route below sends
-    // /dashboard* here instead of to the website, and the export is laid out
-    // under dist/dashboard so asset paths match the URL. Same origin, so the
-    // app reaches /api/auth and /v1/query on the website Worker with no CORS.
+
     const dashboard = yield* productionResource(
       Cloudflare.Website.StaticSite("Dashboard", {
         name: "sigiro-dashboard",

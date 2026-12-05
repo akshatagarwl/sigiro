@@ -1,4 +1,3 @@
-// Blume creates this module before Alchemy bundles the deployment entrypoint.
 import website from "../dist/server/blume-worker.mjs";
 import {
   BROWSER_CLIENT_METADATA_PATH,
@@ -110,10 +109,7 @@ export default {
     }
 
     const pathname = url.pathname;
-    // Sign-up and sign-in are one card: a one-time code creates the account the
-    // first time an address uses it. 302, not 301, so the page can come back
-    // without browsers having cached it away; the query (an `oauth_query`, UTM
-    // tags) rides along.
+
     if (pathname === "/sign-up" || pathname === "/sign-up/") {
       url.pathname = "/sign-in";
       return Promise.resolve(Response.redirect(url, 302));
@@ -166,9 +162,7 @@ export default {
         })
       );
     }
-    // A service binding: the auth worker is invoked directly, so the request
-    // never leaves Cloudflare and no redirect rewriting is needed (the auth
-    // worker already sees the public sigiro.com URL).
+
     const issuerMetadata = ISSUER_METADATA.get(pathname);
     if (issuerMetadata) {
       url.pathname = issuerMetadata;

@@ -5,7 +5,7 @@ import {
 } from "@/lib/delimiters";
 import type { FieldBuilder, FieldConfig } from "./types";
 
-// Helper to create a field builder from config
+
 function createFieldBuilder<T>(config: FieldConfig<T>): FieldBuilder<T> {
   const builder: FieldBuilder<T> = {
     default(value: T) {
@@ -13,7 +13,7 @@ function createFieldBuilder<T>(config: FieldConfig<T>): FieldBuilder<T> {
     },
 
     delimiter(separator: string) {
-      // Update serialize/parse functions when delimiter changes for arrays
+      
       if (config.type === "array" && config.itemConfig) {
         const itemConfig = config.itemConfig as FieldConfig<unknown>;
         return createFieldBuilder({
@@ -56,7 +56,7 @@ function createFieldBuilder<T>(config: FieldConfig<T>): FieldBuilder<T> {
   return builder;
 }
 
-// String field
+
 function string(): FieldBuilder<string | null> {
   return createFieldBuilder<string | null>({
     type: "string",
@@ -67,7 +67,7 @@ function string(): FieldBuilder<string | null> {
   });
 }
 
-// Number field (integer)
+
 function number(): FieldBuilder<number | null> {
   return createFieldBuilder<number | null>({
     type: "number",
@@ -82,7 +82,7 @@ function number(): FieldBuilder<number | null> {
   });
 }
 
-// Boolean field
+
 function boolean(): FieldBuilder<boolean | null> {
   return createFieldBuilder<boolean | null>({
     type: "boolean",
@@ -98,7 +98,7 @@ function boolean(): FieldBuilder<boolean | null> {
   });
 }
 
-// Timestamp field (Date)
+
 function timestamp(): FieldBuilder<Date | null> {
   return createFieldBuilder<Date | null>({
     type: "timestamp",
@@ -115,7 +115,7 @@ function timestamp(): FieldBuilder<Date | null> {
   });
 }
 
-// String literal field (enum-like)
+
 function stringLiteral<T extends readonly string[]>(
   literals: T,
 ): FieldBuilder<T[number] | null> {
@@ -132,7 +132,7 @@ function stringLiteral<T extends readonly string[]>(
   });
 }
 
-// Array field
+
 function array<T>(itemBuilder: FieldBuilder<T>): FieldBuilder<T[]> {
   const itemConfig = itemBuilder._config;
   const defaultDelimiter =
@@ -160,7 +160,7 @@ function array<T>(itemBuilder: FieldBuilder<T>): FieldBuilder<T[]> {
   });
 }
 
-// Sort field { id: string, desc: boolean }
+
 function sort(): FieldBuilder<{ id: string; desc: boolean } | null> {
   return createFieldBuilder<{ id: string; desc: boolean } | null>({
     type: "sort",
@@ -179,7 +179,7 @@ function sort(): FieldBuilder<{ id: string; desc: boolean } | null> {
   });
 }
 
-// Export field builders
+
 export const field = {
   string,
   number,

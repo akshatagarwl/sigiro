@@ -89,11 +89,11 @@ function applyDefault(
   defaultValue: unknown,
 ): ParserBuilder<unknown> {
   if (defaultValue !== null && defaultValue !== undefined) {
-    // Arrays default to empty array, not worth adding .withDefault
+    
     if (Array.isArray(defaultValue) && defaultValue.length === 0) {
       return parser;
     }
-    // Only apply withDefault for non-null primitive defaults
+    
     if (
       typeof defaultValue === "string" ||
       typeof defaultValue === "number" ||
@@ -161,7 +161,7 @@ export function createSchemaSerializer(schema: SchemaDefinition) {
           params.set(key, serialized);
         }
       } catch {
-        // Skip invalid values
+        
       }
     }
 

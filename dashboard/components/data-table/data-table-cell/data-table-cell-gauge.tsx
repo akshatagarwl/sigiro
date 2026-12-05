@@ -20,7 +20,7 @@ export function DataTableCellGauge({
   const ratio =
     range === 0 ? 0 : Math.max(0, Math.min(1, (value - min) / range));
 
-  // SVG circle gauge calculations
+  
   const size = 20;
   const strokeWidth = 4;
   const viewBox = 120;

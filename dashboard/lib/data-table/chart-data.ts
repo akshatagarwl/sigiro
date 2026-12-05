@@ -29,8 +29,8 @@ export function chartRange<TRow>(
   const dates = (range ?? []).filter(
     (date): date is Date => date instanceof Date,
   );
-  // One date is that whole local day — the same bounds the timerange filter
-  // selects rows by, so the chart covers exactly the rows in the table.
+  
+  
   if (dates.length === 1) {
     return [startOfDay(dates[0]).getTime(), endOfDay(dates[0]).getTime()];
   }
@@ -73,8 +73,8 @@ export function bucketChartData<TRow>(
   const interval = options.intervalMs ?? evaluateIntervalMs(duration);
   if (interval <= 0) return [];
 
-  // At least one bucket: a span shorter than the interval — a single row, a
-  // tight zoom — still has rows to show, and an empty array hides the chart.
+  
+  
   const steps = Math.max(1, Math.floor(duration / interval));
   const buckets: BaseChartSchema[] = Array.from({ length: steps }, (_, i) => {
     const bucket: BaseChartSchema = { timestamp: start + i * interval };

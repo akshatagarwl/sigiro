@@ -81,9 +81,9 @@ export function manifestToModule(
     ...provenance,
     " */",
     "",
-    // Built with `JSON.stringify` rather than an interpolated string literal:
-    // it escapes the specifier properly, and it keeps this line from reading as
-    // a real import to any tool that scans this file's own imports.
+    
+    
+    
     `import type { TableManifest } from ${JSON.stringify(typeImport)};`,
     "",
     `export const ${exportName}: TableManifest = ${JSON.stringify(parsed, null, 2)};`,

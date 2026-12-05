@@ -51,7 +51,7 @@ export function replaceInputByFieldType<TData>({
 }: {
   prev: string;
   currentWord: string;
-  optionValue?: string | number | boolean | undefined; // FIXME: use DataTableFilterField<TData>["options"][number];
+  optionValue?: string | number | boolean | undefined; 
   value: string;
   field: DataTableFilterField<TData>;
 }) {
@@ -85,7 +85,7 @@ export function replaceInputByFieldType<TData>({
     }
   }
 
-  // Default: set a fresh filter value, quoting if it contains spaces
+  
   const quotedValue = quoteIfNeeded(optionValue) || value;
   const input = prev.replace(
     currentWord,
@@ -109,8 +109,8 @@ export function getFieldOptions<TData>({
           .sort((a, b) => Number(a) - Number(b))
           .filter(notEmpty);
       }
-      // Use only the values that actually exist in the data to avoid
-      // generating thousands of intermediate integers (e.g. salary 58k-155k).
+      
+      
       if (facetedValue?.size) {
         return Array.from(facetedValue.keys())
           .map(Number)
@@ -152,8 +152,8 @@ export function getFilterValue({
    * @example slider [filter, query] = ["p95", "0-3000"]
    * @example input [filter, query] = ["name", "api"]
    */
-  // Split on the FIRST colon only — values legitimately contain colons (urls,
-  // timestamps), and `split(":")` would truncate the query at the second one.
+  
+  
   const lowerCurrentWord = currentWord.toLowerCase();
   const separatorIndex = lowerCurrentWord.indexOf(":");
   const filter =
@@ -221,7 +221,7 @@ export function getFieldValueByType<TData>({
       if (Array.isArray(value)) {
         return value.join(ARRAY_DELIMITER);
       }
-      // REMINER: inversed logic
+      
       if (typeof value === "string") {
         return value.split(ARRAY_DELIMITER);
       }
@@ -263,17 +263,17 @@ export function tokenizeFilterInput(input: string): Array<[string, string]> {
   const results: Array<[string, string]> = [];
   const trimmed = input.trim();
 
-  // Regex to match: key:"quoted value" or key:unquoted_value
-  // This handles:
-  // - key:"value with spaces"
-  // - key:'value with spaces' (single quotes)
-  // - key:valueWithoutSpaces
+  
+  
+  
+  
+  
   const regex = /(\w+):(?:"([^"]*)"|'([^']*)'|(\S+))/g;
 
   let match;
   while ((match = regex.exec(trimmed)) !== null) {
     const key = match[1];
-    // Value is in group 2 (double quotes), group 3 (single quotes), or group 4 (unquoted)
+    
     const value = match[2] ?? match[3] ?? match[4];
     if (key && value !== undefined) {
       results.push([key, value]);
@@ -307,7 +307,7 @@ export function columnFiltersParserFromSchema<TData>({
 }) {
   return {
     parse: (inputValue: string) => {
-      // Use tokenizer that respects quoted values
+      
       const tokens = tokenizeFilterInput(inputValue);
       const values = tokens.reduce(
         (prev, [name, value]) => {
@@ -324,9 +324,9 @@ export function columnFiltersParserFromSchema<TData>({
 
           let parsed = fieldBuilder._config.parse(value);
           if (parsed !== null) {
-            // Slider fields expect [min, max] for inNumberRange — if a single
-            // value is provided (e.g. "amount:1800"), duplicate it so the range
-            // becomes [1800, 1800] (exact match).
+            
+            
+            
             const field = filterFields?.find((f) => f.value === key);
             if (
               field?.type === "slider" &&
@@ -358,7 +358,7 @@ export function columnFiltersParserFromSchema<TData>({
         const serialized = fieldBuilder._config.serialize(curr.value);
         if (!serialized) return prev;
 
-        // Wrap in quotes if value contains spaces
+        
         const quotedValue = serializeFilterValue(serialized);
         return `${prev}${curr.id}:${quotedValue} `;
       }, "");

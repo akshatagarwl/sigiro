@@ -111,17 +111,14 @@ export const getCopy = (locale: Locale) => {
       { ...c.loop.learn, ...LOOP_SESSIONS.learn },
     ],
     promises: c.promises,
-    /* The strings that used to be hardcoded in the markup: the hero button, the
-       section headings, and the two ARIA labels. Forwarded verbatim — the
-       components read them straight off `copy.ui`. */
+
     ui: c.ui,
     integrations: [
       { label: c.integrations.emitLabel, items: INTEGRATION_ITEMS.emit },
       { label: c.integrations.runLabel, items: INTEGRATION_ITEMS.run },
       {
         label: c.integrations.readLabel,
-        /* The one prose entry in an otherwise all-brand list, appended here so
-           the locale file owns the sentence and the shared file owns the marks. */
+
         items: [
           ...INTEGRATION_ITEMS.read,
           { name: c.integrations.readAnySql, icon: null },
@@ -137,9 +134,7 @@ export const getCopy = (locale: Locale) => {
     signup: { href: SIGN_IN_HREF, label: c.ui.signUp },
     signin: { href: SIGN_IN_HREF, label: c.ui.signIn },
     install: { href: INSTALL_HREF, label: c.ui.installCli },
-    /* The three URLs are prepended from the shared constant rather than written
-       into any locale file, so a translation cannot corrupt a path. The
-       assistant reads the URLs regardless of the language around them. */
+
     askAiPrompts: c.askAi.map((q) => `${READ_ALL_THREE} ${q}`),
   };
 };

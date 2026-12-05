@@ -13,7 +13,7 @@ import type { InfiniteQueryResponse } from "./create-query-options";
  * choice.
  */
 
-// ── Errors ──────────────────────────────────────────────────────────────────
+
 
 /**
  * A non-2xx response, or a body that could not be parsed.
@@ -44,7 +44,7 @@ export class DataTableFetchError extends Error {
   }
 }
 
-// ── Response parsing ────────────────────────────────────────────────────────
+
 
 export type ResponseParser<TData, TMeta> = (
   response: Response,
@@ -147,8 +147,8 @@ function resolveOwnPath(
   path: string,
 ): { parent: Record<string, unknown>; key: string } | null {
   if (!isSafeKeyPath(path)) return null;
-  // A row may carry the dotted key literally — `createDrizzleHandler` projects
-  // `"timing.dns"` as a flat property — so the exact key wins before walking.
+  
+  
   if (Object.hasOwn(row, path) || !path.includes(".")) {
     return { parent: row, key: path };
   }
@@ -157,9 +157,9 @@ function resolveOwnPath(
   const key = segments.pop()!;
   let current: Record<string, unknown> = row;
   for (const segment of segments) {
-    // Own data only. An inherited intermediate is shared with every other row
-    // on that prototype, and `"meta.toString"` would otherwise resolve a method
-    // that is identical on every row.
+    
+    
+    
     if (!Object.hasOwn(current, segment)) return null;
     const next = current[segment];
     if (next === null || typeof next !== "object") return null;
@@ -172,8 +172,8 @@ function resolveOwnPath(
 function getPath(row: Record<string, unknown>, path: string): unknown {
   const target = resolveOwnPath(row, path);
   if (!target) return undefined;
-  // The final segment must be own data too: an inherited `toString` at the end
-  // of the path is the same leak as one in the middle.
+  
+  
   return Object.hasOwn(target.parent, target.key)
     ? target.parent[target.key]
     : undefined;
@@ -186,8 +186,8 @@ function setPath(
   value: unknown,
 ): void {
   const target = resolveOwnPath(row, path);
-  // The final key may legitimately not exist yet, so `hasOwn` cannot gate it —
-  // `isSafeKeyPath` inside the resolver is what keeps it from being `__proto__`.
+  
+  
   if (target) target.parent[target.key] = value;
 }
 
@@ -237,7 +237,7 @@ export function schemaJsonParser<TData, TMeta>(
   };
 }
 
-// ── Transport ───────────────────────────────────────────────────────────────
+
 
 export type Transport<TData = unknown, TMeta = unknown> = {
   /**
@@ -333,7 +333,7 @@ export function resolveUrl(
   return `${base.replace(/\/$/, "")}${path.startsWith("/") ? "" : "/"}${path}`;
 }
 
-// ── Pagination ──────────────────────────────────────────────────────────────
+
 
 /**
  * How pages are addressed.
@@ -457,10 +457,10 @@ export function offsetPagination(options: {
       if (lastPage.nextCursor !== null && lastPage.nextCursor !== undefined) {
         return Number(lastPage.nextCursor);
       }
-      // No cursor from the server: infer from what arrived. A short page is the
-      // last page; a full one might not be, so ask for the next window. The
-      // offset has to accumulate across pages, which is why the strategy is
-      // handed the page param that produced this page.
+      
+      
+      
+      
       const rows = Array.isArray(lastPage.data) ? lastPage.data.length : 0;
       return rows < size ? null : lastPageParam + rows;
     },

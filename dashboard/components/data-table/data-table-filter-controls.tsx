@@ -14,12 +14,12 @@ import { DataTableFilterResetButton } from "./data-table-filter-reset-button";
 import { DataTableFilterSlider } from "./data-table-filter-slider";
 import { DataTableFilterTimerange } from "./data-table-filter-timerange";
 
-// FIXME: use @container (especially for the slider element) to restructure elements
 
-// TODO: only pass the columns to generate the filters!
-// https://tanstack.com/table/latest/docs/framework/react/examples/filters
 
-// Pluggable filter registry — extend by adding entries
+
+
+
+
 export const FILTER_COMPONENTS: Record<string, React.ComponentType<any>> = {
   checkbox: DataTableFilterCheckbox,
   input: DataTableFilterInput,
@@ -53,7 +53,7 @@ export function DataTableFilterControls() {
         const FilterComponent = FILTER_COMPONENTS[field.type];
         if (!FilterComponent) return null;
         return (
-          // REMINDER: -mx-2 lets the border-b span the full sidebar width despite the parent p-2; px-2 keeps the content aligned
+          
           <AccordionItem key={value} value={value} className="-mx-2 px-2">
             <div className="relative">
               <AccordionTrigger className="data-[state=closed]:text-muted-foreground data-[state=open]:text-foreground focus-within:data-[state=closed]:text-foreground hover:data-[state=closed]:text-foreground w-full items-center gap-2 px-2 py-0 hover:no-underline">
@@ -67,8 +67,8 @@ export function DataTableFilterControls() {
               <div className="absolute right-7 top-1/2 -translate-y-1/2"><DataTableFilterResetButton {...field} /></div>
             </div>
             <AccordionContent>
-              {/* REMINDER: avoid the focus state to be cut due to overflow-hidden */}
-              {/* REMINDER: need to move within here because of accordion height animation */}
+              
+              
               <div className="p-1">
                 <FilterComponent {...field} />
               </div>

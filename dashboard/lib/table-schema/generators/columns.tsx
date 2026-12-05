@@ -217,16 +217,16 @@ function selectionState(allSelected: boolean, someSelected: boolean): Pick<Compo
 export function generateColumns<TData extends RowData>(
   schema: TableSchemaDefinition,
 ): ColumnDef<DataTableFeatures, TData>[] {
-  // One interpretation of filter semantics, shared with the SQL and in-memory
-  // engines. `filterFn` returns a *function*, so the consuming table no longer
-  // has to register `filterFns: { inDateRange, arrSome }` — a contract that was
-  // undocumented outside a comment and silently broke filtering when missed.
+  
+  
+  
+  
   const filters = defineFilters(schema);
 
   return resolveColumns(schema).map((config) => {
     const { key } = config;
 
-    // Select column — checkbox header + cell
+    
     if (config.kind === "select") {
       return {
         id: key,
@@ -295,9 +295,9 @@ export function generateColumns<TData extends RowData>(
       row: { original: TData };
       column: { getFacetedMinMaxValues?: () => [number, number] | undefined };
     }) => {
-      // A custom renderer overrides the descriptor's display. The descriptor
-      // still carries a real display type, which is what the sheet and
-      // `toJSON()` fall back to.
+      
+      
+      
       if (customCell) return customCell(getValue(), row.original);
       if (needsMinMax) {
         const display = config.display as {
@@ -322,8 +322,8 @@ export function generateColumns<TData extends RowData>(
       header,
       cell,
       enableResizing: config.resizable,
-      // Not just the header: with the default (`true`) a column that never
-      // opted in could still be sorted through state, e.g. a URL param.
+      
+      
       enableSorting: config.sortable,
       ...(config.enableHiding === false ? { enableHiding: false } : {}),
       ...(filterFn ? { filterFn } : {}),

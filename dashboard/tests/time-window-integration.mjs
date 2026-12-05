@@ -24,7 +24,7 @@ try {
     await page.waitForFunction(
       () => !document.body.innerText.includes("Signing in…")
     );
-    // All data SQL must use the requested endpoints, not the old 24h fallback.
+
     await page.waitForTimeout(700);
     const data = queries.filter((q) => /timestamp\s*[<>]/.test(q));
     assert.ok(data.length > 0, `no scoped SQL on ${path}`);
@@ -44,7 +44,6 @@ try {
     );
   }
 
-  // Edit an arbitrary absolute endpoint through the actual date/time editor.
   await page.goto(`${base}/dashboard/?timeStart=${start}&timeEnd=${end}`);
   await page.getByRole("button", { name: /^Time range:/ }).click();
   const absoluteDialog = page.getByRole("dialog", {
@@ -87,7 +86,6 @@ try {
     "PASS absolute editor applies to SQL + reload; reversed selection cannot commit"
   );
 
-  // Change via the actual header, clearing old local windows and page cursors.
   await page.goto(
     `${base}/dashboard/logs/?from=${start}&to=${end}&after=old&cursor=old&timestamp=old`
   );

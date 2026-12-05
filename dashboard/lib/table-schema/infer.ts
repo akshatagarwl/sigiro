@@ -11,7 +11,7 @@ import type {
 /** A descriptor plus the key it will be registered under. */
 type InferredColumn = ColumnDescriptor & { key: string };
 
-// Unix ms timestamps are 13-digit numbers (> Sep 2001, < Nov 2286)
+
 const UNIX_MS_MIN = 1_000_000_000_000;
 const UNIX_MS_MAX = 9_999_999_999_999;
 
@@ -187,34 +187,34 @@ function enhanceDescriptor(descriptor: InferredColumn): InferredColumn {
   const hasProgressWord = words.some((w) => PROGRESS_WORDS.has(w));
   const hasHpWord = words.some((w) => HP_WORDS.has(w));
 
-  // ID-like columns → code display, not sortable
+  
   if (hasIdWord) {
     d.display = { type: "code" };
     d.sortable = false;
-    // Trace/span/request IDs → hidden, not filterable (matches col.presets.traceId())
+    
     if (isTraceId) {
       d.hidden = true;
       d.filter = null;
     }
   }
-  // Favorite/starred booleans → star display, hide column header
+  
   else if (hasFavoriteWord && d.kind === "boolean") {
     d.display = { type: "star" };
     d.hideHeader = true;
   }
-  // Email columns → code display
+  
   else if (hasEmailWord && d.kind === "string") {
     d.display = { type: "code" };
   }
-  // Path/URL-like columns → code display
+  
   else if (hasCodeWord) {
     d.display = { type: "code" };
   }
-  // Latency-like number columns → heatmap with ms unit, sortable
+  
   else if (hasLatencyWord && d.kind === "number") {
-    // `compact` for the same reason the builder uses it: a zero-variance
-    // sample gives the column an `input` filter with no bounds, and a display
-    // carrying `min: undefined` is not the canonical form of one that omits it.
+    
+    
+    
     d.display = compact({
       type: "heatmap",
       unit: "ms",
@@ -223,12 +223,12 @@ function enhanceDescriptor(descriptor: InferredColumn): InferredColumn {
     }) as DisplayDescriptor;
     d.sortable = true;
   }
-  // Size-like number columns → number with B unit, sortable
+  
   else if (hasSizeWord && d.kind === "number") {
     d.display = { type: "number", unit: "B" };
     d.sortable = true;
   }
-  // Health/score/rating → gauge display (min always 0 for visual baseline)
+  
   else if (hasHealthWord && d.kind === "number") {
     d.display = compact({
       type: "gauge",
@@ -237,7 +237,7 @@ function enhanceDescriptor(descriptor: InferredColumn): InferredColumn {
     }) as DisplayDescriptor;
     d.sortable = true;
   }
-  // HP/hitpoints → bar display (min always 0 for visual baseline)
+  
   else if (hasHpWord && d.kind === "number") {
     d.display = compact({
       type: "bar",
@@ -246,7 +246,7 @@ function enhanceDescriptor(descriptor: InferredColumn): InferredColumn {
     }) as DisplayDescriptor;
     d.sortable = true;
   }
-  // Progress/completion → bar display (min always 0 for visual baseline)
+  
   else if (hasProgressWord && d.kind === "number") {
     d.display = compact({
       type: "bar",
@@ -256,24 +256,24 @@ function enhanceDescriptor(descriptor: InferredColumn): InferredColumn {
     d.sortable = true;
   }
 
-  // Sortable defaults by type (unless ID-like)
+  
   if (!hasIdWord) {
     if (d.kind === "timestamp" || d.kind === "number") {
       d.sortable = true;
     }
   }
 
-  // Log level / severity enums: expand filter by default (matches col.presets.logLevel())
+  
   if (hasLevelWord && d.kind === "enum" && d.filter) {
     d.filter = { ...d.filter, defaultOpen: true };
   }
 
-  // Status/state enums → semantic colorMap on badge display
+  
   if (hasStatusWord && d.kind === "enum") {
     d.display = { type: "badge", colorMap: generateColorMap(d.enumValues) };
   }
 
-  // Column sizing defaults
+  
   const sizeDefaults: Record<string, number> = {
     boolean: 100,
     timestamp: 220,
@@ -329,7 +329,7 @@ function inferColDescriptor(key: string, values: unknown[]): InferredColumn {
     );
   }
 
-  // Timestamp: ISO 8601 strings
+  
   if (nonNull.every((v) => typeof v === "string" && isIso8601(v as string))) {
     return makeDescriptor(
       key,
@@ -340,7 +340,7 @@ function inferColDescriptor(key: string, values: unknown[]): InferredColumn {
     );
   }
 
-  // Timestamp: Unix ms numbers
+  
   if (nonNull.every((v) => typeof v === "number" && isUnixMs(v as number))) {
     return makeDescriptor(
       key,
@@ -351,11 +351,11 @@ function inferColDescriptor(key: string, values: unknown[]): InferredColumn {
     );
   }
 
-  // Boolean — options match `col.boolean()` exactly. Inference used to omit
-  // them and let `generateFilterFields` derive "Yes"/"No", while the factory
-  // baked in "true"/"false": two construction paths producing different filter
-  // options for the same column kind. The codegen round trip cannot hold while
-  // they disagree, because no chain step can clear the factory's options.
+  
+  
+  
+  
+  
   if (nonNull.every((v) => v === true || v === false)) {
     return makeDescriptor(
       key,
@@ -374,7 +374,7 @@ function inferColDescriptor(key: string, values: unknown[]): InferredColumn {
     );
   }
 
-  // Number
+  
   if (nonNull.every((v) => typeof v === "number")) {
     const nums = nonNull as number[];
     const min = Math.min(...nums);
@@ -392,8 +392,8 @@ function inferColDescriptor(key: string, values: unknown[]): InferredColumn {
     return makeDescriptor(key, label, "number", filter, "number");
   }
 
-  // Array — the item type is always described, so a `string[]` column with more
-  // distinct values than the enum threshold stays a `string[]` column.
+  
+  
   if (nonNull.every((v) => Array.isArray(v))) {
     const allItems = (nonNull as unknown[][])
       .flat()
@@ -416,12 +416,12 @@ function inferColDescriptor(key: string, values: unknown[]): InferredColumn {
     };
   }
 
-  // Record (plain object, non-array)
+  
   if (nonNull.every((v) => typeof v === "object" && !Array.isArray(v))) {
     return makeDescriptor(key, label, "record", null, "record");
   }
 
-  // String: check if enum (≤ 10 distinct values)
+  
   if (nonNull.every((v) => typeof v === "string")) {
     const distinct = new Set(nonNull as string[]);
     if (distinct.size <= 10) {
@@ -452,7 +452,7 @@ function inferColDescriptor(key: string, values: unknown[]): InferredColumn {
     );
   }
 
-  // Fallback: mixed or unrecognised types — warn and treat as string
+  
   const types = [
     ...new Set(nonNull.map((v) => (Array.isArray(v) ? "array" : typeof v))),
   ];
@@ -489,7 +489,7 @@ export function inferSchemaFromJSON(data: unknown[]): SchemaJSON {
     return { version: SCHEMA_JSON_VERSION, columns: [] };
   }
 
-  // Collect all keys and their values across rows (preserving insertion order)
+  
   const keyValues = new Map<string, unknown[]>();
 
   for (const row of data) {

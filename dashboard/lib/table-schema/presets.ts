@@ -10,10 +10,10 @@ function tag<T, F extends FilterType>(
   args: readonly (JsonValue | undefined)[],
   builder: ColBuilder<T, F>,
 ): ColBuilder<T, F> {
-  // Trailing omitted args are dropped so the re-emitted call matches what the
-  // author wrote: `duration("ms")`, not `duration("ms", undefined)`. An omitted
-  // arg in the *middle* becomes `null`, which the emitter prints as `undefined`
-  // — `undefined` inside a JSON array does not survive `JSON.stringify`.
+  
+  
+  
+  
   const trimmed = [...args];
   while (trimmed.length > 0 && trimmed[trimmed.length - 1] === undefined) {
     trimmed.pop();

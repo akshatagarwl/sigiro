@@ -12,7 +12,7 @@ import { DataTableFilterControls } from "@/components/data-table/data-table-filt
 import { DataTableFilterRail } from "@/components/data-table/data-table-filter-rail";
 import { DataTableProvider } from "@/components/data-table/data-table-provider";
 import { DataTableResetButton } from "@/components/data-table/data-table-reset-button";
-import { DataTableToolbar } from "@/components/data-table/data-table-toolbar"; // TODO: check where to put this
+import { DataTableToolbar } from "@/components/data-table/data-table-toolbar"; 
 import type { DataTableFilterField } from "@/components/data-table/types";
 import { Button } from "@/components/ui/button";
 import { useHotKey } from "@/hooks/use-hot-key";
@@ -41,7 +41,7 @@ import { LoaderCircle } from "lucide-react";
 import * as React from "react";
 import { canLoadMore, columnSizeStyle } from "./utils";
 
-// TODO: add a possible chartGroupBy
+
 /**
  * BREAKING (v9): the `TValue` type parameter is gone.
  *
@@ -61,7 +61,7 @@ export interface DataTableInfiniteProps<TData extends RowData> {
    * the row memo, so a fresh arrow per render re-renders every row on screen.
    */
   getRowClassName?: (row: Row<DataTableFeatures, TData>) => string;
-  // REMINDER: make sure to pass the correct id to access the rows
+  
   getRowId?: TableOptions<DataTableFeatures, TData>["getRowId"];
   data: TData[];
   defaultColumnFilters?: ColumnFiltersState;
@@ -69,8 +69,8 @@ export interface DataTableInfiniteProps<TData extends RowData> {
   defaultRowSelection?: RowSelectionState;
   defaultColumnVisibility?: ColumnVisibilityState;
   filterFields?: DataTableFilterField<TData>[];
-  // REMINDER: close to the same signature as the `facetedUniqueValues` slot on
-  // `tableFeatures()`, but resolved rather than curried
+  
+  
   getFacetedUniqueValues?: (
     table: TTable<DataTableFeatures, TData>,
     columnId: string,
@@ -98,9 +98,9 @@ export interface DataTableInfiniteProps<TData extends RowData> {
   fetchNextPage: (options?: FetchNextPageOptions | undefined) => Promise<unknown>;
   fetchPreviousPage?: (options?: FetchPreviousPageOptions | undefined) => Promise<unknown>;
   renderLiveRow?: (props?: { row: Row<DataTableFeatures, TData> }) => React.ReactNode;
-  // Used to store column order and visibility in local storage for specific data-table namespace
+  
   tableId?: string;
-  // Optional slots for extensibility
+  
   commandSlot?: React.ReactNode;
   sheetSlot?: React.ReactNode;
   toolbarActions?: React.ReactNode;
@@ -163,7 +163,7 @@ export function DataTableInfinite<TData extends RowData>({
   );
   const tableRef = React.useRef<HTMLTableElement>(null);
 
-  // Detect if a select column exists to enable multi-row selection
+  
   const hasSelectColumn = React.useMemo(
     () => columns.some((col) => col.meta?.kind === "select"),
     [columns],
@@ -182,8 +182,8 @@ export function DataTableInfinite<TData extends RowData>({
     [fetchNextPage, isFetching, filterRows, totalRowsFetched],
   );
 
-  // See `canLoadMore` — `hasNextPage` stays true past the final row because the
-  // API only signals the end with an empty page.
+  
+  
   const hasMoreToLoad = canLoadMore({
     hasNextPage,
     filterRows,
@@ -204,15 +204,15 @@ export function DataTableInfinite<TData extends RowData>({
    */
   const tableOptions = React.useMemo(
     () => ({
-      // Row models, filter fns and sort fns all live on the feature set in v9 —
-      // see `lib/table/features.ts`.
+      
+      
       features: dataTableFeatures,
-      // This table paginates on the server (cursor-based, via `fetchNextPage`),
-      // so client pagination must be off. It is not optional: the shared feature
-      // set registers `paginatedRowModel` for the paginated blocks, and v9
-      // routes `getRowModel()` through it whenever that slot exists and this
-      // flag is falsy — silently truncating every page to the default pageSize
-      // of 10.
+      
+      
+      
+      
+      
+      
       manualPagination: true,
       data,
       columns,
@@ -232,8 +232,8 @@ export function DataTableInfinite<TData extends RowData>({
       onSortingChange: setSorting,
       onColumnOrderChange: setColumnOrder,
       debugAll: process.env.NEXT_PUBLIC_TABLE_DEBUG === "true",
-      // Kept on `meta` for consumers that declared it in `react-table.d.ts`;
-      // `Row` reads the prop, not this — see the reminder on that prop.
+      
+      
       meta: { getRowClassName },
     }),
     [
@@ -257,14 +257,14 @@ export function DataTableInfinite<TData extends RowData>({
 
   const table = useTable(tableOptions);
 
-  // Clear multi-select when filters or sorting change
+  
   React.useEffect(() => {
     if (hasSelectColumn) {
       setRowSelection({});
     }
   }, [columnFilters, sorting, hasSelectColumn, setRowSelection]);
 
-  // NOTE: Filter, sort, and selection syncing is now handled by DataTableStoreSync
+  
 
   /**
    * https://tanstack.com/table/latest/docs/guide/column-sizing#advanced-column-resizing-performance
@@ -278,7 +278,7 @@ export function DataTableInfinite<TData extends RowData>({
     const colSizes: { [key: string]: string } = {};
     for (let i = 0; i < headers.length; i++) {
       const header = headers[i]!;
-      // REMINDER: replace "." with "-" to avoid invalid CSS variable name (e.g. "timing.dns" -> "timing-dns")
+      
       colSizes[`--header-${header.id.replaceAll(".", "-")}-size`] = `${header.getSize()}px`;
       colSizes[`--col-${header.column.id.replaceAll(".", "-")}-size`] =
         `${header.column.getSize()}px`;
@@ -327,28 +327,23 @@ export function DataTableInfinite<TData extends RowData>({
       enableColumnOrdering={true}
       isLoading={isFetching || isLoading}
       totalRows={totalRows}
-      // Verbatim, no client-side stand-in: consumers that only display a
-      // number fall back themselves (`DataTableToolbar`), and anything that
-      // promises it to the server must not be handed the loaded-row count as
-      // if it were the match count.
+      
+      
+      
+      
       filterRows={filterRows}
       getFacetedUniqueValues={getFacetedUniqueValues}
       getFacetedMinMaxValues={getFacetedMinMaxValues}
     >
-      {/*
-        The viewport is the frame: the sidebar and the main column are both
-        exactly one screen tall, and the only things that scroll are the filter
-        list and the table container. Nothing here depends on a measured
-        height, so the page itself can never grow past the viewport.
-      */}
+      
       <div
         className={cn(
           compact
             ? "flex h-full min-h-0 w-full flex-col sm:flex-row"
             : "flex h-screen w-full flex-col sm:flex-row",
-          // Single source of truth for the panel width: the panel, its inner
-          // wrapper and the main pane's `max-width` all read this variable so
-          // they animate in lockstep.
+          
+          
+          
           "sm:[--controls-width:13rem] md:[--controls-width:18rem]",
         )}
         style={columnSizeVars as React.CSSProperties}
@@ -360,7 +355,7 @@ export function DataTableInfinite<TData extends RowData>({
               <div>{table.state.columnFilters.length ? <DataTableResetButton /> : null}</div>
             </div>
           </div>
-          {/* REMINDER: no top padding - it would offset the first filter row */}
+          
           <div className="min-h-0 flex-1 px-2 pb-2 sm:overflow-y-scroll">
             <DataTableFilterControls />
           </div>
@@ -371,14 +366,14 @@ export function DataTableInfinite<TData extends RowData>({
         <div
           className={cn(
             "border-border relative flex h-full min-h-0 max-w-full flex-1 flex-col",
-            // Collapsed, the panel is w-0 and the border would sit on the
-            // viewport edge. Keep the 1px so nothing shifts, drop the colour.
+            
+            
             "sm:border-l sm:border-l-transparent",
             "sm:group-data-[expanded=true]/controls:border-l-border",
-            // Chrome issue
+            
             "sm:group-data-[expanded=true]/controls:max-w-[calc(100%-var(--controls-width))]",
-            // Matches the panel's own transition: without it the pane snaps to
-            // its final width while the panel is still sliding.
+            
+            
             "transition-[max-width,border-color] duration-200 ease-linear motion-reduce:transition-none",
           )}
         >
@@ -388,12 +383,12 @@ export function DataTableInfinite<TData extends RowData>({
               compact
                 ? "bg-background flex shrink-0 flex-col gap-2 p-3 pb-2"
                 : "bg-background flex shrink-0 flex-col gap-4 p-2 pb-4",
-              // Above the table so the command palette's popover overlays it.
+              
               "relative z-10",
             )}
           >
             {commandSlot}
-            {/* TBD: better flexibility with compound components? */}
+            
             <DataTableToolbar
               showViewOptions={resultsSlot == null}
               showResetButton={resultsSlot == null}
@@ -403,13 +398,13 @@ export function DataTableInfinite<TData extends RowData>({
             />
             {chartSlot}
           </div>
-          {/* `min-h-0` lets the flex item shrink so the table container scrolls instead of the page. */}
+          
           <div className="z-0 min-h-0 flex-1">
             {resultsSlot ?? (
               <Table
                 ref={tableRef}
                 onScroll={onScroll}
-                // REMINDER: https://stackoverflow.com/questions/50361698/border-style-do-not-work-with-sticky-position-element
+                
                 className="border-separate border-spacing-0"
                 containerClassName="max-h-full"
               >
@@ -467,13 +462,13 @@ export function DataTableInfinite<TData extends RowData>({
                   id="content"
                   tabIndex={-1}
                   className="outline-primary outline-1 -outline-offset-1 transition-colors outline-none focus-visible:outline-solid"
-                  // REMINDER: keeps the first rows out from under the sticky
-                  // header when "skip to content" focuses the body
+                  
+                  
                   style={{ scrollMarginTop: "40px" }}
                 >
                   {table.getRowModel().rows?.length ? (
                     table.getRowModel().rows.map((row) => (
-                      // REMINDER: if we want to add arrow navigation https://github.com/TanStack/table/discussions/2752#discussioncomment-192558
+                      
                       <React.Fragment key={row.id}>
                         {renderLiveRow?.({ row })}
                         <MemoizedRow
@@ -550,8 +545,8 @@ function FilterPanel({ children }: { children: React.ReactNode }) {
 
   return (
     <div
-      // `hidden sm:flex` is the breakpoint only; the collapsed state is `w-0`,
-      // which leaves the filters focusable — hence `inert`.
+      
+      
       inert={!open}
       aria-hidden={!open}
       className={cn(
@@ -580,9 +575,9 @@ function Row<TData extends RowData>({
   getRowClassName,
 }: {
   row: Row<DataTableFeatures, TData>;
-  // REMINDER: row.getIsSelected(); - just for memoization
+  
   selected?: boolean;
-  // Whether the table renders a select column (multi-select + detail sheet)
+  
   isMultiSelect: boolean;
   onRowClick: (row: Row<DataTableFeatures, TData>, isDetail: boolean) => void;
   /**
@@ -615,8 +610,8 @@ function Row<TData extends RowData>({
     <TableRow
       id={row.id}
       tabIndex={0}
-      // Single-select: data-state="selected" for the selected row
-      // Multi-select: data-detail + data-checked are independent (a row can be both)
+      
+      
       data-state={!isMultiSelect && selected ? "selected" : undefined}
       data-detail={isDetail ? "" : undefined}
       data-checked={isMultiSelect && selected ? "" : undefined}
@@ -636,28 +631,15 @@ function Row<TData extends RowData>({
         getRowClassName?.(row),
       )}
     >
-      {/*
-        REMINDER: the cells read table state behind method calls
-        (`row.getVisibleCells()` → `columnVisibility` + `columnOrder`,
-        `row.getIsSelected()` in the select column's checkbox), which the React
-        Compiler cannot see. Compiled, it caches this callback on `row` identity
-        and the `<Subscribe>` element on that callback, so the whole subtree is
-        an unchanged element that React bails out of re-rendering — no prop
-        change on `Row`, and no parent re-render, can reach it. Every slice the
-        cells render from therefore has to be selected here: `Subscribe`'s own
-        store subscription is the only thing that re-runs them. That is what
-        lets the rest of the file stay compiled instead of opting out with
-        "use no memo".
-        https://tanstack.com/table/latest/docs/framework/react/guide/react-compiler
-      */}
+      
       <Subscribe
         source={row.table.store}
         selector={(state) => ({
           columnVisibility: state.columnVisibility,
           columnOrder: state.columnOrder,
-          // REMINDER: this row's own selection, not the whole `rowSelection`
-          // map — `shallow` then re-renders the rows that actually flipped
-          // instead of every mounted row on every checkbox click.
+          
+          
+          
           selected: state.rowSelection?.[row.id] ?? false,
         })}
       >
@@ -718,6 +700,6 @@ const MemoizedRow = React.memo(
     prev.selected === next.selected &&
     prev.isMultiSelect === next.isMultiSelect &&
     prev.onRowClick === next.onRowClick &&
-    // Changes when live mode is toggled — see the prop's own reminder.
+    
     prev.getRowClassName === next.getRowClassName,
 ) as typeof Row;

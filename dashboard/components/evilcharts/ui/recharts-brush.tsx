@@ -8,7 +8,7 @@ import type { MotionValue } from "motion/react";
 import { cn } from "@/lib/utils";
 import * as React from "react";
 
-// ─── Types ──────────────────────────────────────────────────────────────────
+
 
 type EvilBrushVariant = "line" | "area" | "bar";
 type CurveType = ComponentProps<typeof Area>["type"];
@@ -18,16 +18,16 @@ interface EvilBrushRange {
   endIndex: number;
 }
 
-// ─── Brush marker — the declarative `<Chart.Brush/>` child ─────────────────────
-// Renders nothing; its PRESENCE turns the brush footer on (replacing the old
-// showBrush prop) and its props carry the brush's height, handle-label
-// formatter, and range callback. Shared so every cartesian chart attaches the
-// SAME component to its root.
+
+
+
+
+
 
 export interface BrushProps {
-  height?: number; // brush preview strip height in px
-  formatLabel?: (value: unknown, index: number) => string; // formats the range-handle labels
-  onChange?: (range: EvilBrushRange) => void; // fires as the range moves
+  height?: number; 
+  formatLabel?: (value: unknown, index: number) => string; 
+  onChange?: (range: EvilBrushRange) => void; 
 }
 
 /** Declares the zoom brush below the chart. Presence renders it; renders nothing itself. */
@@ -57,13 +57,13 @@ interface EvilBrushProps {
   /** Radius for bar corners in the bar variant */
   barRadius?: number;
 
-  // ── Controlled mode ──────────────────────────────────────────────────
+  
   /** Controlled start index */
   startIndex?: number;
   /** Controlled end index */
   endIndex?: number;
 
-  // ── Uncontrolled mode ────────────────────────────────────────────────
+  
   /** Initial start index (uncontrolled) */
   defaultStartIndex?: number;
   /** Initial end index (uncontrolled) */
@@ -83,14 +83,14 @@ interface EvilBrushProps {
   skipStyle?: boolean;
 }
 
-// ─── Spring config ──────────────────────────────────────────────────────────
+
 
 const SPRING_CONFIG = { stiffness: 300, damping: 35, mass: 0.8 };
 
-// ─── Pointer-capture drag hook ──────────────────────────────────────────────
-// Replaces raw addEventListener with the modern Pointer Events API.
-// setPointerCapture routes all pointer events to the originating element,
-// so we get mouse + touch + pen support with zero global listeners.
+
+
+
+
 
 type DragType = "left" | "right" | "middle";
 
@@ -170,7 +170,7 @@ function useBrushDrag({
     setIsDragging(false);
   }, []);
 
-  // Helper to bind all three pointer handlers for a given drag type
+  
   const bind = useCallback(
     (type: DragType) => ({
       onPointerDown: (e: React.PointerEvent) => onPointerDown(e, type),
@@ -183,7 +183,7 @@ function useBrushDrag({
   return { isDragging, bind };
 }
 
-// ─── EvilBrush ────────────────────────────────────────────────────────────
+
 
 function EvilBrush({
   data,
@@ -213,7 +213,7 @@ function EvilBrush({
   const totalPoints = data.length;
   const chartId = React.useId().replace(/:/g, "");
 
-  // ── Controlled vs uncontrolled ──────────────────────────────────────────
+  
 
   const isControlled = controlledStart !== undefined && controlledEnd !== undefined;
 
@@ -222,8 +222,8 @@ function EvilBrush({
     endIndex: Math.max(0, Math.min(defaultEndIndex ?? totalPoints - 1, totalPoints - 1)),
   }));
 
-  // Track the last committed range to avoid duplicate updates when small
-  // mouse movements don't produce index changes (e.g., at boundaries)
+  
+  
   const lastCommittedRef = React.useRef<EvilBrushRange>(internalRange);
 
   useEffect(() => {
@@ -239,7 +239,7 @@ function EvilBrush({
     }
   }, [totalPoints, isControlled]);
 
-  // ── Clamping & committing ───────────────────────────────────────────────
+  
 
   const clampRange = useCallback(
     (range: EvilBrushRange, mode?: DragType): EvilBrushRange => {
@@ -277,17 +277,17 @@ function EvilBrush({
       const clamped = clampRange(next, mode);
       const last = lastCommittedRef.current;
 
-      // Only update if the range has actually changed — avoids unnecessary
-      // re-renders when the brush is at a boundary and small mouse movements
-      // don't produce index changes
+      
+      
+      
       if (last.startIndex === clamped.startIndex && last.endIndex === clamped.endIndex) {
         return;
       }
 
       lastCommittedRef.current = clamped;
       setInternalRange(clamped);
-      // Defer the parent callback — chart re-render happens at lower priority,
-      // React can skip intermediate frames during fast drags
+      
+      
       React.startTransition(() => {
         onChange?.(clamped);
       });
@@ -295,7 +295,7 @@ function EvilBrush({
     [clampRange, onChange],
   );
 
-  // ── Drag ────────────────────────────────────────────────────────────────
+  
 
   const { isDragging, bind } = useBrushDrag({
     range: internalRange,
@@ -304,10 +304,10 @@ function EvilBrush({
     commit,
   });
 
-  // Position always driven by internalRange (never lags behind controlled props)
+  
   const range = internalRange;
 
-  // Sync internalRange with controlled props when not dragging
+  
   useEffect(() => {
     if (isControlled && !isDragging) {
       const syncedRange = { startIndex: controlledStart, endIndex: controlledEnd };
@@ -317,12 +317,12 @@ function EvilBrush({
     }
   }, [isControlled, controlledStart, controlledEnd, isDragging]);
 
-  // ── Computed positions (%) ──────────────────────────────────────────────
+  
 
   const leftPct = totalPoints > 1 ? (range.startIndex / (totalPoints - 1)) * 100 : 0;
   const rightPct = totalPoints > 1 ? (range.endIndex / (totalPoints - 1)) * 100 : 100;
 
-  // Drive all moving brush UI from the same springed edge values.
+  
   const leftTarget = useMotionValue(leftPct);
   const rightTarget = useMotionValue(rightPct);
   if (leftTarget.get() !== leftPct) leftTarget.set(leftPct);
@@ -352,7 +352,7 @@ function EvilBrush({
     [data, xDataKey, formatLabel],
   );
 
-  // ── Render ──────────────────────────────────────────────────────────────
+  
 
   if (totalPoints === 0) return null;
 
@@ -365,7 +365,7 @@ function EvilBrush({
     >
       {!skipStyle && <ChartStyle id={chartId} config={chartConfig} />}
 
-      {/* Mini chart – always shows all data */}
+      
       <div className="absolute inset-0 overflow-hidden rounded-md">
         <MiniChart
           data={data}
@@ -381,25 +381,25 @@ function EvilBrush({
         />
       </div>
 
-      {/* Dim overlay – left */}
+      
       <motion.div
         className="bg-background/70 pointer-events-none absolute inset-y-0 left-0 rounded-l-md backdrop-blur-[2px]"
         style={{ width: leftOverlayWidth }}
       />
-      {/* Dim overlay – right */}
+      
       <motion.div
         className="bg-background/70 pointer-events-none absolute inset-y-0 right-0 rounded-r-md backdrop-blur-[2px]"
         style={{ width: rightOverlayWidth }}
       />
 
-      {/* Selected region – draggable to pan */}
+      
       <motion.div
         className="absolute inset-y-0 cursor-grab touch-none rounded-sm border active:cursor-grabbing"
         style={{ left: leftPosition, width: selectedWidth }}
         {...bind("middle")}
       />
 
-      {/* Left handle */}
+      
       <BrushHandle
         side="left"
         position={leftPosition}
@@ -407,7 +407,7 @@ function EvilBrush({
         bind={bind("left")}
       />
 
-      {/* Right handle */}
+      
       <BrushHandle
         side="right"
         position={rightPosition}
@@ -418,7 +418,7 @@ function EvilBrush({
   );
 }
 
-// ─── Brush Handle ───────────────────────────────────────────────────────────
+
 
 function BrushHandle({
   side,
@@ -474,7 +474,7 @@ function BrushHandle({
   );
 }
 
-// ─── Mini Chart ─────────────────────────────────────────────────────────────
+
 
 function MiniChart({
   data,
@@ -515,7 +515,7 @@ function MiniChart({
 
   const defsContent = (
     <>
-      {/* Vertical fade gradient for area fill mask */}
+      
       {variant === "area" && (
         <linearGradient id={`${chartId}-zm-vertical-fade`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="white" stopOpacity={0.15} />
@@ -541,12 +541,12 @@ function MiniChart({
 
         return (
           <React.Fragment key={dataKey}>
-            {/* Vertical color gradient (stroke + bar fill) */}
+            
             <linearGradient id={`${chartId}-zm-${dataKey}`} x1="0" y1="0" x2="0" y2="1">
               {colorStops}
             </linearGradient>
 
-            {/* Area fill: color gradient masked with vertical fade */}
+            
             {variant === "area" && (
               <>
                 <mask id={`${chartId}-zm-fill-mask-${dataKey}`}>
@@ -625,7 +625,7 @@ function MiniChart({
     );
   }
 
-  // Default: area
+  
   return (
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
@@ -653,7 +653,7 @@ function MiniChart({
   );
 }
 
-// ─── useEvilBrush Hook ──────────────────────────────────────────────────────
+
 
 function useEvilBrush<TData extends Record<string, unknown>>({
   data,
@@ -669,10 +669,10 @@ function useEvilBrush<TData extends Record<string, unknown>>({
     endIndex: defaultEndIndex ?? Math.max(0, data.length - 1),
   });
 
-  // Defer the range used for data slicing — the brush handles move at the
+  
 
-  // immediate `range` cadence while the expensive chart re-render uses the
-  // deferred value.  React can skip intermediate slices during fast drags.
+  
+  
   const deferredRange = React.useDeferredValue(range);
 
   useEffect(() => {

@@ -613,7 +613,7 @@ try {
               el.getClientRects().length === 0
             )
               return false;
-            // Wide content inside its own sideways-scrolling box (a table) is reachable, not cut off.
+
             for (let up = el.parentElement; up; up = up.parentElement) {
               const { overflowX } = getComputedStyle(up);
               if (

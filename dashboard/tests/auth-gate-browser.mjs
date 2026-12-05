@@ -37,7 +37,7 @@ try {
       )
         identityRequests.push(request.url());
     });
-    // A stale hosted token must not be used by the local server.
+
     await page.addInitScript(() =>
       sessionStorage.setItem(
         "sigiro.dashboard.token",

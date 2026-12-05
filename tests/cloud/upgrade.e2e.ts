@@ -9,8 +9,6 @@ import {
   waitFor,
 } from "./harness.ts";
 
-// The last API revision before the ingest cell became an explicit state
-// machine: its WAL rows must survive the reshape that adds the row state.
 const previous = "c583c035a";
 const fleet = new Fleet();
 const ingest = token("acme", "telemetry:ingest");

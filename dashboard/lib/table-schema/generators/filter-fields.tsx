@@ -23,10 +23,10 @@ function defaultFilterComponent(
   if (config.display.type !== "level-indicator") return undefined;
   if (config.kind !== "enum" && config.kind !== "string") return undefined;
   const colorMap = config.display.colorMap;
-  // The dot follows the label, so every option is sized to the widest label
-  // to keep the dots in one column. The filter passes the field's options,
-  // which win over the schema's: a field filled from facets after this
-  // component was created only has them there.
+  
+  
+  
+  
   return function LevelOption({
     label,
     value,
@@ -48,9 +48,9 @@ function defaultFilterComponent(
 /** Each option renders a sizer per label, so a long list is cut to a few. */
 const MAX_ALIGN_LABELS = 8;
 
-// Every option of a filter asks for the same list on every render, so the
-// shortlist is kept per options array — a large facet is sorted once, not once
-// per row.
+
+
+
 const candidatesCache = new WeakMap<Option[], string[]>();
 
 /**
@@ -107,7 +107,7 @@ export function generateFilterFields<TData>(
         break;
       }
       case "checkbox": {
-        // Derive options if not explicitly provided
+        
         let options = filter.options;
         if (!options) {
           if (config.kind === "enum") {

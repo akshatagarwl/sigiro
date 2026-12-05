@@ -28,7 +28,6 @@ test("every cell transition", () => {
     next,
   });
   const cases: [string, CellState, CellEvent, CellDecision][] = [
-    // Idle
     [
       "idle + write → scheduled after the flush delay",
       idle,
@@ -52,7 +51,7 @@ test("every cell transition", () => {
       { state: flushing, flush: true, alarmAt: null },
     ],
     ["idle + flushed (stray) → unchanged", idle, flushed(null), stay(idle)],
-    // Scheduled
+
     [
       "scheduled sooner + write → unchanged",
       scheduledSoon,
@@ -87,7 +86,7 @@ test("every cell transition", () => {
       flushed(NOW),
       stay(scheduledSoon),
     ],
-    // Flushing: single-flight
+
     [
       "flushing + write → dirty, no second flush",
       flushing,
@@ -122,7 +121,7 @@ test("every cell transition", () => {
         alarmAt: NOW + 5_000,
       },
     ],
-    // Flushing + dirty: loop once more
+
     ["dirty + write → dirty", dirty, write(false), stay(dirty)],
     ["dirty + alarm → dirty", dirty, alarm, stay(dirty)],
     [
@@ -290,7 +289,7 @@ test("a poison row parks and the rows after it still flush", async () => {
   assert.deepEqual(report, { retired: 2, backoff: 0, parked: 1, next: null });
   assert.equal(cell.rows.get(2)?.parked, "cannot decode");
   assert.deepEqual(Object.keys(cell.manifest.live).sort(), ["1-0", "3-0"]);
-  // Parked rows are skipped from then on.
+
   assert.deepEqual(await flushPass(cell), {
     retired: 0,
     backoff: 0,
@@ -311,10 +310,10 @@ test("an R2 failure backs the row off, and the retry does not duplicate", async 
     parked: 0,
     next: NOW + 5_000,
   });
-  // Segment 1-0 is live, 1-1 is registered but not uploaded.
+
   assert.deepEqual(cell.manifest.live, { "1-0": "spans", "2-0": "spans" });
   assert.deepEqual(cell.manifest.pending, { "1-1": "spans" });
-  // Not due yet: the next pass leaves it alone.
+
   assert.equal((await flushPass(cell)).backoff, 0);
   cell.failPuts.clear();
   cell.clock = NOW + 5_000;
@@ -324,7 +323,7 @@ test("an R2 failure backs the row off, and the retry does not duplicate", async 
     parked: 0,
     next: null,
   });
-  // Same keys, so the retried segment overwrote rather than added a copy.
+
   assert.deepEqual(Object.keys(cell.manifest.live).sort(), [
     "1-0",
     "1-1",
@@ -354,7 +353,6 @@ test("each change re-reads the manifest, so a concurrent commit survives", async
   cell.add(1, "a");
   const put = cell.put;
   cell.put = async (key, parquet) => {
-    // Another writer commits while this upload is in flight.
     cell.manifest.live["other"] = "spans";
     await put(key, parquet);
   };

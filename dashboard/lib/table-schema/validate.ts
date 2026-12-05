@@ -18,7 +18,7 @@ export function validateSchema(definition: TableSchemaDefinition): void {
   for (const c of resolveColumns(definition)) {
     const { key } = c;
 
-    // 1. Label is required — col.* factories default to label: ""
+    
     if (!c.label) {
       throw new Error(
         `[createTableSchema] Column "${key}" is missing a label.\n` +
@@ -26,9 +26,9 @@ export function validateSchema(definition: TableSchemaDefinition): void {
       );
     }
 
-    // 2. Number checkbox filter requires explicit options — the number factory
-    //    has no value list to auto-derive from, so an empty options list would
-    //    render a filter with no checkboxes (a silent no-op in the UI).
+    
+    
+    
     if (
       c.kind === "number" &&
       c.filter?.type === "checkbox" &&
@@ -40,8 +40,8 @@ export function validateSchema(definition: TableSchemaDefinition): void {
       );
     }
 
-    // 3. Slider bounds must be valid — type system requires { min, max } to be
-    //    passed but cannot enforce min < max
+    
+    
     if (c.filter?.type === "slider") {
       const { min, max } = c.filter;
       if (min === undefined || max === undefined) {
@@ -58,11 +58,11 @@ export function validateSchema(definition: TableSchemaDefinition): void {
       }
     }
 
-    // 4. A sheet-only column cannot carry a filter. `.sheetOnly()` is the only
-    //    chain step that sets `enableHiding: false` on a hideable column, and
-    //    it clears the filter, so no builder can produce this combination —
-    //    only hand-written or AI-generated JSON can. It has no chain form,
-    //    which means `schemaToTypeScript` would have to drop one half of it.
+    
+    
+    
+    
+    
     if (c.enableHiding === false && c.hidden && c.filter !== null) {
       throw new Error(
         `[createTableSchema] Column "${key}": a sheet-only column cannot have a filter.\n` +

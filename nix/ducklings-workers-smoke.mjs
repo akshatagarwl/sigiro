@@ -1,6 +1,3 @@
-// Loads the Nix-built @ducklings/workers package in Node and checks that the
-// gatekeeper extension is compiled in, at the pinned release, and enforces a policy,
-// and that icu is compiled in, so TIMESTAMPTZ behaves as in `sigiro serve`.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +8,7 @@ const wasmModule = new WebAssembly.Module(
   readFileSync(join(pkg, "dist/wasm/duckdb-workers.wasm"))
 );
 await init({ wasmModule });
-// Configured below, so the configuration is not locked at startup.
+
 const connection = new DuckDB({ lockConfiguration: false }).connect();
 
 const [gatekeeper] = await connection.query(
@@ -19,7 +16,6 @@ const [gatekeeper] = await connection.query(
 );
 assert.equal(gatekeeper?.extension_version, process.argv[3]);
 
-// TIMESTAMPTZ needs icu for time zones, arithmetic and bucketing.
 await connection.execute("SET TimeZone = 'Asia/Kolkata'");
 const [tz] = await connection.query(`
   SELECT

@@ -51,8 +51,8 @@ const DEFAULT_OMIT_KEYS = ["uuid", "live"] as const;
  * flag has to work whether pages are addressed by cursor, opaque token, or
  * offset.
  */
-// `any` for the same reason as `pagination` below: the strategy owns this type
-// and nothing here can name it without leaking a generic through every call site.
+
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type MetaPageParam = { page: any; _meta: boolean };
 
@@ -93,10 +93,10 @@ export type DataTableQueryOptionsConfig<TData, TMeta> = {
    * `offsetPagination` and `opaqueCursorPagination` for endpoints that page
    * some other way.
    */
-  // `any` on the page param is deliberate: the param type is existential — the
-  // strategy owns it and nothing else in this config refers to it, so surfacing
-  // it as a third generic would force every call site that names `TData` and
-  // `TMeta` to name it too, just to keep the default.
+  
+  
+  
+  
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pagination?: PaginationStrategy<any>;
   /** Extra search keys to clear from the request and the cache key. */
@@ -121,8 +121,8 @@ export function createDataTableQueryOptions<TData, TMeta>(
   config: DataTableQueryOptionsConfig<TData, TMeta>,
 ) {
   const pagination = config.pagination ?? timestampCursorPagination();
-  // Both the request and the cache key drop these. Kept as a plain object so
-  // spreading it cannot be reordered into a no-op by a later key.
+  
+  
   const cleared: Record<string, null> = {};
   for (const key of [...DEFAULT_OMIT_KEYS, ...(config.omitKeys ?? [])]) {
     cleared[key] = null;
@@ -134,9 +134,9 @@ export function createDataTableQueryOptions<TData, TMeta>(
       _meta: true,
     };
 
-    // Normalize empty arrays to null. nuqs serializes `[]` as `key=` rather
-    // than dropping it, which splits the cache key from an unset filter and
-    // pads every request with one empty param per untouched filter.
+    
+    
+    
     const normalized: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(search)) {
       if (Array.isArray(value) && value.length === 0) {
@@ -149,8 +149,8 @@ export function createDataTableQueryOptions<TData, TMeta>(
     const stableKey = config.searchParamsSerializer({
       ...normalized,
       ...cleared,
-      // The page param is not part of the identity of the list — every page of
-      // one filter state belongs under one key.
+      
+      
       ...Object.fromEntries(pagination.pageParamKeys.map((key) => [key, null])),
     });
 
@@ -162,10 +162,10 @@ export function createDataTableQueryOptions<TData, TMeta>(
           ...cleared,
         });
 
-        // Appended after serialization on purpose: `_meta` is a transport-level
-        // control param, not part of any consumer's search-param schema. Routing
-        // it through the serializer would either pollute every consumer's parser
-        // contract or be silently dropped by an allow-list serializer.
+        
+        
+        
+        
         const url = resolveUrl(
           config.transport,
           `${config.apiEndpoint}${serialize}`,

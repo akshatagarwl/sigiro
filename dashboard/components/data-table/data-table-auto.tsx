@@ -53,9 +53,9 @@ export function DataTableAuto({
     [definition],
   );
 
-  // Merge `sort` BEFORE createSchema so `defaults` cannot disagree with
-  // `definition` — splicing it in afterwards left `definition.sort` present
-  // while `defaults.sort` was missing.
+  
+  
+  
   const filterSchema = React.useMemo(
     () => generateFilterSchema(definition, { sort: field.sort() }),
     [definition],
@@ -152,7 +152,7 @@ function AutoSheetSlot({
 }) {
   const { table, rowSelection, filterFields } = useDataTable<AutoRow, unknown>();
   const selectedRowKey = Object.keys(rowSelection)?.[0];
-  // The dataset, not the stable table instance, owns the selected payload.
+  
   const selectedRow = React.useMemo(
     () => data.find((row, index) => (getRowId?.(row, index) ?? String(index)) === selectedRowKey),
     [data, getRowId, selectedRowKey],

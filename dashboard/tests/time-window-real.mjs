@@ -17,8 +17,6 @@ import { chromium } from "playwright";
 
 import { otlpProfileBody } from "../../tests/cloud/harness.ts";
 
-// Real OTLP ingestion -> isolated Sigiro -> actual exported dashboard -> browser.
-// No request mocking. Evidence/data are retained; only owned processes are stopped.
 const binary = process.env.SIGIRO_BIN;
 assert.ok(
   binary && existsSync(binary),
@@ -300,7 +298,7 @@ try {
     );
     console.log("PASS", report.checks.at(-1));
   }
-  // Removing inventory must not remove service scope or lose absolute windows.
+
   await page.goto(
     `${origin}/dashboard/?timeStart=${start}&timeEnd=${end}&service=${service}`
   );
@@ -330,7 +328,7 @@ try {
     "Overview service filter and Profiles navigation retain service/window across back, forward, reload"
   );
   console.log("PASS", report.checks.at(-1));
-  // Apply a genuinely different absolute range in the browser, not just a URL.
+
   await page.goto(
     `${origin}/dashboard/logs/?timeStart=${start}&timeEnd=${end}`
   );
@@ -361,7 +359,7 @@ try {
   report.checks.push(
     "Actual absolute picker edit changes visible ingested rows and survives reload"
   );
-  // Real timer, real SQL, real ingested rows: a near-boundary row must age out.
+
   const anchor = Date.now();
   await ingest("/v1/logs", {
     resourceLogs: [

@@ -60,15 +60,6 @@ export function StageList({
 
           return (
             <li key={row.id}>
-              {/*
-                The whole row is the target, not just the words: a 12.5px label is
-                a poor thing to hit, and the row is already the unit the eye reads.
-                `h-7` is the vendored row height, kept so the rail's rhythm and the
-                terminal beside it still line up.
-
-                `aria-current="step"` stays on the element that carries the state,
-                which is now the button.
-              */}
               <button
                 type="button"
                 aria-current={row.status === "active" ? "step" : undefined}
@@ -129,7 +120,6 @@ export function StageList({
                 </span>
 
                 {row.status === "active" && !reduced ? (
-                  /* The sweep marks which stage is running. */
                   <motion.span
                     className="min-w-0 flex-1 truncate bg-[linear-gradient(90deg,var(--muted-foreground)_38%,var(--foreground)_50%,var(--muted-foreground)_62%)] [background-size:220%_100%] bg-clip-text text-[12.5px] font-medium text-transparent"
                     animate={{ backgroundPosition: ["120% 0", "-120% 0"] }}
@@ -150,19 +140,6 @@ export function StageList({
                 )}
 
                 {row.meta ? (
-                  /*
-                    Reserved, not conditional. The owner appears only once a stage
-                    is done, but the column holds its width the whole time —
-                    rendering it conditionally would resize every label the moment
-                    a stage completed, which is a layout shift mid-scroll.
-
-                    The `sr-only` separator is the fix for `textContent` reading
-                    "Detectsigiro": two adjacent spans have nothing between them,
-                    and a plain space would become an anonymous flex item with
-                    width of its own. It shares the `aria-hidden` state of the
-                    value it introduces, so a screen reader hears "Detect, sigiro"
-                    once the stage is done and just "Detect" before that.
-                  */
                   <span
                     aria-hidden={row.status !== "done"}
                     className={`shrink-0 transition-opacity duration-200 ${
@@ -181,9 +158,6 @@ export function StageList({
         })}
       </ol>
 
-      {/* The hook's own sentence, announced politely. Unthrottled it would fire on
-          every step of a scroll; the terminal only re-renders once per stage, so
-          this is already one announcement per stage. */}
       <span role="status" className="sr-only">
         {complete ? "All stages complete" : sentence}
       </span>

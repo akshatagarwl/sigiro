@@ -125,8 +125,6 @@ async function main(): Promise<void> {
   );
   if (text) console.log(text);
 
-  // 200 accepted, 202 accepted-pending-key-validation. Anything else is a real
-  // failure and must fail the deploy step rather than pass silently.
   if (res.status !== 200 && res.status !== 202) process.exit(1);
 }
 

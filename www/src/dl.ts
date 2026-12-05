@@ -40,10 +40,6 @@ export const GET: APIRoute = async ({ params }) => {
 
   if (!isSafe(key)) return new Response("bad request\n", { status: 400 });
 
-  // `cloudflare:workers` and not `Astro.locals.runtime.env`, which was tried first
-  // and answers with a 500 that says so: the adapter removed that accessor in Astro
-  // v6 and points at this import instead. It is the same import the Next route
-  // handler used, and it types against `worker-configuration.d.ts`.
   const object = await env.DOWNLOADS.get(key);
   if (!object) return new Response("not found\n", { status: 404 });
 

@@ -185,7 +185,7 @@ export function buildDiffTree(
     node.value = Math.max(va, vb);
     node.delta = vb - va;
   }
-  // A node must be at least as wide as its children together.
+
   const fix = (node: MutableNode): number => {
     let sum = 0;
     for (const child of node.children.values()) sum += fix(child);
@@ -197,8 +197,6 @@ export function buildDiffTree(
 }
 
 function freezeDiff(node: MutableNode): FlameNode {
-  // d3-flame-graph sums `delta` up the tree when computeDelta is on, so each
-  // node carries only its self delta.
   let childDelta = 0;
   for (const child of node.children.values()) childDelta += child.delta;
   return {

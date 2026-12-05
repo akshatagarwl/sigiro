@@ -251,25 +251,16 @@ export function AuthCard({ page, title, intro }: Props): React.ReactElement {
   const [otpValue, setOtpValue] = useState("");
   const otpRef = useRef<HTMLInputElement>(null);
   const verifyInFlight = useRef(false);
-  // The email form is server-rendered, so it is visible and clickable before
-  // this island hydrates. A submit in that window was a native GET: the page
-  // reloaded with the address in the URL and no code was sent. The button
-  // stays disabled until `onSubmit` is attached.
+
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
 
-  // The shell's "codes expire after five minutes" footnote is about the email
-  // and code steps only. On approval, consent and success screens it read as
-  // if another code were coming. It lives outside this island, so it is found
-  // by id.
   useEffect(() => {
     document
       .getElementById("auth-footnote")
       ?.toggleAttribute("hidden", phase !== "email" && phase !== "code");
   }, [phase]);
 
-  // `import.meta.env.SSR` is replaced at build time, so the server render gets
-  // an empty query and the browser gets the real one without sniffing globals.
   const params = new URLSearchParams(
     import.meta.env.SSR ? "" : location.search
   );
@@ -296,8 +287,6 @@ export function AuthCard({ page, title, intro }: Props): React.ReactElement {
   }, []);
 
   const signedIn = useCallback(async (): Promise<boolean> => {
-    // Signed-out responses are the JSON literal `null`, NOT a 401, so the status
-    // code alone cannot answer this question.
     const body = await request<SessionBody | null>("/get-session");
     setAccount(body?.user?.email ?? "");
     return Boolean(body?.session);
@@ -310,10 +299,7 @@ export function AuthCard({ page, title, intro }: Props): React.ReactElement {
 
   const finishOAuthLogin = useCallback(async (): Promise<boolean> => {
     if (!oauthQuery) return false;
-    // `/oauth2/continue` rejects a body without one of `selected`, `created`
-    // or `postLogin` ("Missing parameters"). `selected` resumes authorization
-    // for the account that just signed in; `created` does the same for one
-    // that was just registered.
+
     const body =
       page === "sign-up"
         ? { oauth_query: oauthQuery, created: true }
@@ -429,9 +415,6 @@ export function AuthCard({ page, title, intro }: Props): React.ReactElement {
       return;
     }
 
-    // A browser OAuth client gets a token for the session's active workspace.
-    // Sign-in always activates the personal one, so a member of several must
-    // be asked, or a shared workspace's dashboard silently opens empty.
     if (oauthQuery && (await askForWorkspace())) return;
 
     if (page === "consent") {
@@ -522,8 +505,7 @@ export function AuthCard({ page, title, intro }: Props): React.ReactElement {
       setBusy(true);
       setError("");
       setStatus("Verifying…");
-      // The name is optional and only used if this code creates the account:
-      // better-auth ignores it for an address that already has one.
+
       const trimmedName = name.trim();
       const body = trimmedName
         ? { email, otp: code, name: trimmedName }
@@ -707,9 +689,7 @@ export function AuthCard({ page, title, intro }: Props): React.ReactElement {
 
   if (phase === "done") {
     const accountSetup = page === "sign-in" || page === "sign-up";
-    // The step's own heading, not the page's: "Sign in to Sigiro" and
-    // "Enter your email" above a signed-in confirmation read as a form that
-    // did not submit.
+
     return (
       <>
         <div id="success" className="grid gap-3">
@@ -1119,17 +1099,8 @@ export function AuthCard({ page, title, intro }: Props): React.ReactElement {
   return (
     <>
       {header}
-      {/*
-        `gap-1`, not `gap-3`: each field already reserves room above it for the
-        raised label and below it for a hint, so a 12px gap on top of that left
-        ~54px of air between Name and Email.
-      */}
+
       <form id="email-form" className="grid gap-1" onSubmit={sendCode}>
-        {/*
-          One card for both sign-in and sign-up: a one-time code creates the
-          account the first time an address uses it, so there is nothing a
-          separate sign-up page could ask that this one cannot.
-        */}
         {(page === "sign-in" || page === "sign-up") && (
           <div className="grid gap-2">
             <Label htmlFor="name">Name (optional)</Label>

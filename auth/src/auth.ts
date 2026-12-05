@@ -224,9 +224,6 @@ export const createAuthOptions = (runtime: AuthRuntime) =>
                 const registeredTenantId = referenceId ?? client.referenceId;
                 let tenantId: string;
                 if (referenceId && user?.id) {
-                  // Bound to a user's chosen workspace (device approval).
-                  // Re-checked on every refresh: removing a member from a
-                  // workspace must end their access to it.
                   const memberships = await runtime.membershipsForUser(user.id);
                   if (!memberships.includes(referenceId))
                     throw new APIError("BAD_REQUEST", {
@@ -278,7 +275,7 @@ export const createAuthOptions = (runtime: AuthRuntime) =>
       oauthDeviceAuthorization({
         verificationUri: `${new URL(runtime.baseURL).origin}/device`,
       }),
-      // After oauthDeviceAuthorization(): it wraps that plugin's grant.
+
       deviceTenant(),
       cimd({
         fetchClientMetadataResource: runtime.fetchClientMetadataResource,

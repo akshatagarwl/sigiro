@@ -43,8 +43,6 @@ const json = async (response: Response): Promise<JsonObject | string> => {
   }
 };
 
-// Tokens are deliberately never refreshed or persisted: a reload must
-// reauthorize and all token state is confined to this module's memory.
 const ensureAccessToken = async (): Promise<string> => {
   if (callbackPromise) await callbackPromise;
   return oauthFlow.ensureAccessToken();
