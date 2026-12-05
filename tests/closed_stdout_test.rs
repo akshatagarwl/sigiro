@@ -5,11 +5,11 @@
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Stdio};
 
+/// Runs `sigiro status` into a pipe whose read end is closed before it writes,
+/// as with `sigiro status | true`. Nothing listens on the endpoint, so it
+/// answers fast with an "unreachable" report and writes that to stdout.
 #[test]
 fn a_client_command_with_a_closed_stdout_exits_without_a_panic() {
-    // A pipe whose read end is closed before the command writes, as with
-    // `sigiro status | true`. Nothing listens on the endpoint, so the command
-    // answers fast with an "unreachable" report and writes it to stdout.
     let (reader, writer) = std::io::pipe().expect("pipe");
     drop(reader);
     let output = Command::new(env!("CARGO_BIN_EXE_sigiro"))
