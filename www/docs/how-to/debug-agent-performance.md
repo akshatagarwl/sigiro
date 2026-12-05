@@ -227,6 +227,22 @@ sequence. Do not recommend a cheaper model unless the evidence shows which calls
 are mechanical enough to move safely.
 ```
 
+### Find prompt-cache rewrites
+
+```text
+Find model calls for service <service-name> from <UTC start> to <UTC end> that
+read zero cached input tokens but wrote some (cache_creation or cache_write).
+For each, find the previous successful call in the same conversation, looking
+back before <UTC start> so early calls are not mistaken for first calls. Classify
+each rewrite by the gap between the two calls' start times: first call, within
+the cache lifetime (warm: the prefix changed), past it (expected expiry), or
+unknown. Report counts against all calls, written tokens and estimated call cost,
+keeping any provider-reported reason apart from client-side guesses. For warm
+rewrites, name what changed just before them (a tool added, the system prompt
+replaced, a retry) and whether the next call read the cache again. Don't call
+total call cost avoidable spend.
+```
+
 ### Compare before and after
 
 ```text
