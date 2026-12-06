@@ -1,19 +1,10 @@
 {
   description = "sigiro: a single-binary OpenTelemetry backend";
 
-  # Sigiro outputs and prebuilt DuckDB come from signed binary caches. Nix
-  # honours this for trusted users; otherwise add the settings to nix.conf
-  # (CONTRIBUTING.md).
-  nixConfig = {
-    extra-substituters = [
-      "https://akshat-sigiro-builds.cachix.org"
-      "https://github.com/akshatagarwl/duckdb-static/releases/download/nix-cache"
-    ];
-    extra-trusted-public-keys = [
-      "akshat-sigiro-builds.cachix.org-1:YjaKP3P+EoMjSjDAN1yI5U5dbZr5l9yNI5qeFphJvA8="
-      "duckdb-static.github.akshatagarwl-1:1yQ0flJ3vpCoIicGqSTO8gHezxiCOj2M0VLyJXXqQVQ="
-    ];
-  };
+  # The signed binary caches (sigiro outputs, prebuilt DuckDB) belong in the
+  # machine's nix.conf (CONTRIBUTING.md), not in a nixConfig here: Nix applies
+  # a flake's nixConfig only for trusted users, and for everyone else it asks
+  # on the terminal (which hangs direnv) or warns that it ignored the keys.
 
   inputs = {
     # DuckDB with every extension sigiro uses compiled in, as one static
