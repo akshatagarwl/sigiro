@@ -142,8 +142,9 @@ After changing a `pnpm-lock.yaml`, update the matching `hash`: dashboard in
 error.
 
 Without the duckdb-static cache, the first build compiles DuckDB (most of an
-hour). Nix uses the cache the flake declares only for trusted users; otherwise
-add it to `/etc/nix/nix.conf` (or `nix.settings` on NixOS):
+hour). The flake declares no caches itself; add them to `/etc/nix/nix.conf`
+(or `nix.settings` on NixOS, or `determinateNix.customSettings` with
+Determinate Nix):
 
 ```
 extra-substituters = https://akshat-sigiro-builds.cachix.org https://github.com/akshatagarwl/duckdb-static/releases/download/nix-cache
