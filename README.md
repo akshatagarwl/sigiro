@@ -223,7 +223,9 @@ The CLI prints JSON. The tables are listed in the
 
 ## Hosted
 
-Don't want to run it? Use the hosted service at [sigiro.com](https://sigiro.com):
+sigiro is built to run on your own machine or server. A hosted beta exists at
+[sigiro.com](https://sigiro.com), but it is frozen: it keeps running and gets no
+new features ([#147](https://github.com/akshatagarwl/sigiro/issues/147)). To try it:
 
 ```bash
 sigiro signup --name "Your Name" --email you@example.com
