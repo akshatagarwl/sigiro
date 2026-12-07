@@ -163,7 +163,8 @@ SQL and query results used for the comparison.
 Sigiro exposes two machine interfaces:
 
 - `GET http://127.0.0.1:9999/openapi.json` for the HTTP API;
-- `sigiro mcp` for stdio MCP tools: `list_services` and `run_query`.
+- `sigiro mcp` for stdio MCP tools: `list_services`, `describe_service` and
+  `run_query`.
 
 For Pi (1.7 or later), Claude Code and Codex, register it from a shell:
 

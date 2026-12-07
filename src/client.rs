@@ -141,6 +141,29 @@ impl SigiroClient {
             .context("failed to parse services response")
     }
 
+    /// GET /v1/services/{name} — the shape of one service's telemetry.
+    pub async fn describe_service(
+        &self,
+        name: &str,
+        hours: Option<u32>,
+    ) -> Result<crate::describe::ServiceDescription> {
+        let mut url = reqwest::Url::parse(&format!("{}/v1/services/", self.base_url))
+            .context("invalid server URL")?;
+        url.path_segments_mut()
+            .map_err(|()| anyhow::anyhow!("server URL cannot have a path"))?
+            .pop_if_empty()
+            .push(name);
+        let mut req = self.http.get(url);
+        if let Some(hours) = hours {
+            req = req.query(&[("hours", hours)]);
+        }
+        let resp = self.send(req).await?;
+        let resp = self.expect_ok(resp).await?;
+        resp.json()
+            .await
+            .context("failed to parse service description")
+    }
+
     /// Read a 2xx JSON body, or turn the failure into an error that carries the
     /// server's own reason.
     async fn json_or_error(&self, resp: reqwest::Response) -> Result<serde_json::Value> {

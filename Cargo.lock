@@ -4480,6 +4480,7 @@ dependencies = [
  "sha2 0.11.1",
  "sigiro-core",
  "sigiro-segments",
+ "strsim",
  "tempfile",
  "thiserror 2.0.21",
  "tikv-jemallocator",

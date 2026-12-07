@@ -174,7 +174,7 @@ image has no shell and no `curl`.
 ## mcp
 
 `sigiro mcp` starts a stdio Model Context Protocol server. It exposes
-`list_services` and `run_query`, plus the documentation tools (`search_docs`,
+`list_services`, `describe_service` and `run_query`, plus the documentation tools (`search_docs`,
 `get_page`, `list_pages`, `get_navigation`), so an analysis agent can inspect
 sigiro without constructing HTTP requests itself. It uses the server chosen as
 above, so after `sigiro auth login` it reads your hosted workspace with the

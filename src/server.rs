@@ -38,6 +38,7 @@ use tracing_attributes::instrument;
         dashboard_auth_config,
         query_handler,
         services_handler,
+        service_detail_handler,
         alerts_handler,
         alerts_replay_handler,
         trace_detail_handler,
@@ -51,6 +52,10 @@ use tracing_attributes::instrument;
             crate::auth::DashboardAuthConfig,
             ServicesResponse,
             ServiceEntry,
+            crate::describe::ServiceDescription,
+            crate::describe::AttributeKey,
+            crate::describe::MetricShape,
+            crate::describe::SampledRows,
             AlertsResponse,
             AlertsReplayResponse,
             crate::alerts::AlertInstance,
@@ -484,6 +489,7 @@ pub fn build_http_router(app_state: Arc<AppState>) -> Router {
         )
         .typed_post(query_handler)
         .typed_get(services_handler)
+        .typed_get(service_detail_handler)
         .typed_get(alerts_handler)
         .typed_post(alerts_replay_handler)
         .typed_get(trace_detail_handler)
@@ -1421,6 +1427,12 @@ async fn services_handler(
     State(state): State<Arc<AppState>>,
     Extension(auth): Extension<TenantId>,
 ) -> ApiResult<Json<ServicesResponse>> {
+    let services = load_services(&state, &auth).await?;
+    Ok(Json(ServicesResponse { services }))
+}
+
+/// Every service with its first and last timestamp and per-signal counts.
+async fn load_services(state: &AppState, auth: &TenantId) -> ApiResult<Vec<ServiceEntry>> {
     let prefix = ProjectPool::prefix();
     let sql = format!(
         "SELECT service_name, \
@@ -1457,7 +1469,7 @@ async fn services_handler(
          GROUP BY service_name \
          ORDER BY total_count DESC, service_name ASC"
     );
-    let (results, truncated) = execute_sql(&state, &auth, &sql)
+    let (results, truncated) = execute_sql(state, auth, &sql)
         .await
         .map_err(|e| query_api_error("services query failed", &e))?;
     if truncated {
@@ -1486,8 +1498,152 @@ async fn services_handler(
             total_count: row.total_count,
         });
     }
+    Ok(services)
+}
 
-    Ok(Json(ServicesResponse { services }))
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+struct ServiceDetailQuery {
+    /// Hours of telemetry to describe, ending now. Default 24, at most 720.
+    hours: Option<u32>,
+}
+
+#[derive(serde::Deserialize)]
+struct AttributeRow {
+    scope: String,
+    key: String,
+    rows: i64,
+    sampled: i64,
+    types: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct MetricRow {
+    name: String,
+    kind: String,
+    unit: Option<String>,
+    temporality: Option<i64>,
+    monotonic: Option<bool>,
+    points: i64,
+    attribute_keys: Option<Vec<String>>,
+}
+
+/// GET /v1/services/{name}: the shape of one service's telemetry, read from
+/// the data, so an agent can write correct SQL for any producer.
+#[utoipa::path(
+    get,
+    path = "/v1/services/{name}",
+    tag = "Telemetry",
+    operation_id = "describe-service",
+    summary = "Describe one service",
+    description = "What one service's telemetry looks like, read from the data: \
+the span, log and resource attribute keys in a sample of up to 10,000 recent rows, with how \
+often each appears and its JSON types, and every metric with its OTLP kind, temporality, \
+monotonicity, unit, data point attribute keys and how to total it. Use it before writing \
+SQL against a service you have not seen. An unknown name returns 404 with the closest \
+known names.",
+    params(
+        ("name" = String, Path, description = "Service name, as listed by /v1/services"),
+        ServiceDetailQuery
+    ),
+    responses(
+        (status = 200, description = "Service description", body = crate::describe::ServiceDescription),
+        (status = 404, description = "No telemetry for this service name")
+    ),
+)]
+#[instrument(skip_all)]
+async fn service_detail_handler(
+    path: ServiceDetailPath,
+    axum::extract::Query(query): axum::extract::Query<ServiceDetailQuery>,
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<TenantId>,
+) -> ApiResult<Json<crate::describe::ServiceDescription>> {
+    use crate::describe;
+
+    let hours = query.hours.unwrap_or(24).clamp(1, 720);
+    let services = load_services(&state, &auth).await?;
+    if !services.iter().any(|s| s.name == path.name) {
+        let known: Vec<String> = services.into_iter().map(|s| s.name).collect();
+        let closest = describe::closest_names(&path.name, &known);
+        let detail = if closest.is_empty() {
+            format!(
+                "no telemetry for service '{}'; list services with GET /v1/services",
+                path.name
+            )
+        } else {
+            format!(
+                "no telemetry for service '{}'; did you mean: {}",
+                path.name,
+                closest.join(", ")
+            )
+        };
+        return Err(axum_anyhow::not_found("unknown service", &detail));
+    }
+
+    let prefix = ProjectPool::prefix();
+    let service = escape_sql_string(&path.name);
+    let (rows, _) = execute_sql(
+        &state,
+        &auth,
+        &describe::attributes_sql(prefix, &service, hours),
+    )
+    .await
+    .map_err(|e| query_api_error("attribute profile failed", &e))?;
+    let mut sampled = describe::SampledRows::default();
+    let mut attributes = Vec::new();
+    for row in rows {
+        let row: AttributeRow = serde_json::from_value(row)
+            .map_err(|e| bad_request("attribute profile failed", &e.to_string()))?;
+        match row.scope.as_str() {
+            "span" => sampled.spans = row.sampled,
+            "log" => sampled.logs = row.sampled,
+            _ => {}
+        }
+        let presence = if row.sampled > 0 {
+            row.rows as f64 / row.sampled as f64
+        } else {
+            0.0
+        };
+        let promotion_candidate = describe::is_promotion_candidate(&row.key, presence, &row.types);
+        attributes.push(describe::AttributeKey {
+            scope: row.scope,
+            key: row.key,
+            presence: (presence * 1000.0).round() / 1000.0,
+            types: row.types,
+            promotion_candidate,
+        });
+    }
+
+    let (rows, _) = execute_sql(
+        &state,
+        &auth,
+        &describe::metrics_sql(prefix, &service, hours),
+    )
+    .await
+    .map_err(|e| query_api_error("metric profile failed", &e))?;
+    let mut metrics = Vec::new();
+    for row in rows {
+        let row: MetricRow = serde_json::from_value(row)
+            .map_err(|e| bad_request("metric profile failed", &e.to_string()))?;
+        metrics.push(describe::MetricShape {
+            how_to_total: describe::how_to_total(&row.kind, row.temporality, row.monotonic),
+            temporality: describe::temporality_name(row.temporality),
+            name: row.name,
+            kind: row.kind,
+            unit: row.unit.filter(|u| !u.is_empty()),
+            monotonic: row.monotonic,
+            points: row.points,
+            attribute_keys: row.attribute_keys.unwrap_or_default(),
+        });
+    }
+
+    Ok(Json(describe::ServiceDescription {
+        name: path.name,
+        window_hours: hours,
+        sampled,
+        attributes,
+        metrics,
+    }))
 }
 
 #[derive(serde::Deserialize, utoipa::IntoParams)]

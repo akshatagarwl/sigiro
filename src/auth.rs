@@ -858,6 +858,11 @@ fn required_http_scope(method: &axum::http::Method, path: &str) -> Result<&'stat
     match (method, path) {
         (&Method::POST, "/v1/query" | "/query") => Ok(QUERY_READ_SCOPE),
         (&Method::GET, "/v1/services" | "/services") => Ok(SERVICES_READ_SCOPE),
+        (&Method::GET, path)
+            if path.starts_with("/v1/services/") || path.starts_with("/services/") =>
+        {
+            Ok(SERVICES_READ_SCOPE)
+        }
         (&Method::GET, "/v1/auth/validate" | "/auth/validate") => Ok(AUTHENTICATED_SCOPE),
         (&Method::GET, "/v1/alerts" | "/alerts") => Ok(ALERTS_READ_SCOPE),
 

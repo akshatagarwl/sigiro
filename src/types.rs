@@ -154,6 +154,13 @@ pub struct QueryPath;
 #[typed_path("/services")]
 pub struct ServicesPath;
 
+/// Route: GET /services/{name}
+#[derive(Debug, Clone, Deserialize, TypedPath)]
+#[typed_path("/services/{name}")]
+pub struct ServiceDetailPath {
+    pub(crate) name: String,
+}
+
 /// Route: GET /alerts
 #[derive(Debug, Clone, TypedPath)]
 #[typed_path("/alerts")]

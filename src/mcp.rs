@@ -53,6 +53,15 @@ pub struct QueryArgs {
     pub(crate) sql: String,
 }
 
+#[derive(Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct DescribeServiceArgs {
+    /// Service name, as returned by `list_services`.
+    pub(crate) service: String,
+    /// Hours of telemetry to describe, ending now. Default 24.
+    pub(crate) hours: Option<u32>,
+}
+
 /// The MCP tool surface over a running sigiro server.
 #[derive(Clone)]
 pub struct SigiroMcp {
@@ -256,6 +265,27 @@ if service count exceeds SIGIRO_MAX_RESULT_ROWS."
     }
 
     #[tool(
+        description = "What one service's telemetry looks like, read from the data. It lists \
+the span, log and resource attribute keys from up to 10,000 recent rows, with how often each \
+appears and its JSON types, and every metric with its kind, temporality, monotonicity, unit, \
+data point attribute keys and how to total it. Call it before writing SQL for a service: it \
+shows which keys a producer really sends (for example token counts under `input_tokens` \
+rather than `gen_ai.usage.input_tokens`) and whether a metric must be summed or differenced. \
+An unknown name fails with the closest known names."
+    )]
+    async fn describe_service(
+        &self,
+        Parameters(args): Parameters<DescribeServiceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let response = self
+            .client
+            .describe_service(&args.service, args.hours)
+            .await
+            .map_err(|e| upstream_error("describe_service failed", &e))?;
+        json_result(&response)
+    }
+
+    #[tool(
         description = "Execute read-only SQL against allowlisted telemetry tables: one \
 SELECT, WITH, DESCRIBE or SUMMARIZE statement. On a self-hosted server, `DESCRIBE sigiro_spans` \
 lists a table's columns (information_schema is not readable). Every `*timestamp` column is a TIMESTAMPTZ and the session time zone is UTC: bound it with \
@@ -283,7 +313,8 @@ impl ServerHandler for SigiroMcp {
         let mut info = ServerConfig::default();
         info.instructions = Some(
             "Observability tools over a sigiro server. Use `list_services` to find a \
-service, then `run_query` to inspect its raw telemetry. Bound every query by \
+service, `describe_service` to learn its attribute keys and metric shapes, then `run_query` \
+to inspect its raw telemetry. Bound every query by \
 `timestamp` with TIMESTAMPTZ values (`now() - INTERVAL '1 hour'`, or `make_timestamptz(<µs>)`); \
 comparing it to a bare integer fails. Query results render timestamps, `duration` and \
 intervals in MICROSECONDS."

@@ -80,6 +80,7 @@ nutype = { version = "0.8", features = ["regex", "serde"] }
 secrecy = "0.10"
 serde_json = "1"
 sha2 = "0.11"
+strsim = "0.11"
 tracing = "0.1"
 tracing-attributes = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "ansi"] }

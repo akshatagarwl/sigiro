@@ -200,8 +200,8 @@ curl -s localhost:9999/v1/query --data-binary \
 [{"service_name":"checkout","spans":6759},{"service_name":"inventory","spans":4502},{"service_name":"latency-probe","spans":1}]
 ```
 
-Give your agent the MCP server (`list_services`, `run_query`, plus docs search)
-and the `debug-with-sigiro` skill:
+Give your agent the MCP server (`list_services`, `describe_service`, `run_query`,
+plus docs search) and the `debug-with-sigiro` skill:
 
 ```bash
 claude mcp add sigiro -- sigiro mcp   # or: codex mcp add …, pi mcp add …

@@ -54,6 +54,7 @@ hosted login themselves. Register them once with `sigiro mcp` as a stdio server
 | Step | MCP tool | HTTP |
 |---|---|---|
 | Which services exist, and since when | `list_services` | `GET /v1/services` |
+| What one service sends: attribute keys, their types and how often they appear, metric kinds and how to total each | `describe_service` | `GET /v1/services/{name}` |
 | Ask a question | `run_query` | `POST /v1/query`, SQL as the `text/plain` body |
 | One whole trace | `run_query` on `trace_id` | `GET /v1/traces/{trace_id}` |
 | Alerts that fired | | `GET /v1/alerts` |

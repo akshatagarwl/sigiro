@@ -181,6 +181,7 @@ async fn stdio_composition_discovers_proxies_and_isolates_docs() -> anyhow::Resu
             "list_pages".to_string(),
             "get_navigation".to_string(),
             "list_services".to_string(),
+            "describe_service".to_string(),
             "run_query".to_string(),
         ])
     );
@@ -319,7 +320,7 @@ async fn unreachable_docs_fall_back_to_the_built_in_docs() -> anyhow::Result<()>
     let mut advertised = advertised;
     advertised.sort_by(|a, b| a.name.cmp(&b.name));
     assert_eq!(advertised, expected);
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 7);
     assert_eq!(results[0].is_error, None);
     assert_eq!(routes(&results[0])[0], "/docs/how-to/executor");
     Ok(())

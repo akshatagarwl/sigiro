@@ -5,6 +5,7 @@ pub mod client;
 pub mod config;
 pub(crate) mod dashboard;
 mod declared_schema;
+pub mod describe;
 pub mod disk_gate;
 pub(crate) mod docs;
 pub mod docs_mcp;
