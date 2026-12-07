@@ -15,6 +15,7 @@ import {
   useLocalMode,
   useWorkspace,
 } from "@/components/sigiro/auth-gate";
+import { UnnamedServicesNotice } from "@/components/sigiro/unnamed-services-notice";
 import { SiteHeader } from "@/components/site-header";
 import { ControlsProvider, useControls } from "@/lib/sigiro/controls";
 import { auth } from "@/lib/sigiro/query";
@@ -138,6 +139,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <SiteHeader />
                 </header>
                 <AlertDeliveryNotice />
+                <UnnamedServicesNotice />
                 <main
                   id="main-content"
                   tabIndex={-1}

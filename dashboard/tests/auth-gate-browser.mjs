@@ -147,6 +147,32 @@ try {
   console.log(
     "PASS: unsupported issuer fails closed rather than redirecting to Sigiro Cloud"
   );
+
+  const unnamed = await browser.newPage();
+  await unnamed.route("**/v1/auth/config", (route) =>
+    route.fulfill({ json: { mode: "open" } })
+  );
+  await unnamed.route("**/v1/alerts?**", (route) =>
+    route.fulfill({ json: {} })
+  );
+  await unnamed.route("**/v1/query", (route) =>
+    route.fulfill({
+      json: (route.request().postData() ?? "").includes(
+        "starts_with(service_name, 'unknown_service:')"
+      )
+        ? [{ s: "unknown_service:python3" }]
+        : [],
+    })
+  );
+  await unnamed.goto(`${origin}/dashboard/`);
+  const notice = unnamed.locator('[data-notice="unnamed-services"]');
+  await notice.waitFor();
+  const noticeText = await notice.innerText();
+  assert.ok(noticeText.includes("unknown_service:python3"));
+  assert.ok(noticeText.includes("OTEL_SERVICE_NAME"));
+  console.log(
+    "PASS: telemetry without a service name shows the OTEL_SERVICE_NAME notice"
+  );
 } finally {
   await browser.close();
 }

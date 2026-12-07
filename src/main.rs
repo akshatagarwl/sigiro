@@ -334,15 +334,26 @@ async fn main() -> Result<()> {
             let recent_ingest = if matches!(state.as_str(), "ready" | "starting") {
                 match &client {
                     Ok(client) => match client.query(
-                        "SELECT (SELECT count(*) FROM lake.sigiro_spans WHERE timestamp > CAST(CURRENT_TIMESTAMP AS TIMESTAMP) - interval 5 minute) AS spans_5m, (SELECT count(*) FROM lake.sigiro_logs WHERE timestamp > CAST(CURRENT_TIMESTAMP AS TIMESTAMP) - interval 5 minute) AS logs_5m, CAST((SELECT max(timestamp) FROM lake.sigiro_spans) AS VARCHAR) AS last_span_ts, CAST((SELECT max(timestamp) FROM lake.sigiro_logs) AS VARCHAR) AS last_log_ts",
+                        "SELECT (SELECT count(*) FROM lake.sigiro_spans WHERE timestamp > CAST(CURRENT_TIMESTAMP AS TIMESTAMP) - interval 5 minute) AS spans_5m, (SELECT count(*) FROM lake.sigiro_logs WHERE timestamp > CAST(CURRENT_TIMESTAMP AS TIMESTAMP) - interval 5 minute) AS logs_5m, CAST((SELECT max(timestamp) FROM lake.sigiro_spans) AS VARCHAR) AS last_span_ts, CAST((SELECT max(timestamp) FROM lake.sigiro_logs) AS VARCHAR) AS last_log_ts, (SELECT list(DISTINCT service_name ORDER BY service_name) FROM (SELECT service_name FROM lake.sigiro_spans WHERE timestamp > CAST(CURRENT_TIMESTAMP AS TIMESTAMP) - interval 5 minute UNION ALL SELECT service_name FROM lake.sigiro_logs WHERE timestamp > CAST(CURRENT_TIMESTAMP AS TIMESTAMP) - interval 5 minute) WHERE service_name = 'unknown_service' OR starts_with(service_name, 'unknown_service:')) AS unnamed_services_5m",
                     ).await {
                         Ok(rows) => rows.into_iter().next().map(|r| {
-                            serde_json::json!({
+                            let unnamed = r
+                                .get("unnamed_services_5m")
+                                .and_then(serde_json::Value::as_array)
+                                .filter(|names| !names.is_empty());
+                            let mut ingest = serde_json::json!({
                                 "spans_5m": r.get("spans_5m").cloned().unwrap_or(serde_json::Value::Null),
                                 "logs_5m": r.get("logs_5m").cloned().unwrap_or(serde_json::Value::Null),
                                 "last_span_ts": r.get("last_span_ts").cloned().unwrap_or(serde_json::Value::Null),
                                 "last_log_ts": r.get("last_log_ts").cloned().unwrap_or(serde_json::Value::Null),
-                            })
+                            });
+                            if let Some(names) = unnamed {
+                                ingest["unnamed_services_5m"] = serde_json::Value::Array(names.clone());
+                                ingest["hint"] = serde_json::json!(
+                                    "telemetry without a service.name is stored as unknown_service; set OTEL_SERVICE_NAME on the sending application"
+                                );
+                            }
+                            ingest
                         }).or_else(|| Some(serde_json::json!({
                             "error": "empty_query_result",
                             "detail": "recent ingest query returned no rows",
