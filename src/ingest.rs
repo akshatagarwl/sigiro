@@ -204,6 +204,40 @@ fn clamped_spans_warning(clamped_spans: usize) -> Option<ExportTracePartialSucce
     })
 }
 
+fn metric_batches_have_data(batches: &MetricBatches) -> bool {
+    [
+        &batches.gauge,
+        &batches.sum,
+        &batches.histogram,
+        &batches.exp_histogram,
+    ]
+    .into_iter()
+    .any(|batch| batch.as_ref().is_some_and(|b| b.num_rows() > 0))
+}
+
+/// The exact count of skipped data points and why, so the exporter learns what
+/// was lost while the valid points in the same request are stored.
+fn metric_partial_success(
+    project_id: &str,
+    skipped: &sigiro_segments::SkippedMetrics,
+) -> Option<ExportMetricsPartialSuccess> {
+    let rejected = skipped.total();
+    if rejected == 0 {
+        return None;
+    }
+    let error_message = skipped.message();
+    tracing::warn!(
+        project_id,
+        rejected,
+        error_message,
+        "otlp metrics: skipped data points"
+    );
+    Some(ExportMetricsPartialSuccess {
+        rejected_data_points: rejected as i64,
+        error_message,
+    })
+}
+
 /// Transform raw bytes into Arrow RecordBatch on the tokio blocking pool.
 /// Supports both protobuf and JSON input based on Content-Type header.
 #[instrument(skip_all, fields(endpoint = "/v1/traces"))]
@@ -335,29 +369,16 @@ impl MetricsService for OtlpGrpcService {
         let bytes = Bytes::from(request.into_inner().encode_to_vec());
         let batches =
             transform_metrics(self.router.workloads(), bytes, InputFormat::Protobuf).await?;
-        let has_data = batches.gauge.as_ref().is_some_and(|b| b.num_rows() > 0)
-            || batches.sum.as_ref().is_some_and(|b| b.num_rows() > 0)
-            || batches.histogram.as_ref().is_some_and(|b| b.num_rows() > 0)
-            || batches
-                .exp_histogram
-                .as_ref()
-                .is_some_and(|b| b.num_rows() > 0);
-        if !has_data {
-            tracing::warn!(project_id, "export metrics: empty batch after transform");
-            return Ok(Response::new(ExportMetricsServiceResponse {
-                partial_success: Some(ExportMetricsPartialSuccess {
-                    rejected_data_points: 1,
-                    error_message: "empty batch after transform".to_string(),
-                }),
-            }));
+        let partial_success = metric_partial_success(&project_id, &batches.skipped);
+        if metric_batches_have_data(&batches) {
+            self.route_batch(IngestMsg::Metrics {
+                project_id,
+                batches,
+            })
+            .await?;
         }
-        self.route_batch(IngestMsg::Metrics {
-            project_id,
-            batches,
-        })
-        .await?;
         Ok(Response::new(ExportMetricsServiceResponse {
-            partial_success: None,
+            partial_success,
         }))
     }
 }
@@ -775,30 +796,8 @@ async fn otlp_http_metrics(
             );
         }
     };
-    let has_data = batches.gauge.as_ref().is_some_and(|b| b.num_rows() > 0)
-        || batches.sum.as_ref().is_some_and(|b| b.num_rows() > 0)
-        || batches.histogram.as_ref().is_some_and(|b| b.num_rows() > 0)
-        || batches
-            .exp_histogram
-            .as_ref()
-            .is_some_and(|b| b.num_rows() > 0);
-    let rejected = batches.skipped.total();
-    if fmt == InputFormat::Json && rejected > 0 {
-        return metrics_http_error_response(
-            fmt,
-            StatusCode::BAD_REQUEST,
-            tonic::Code::InvalidArgument,
-            &format!(
-                "rejected {rejected} metric data points: {}",
-                batches.skipped.message()
-            ),
-        );
-    }
-    let partial_success = (rejected > 0).then(|| ExportMetricsPartialSuccess {
-        rejected_data_points: rejected as i64,
-        error_message: batches.skipped.message(),
-    });
-    if !has_data {
+    let partial_success = metric_partial_success(&project_id, &batches.skipped);
+    if !metric_batches_have_data(&batches) {
         return metrics_http_response(fmt, StatusCode::OK, partial_success);
     }
     let status = route_ingest_msg(
@@ -993,5 +992,61 @@ mod router_error_status_tests {
             let response = retry_after_on_unavailable(status.into_response()).await;
             assert!(response.headers().get(RETRY_AFTER).is_none(), "{status}");
         }
+    }
+}
+
+#[cfg(test)]
+mod metric_partial_success_tests {
+    use super::*;
+
+    /// A gauge point, a summary point and a NaN gauge point in one OTLP/JSON
+    /// request, as a mixed SDK export sends them.
+    fn mixed_request() -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({"resourceMetrics": [{
+            "resource": {"attributes": [
+                {"key": "service.name", "value": {"stringValue": "checkout"}}
+            ]},
+            "scopeMetrics": [{"metrics": [
+                {"name": "kept", "gauge": {"dataPoints": [
+                    {"timeUnixNano": "1700000000000000000", "asDouble": 1.0}
+                ]}},
+                {"name": "summary", "summary": {"dataPoints": [
+                    {"timeUnixNano": "1700000000000000000", "count": "1", "sum": 1.0}
+                ]}},
+                {"name": "nan", "gauge": {"dataPoints": [
+                    {"timeUnixNano": "1700000000000000000", "asDouble": "NaN"}
+                ]}}
+            ]}]
+        }]}))
+        .unwrap()
+    }
+
+    /// #111: the valid points are stored and the exporter is told exactly how
+    /// many were skipped and why, over JSON as over protobuf and gRPC.
+    #[tokio::test]
+    async fn skipped_points_are_reported_exactly_while_valid_points_are_kept() {
+        let batches = sigiro_segments::transform_metrics(&mixed_request(), InputFormat::Json)
+            .expect("a mixed request decodes");
+        assert!(metric_batches_have_data(&batches));
+        assert_eq!(batches.gauge.as_ref().unwrap().num_rows(), 1);
+
+        let partial = metric_partial_success("default", &batches.skipped).unwrap();
+        assert_eq!(partial.rejected_data_points, 2);
+        assert!(partial.error_message.contains("1 unsupported summary"));
+        assert!(partial.error_message.contains("1 NaN"));
+
+        let response = metrics_http_response(InputFormat::Json, StatusCode::OK, Some(partial));
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["partialSuccess"]["rejectedDataPoints"], "2");
+    }
+
+    #[test]
+    fn a_request_with_nothing_skipped_reports_full_success() {
+        let skipped = sigiro_segments::SkippedMetrics::default();
+        assert!(metric_partial_success("default", &skipped).is_none());
     }
 }
