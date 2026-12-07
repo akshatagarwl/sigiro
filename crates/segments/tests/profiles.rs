@@ -150,6 +150,19 @@ fn a_profile_with_an_out_of_range_stack_is_rejected() {
     assert!(transform_otlp_profiles(&request.encode_to_vec()).is_err());
 }
 
+/// #87: a profile from a resource without a `service.name` (the eBPF
+/// profiler sets none) is stored under `unknown_service`, not rejected.
+#[test]
+fn a_profile_without_a_service_name_is_stored_as_unknown_service() {
+    let mut request = ExportProfilesServiceRequest::decode(otlp_request().as_slice()).unwrap();
+    request.resource_profiles[0].resource = None;
+    let batch = transform_otlp_profiles(&request.encode_to_vec()).unwrap();
+    assert_eq!(
+        strings(&batch, "service_name"),
+        ["unknown_service", "unknown_service"]
+    );
+}
+
 fn kv(key: &str, value: &str) -> KeyValue {
     KeyValue {
         key: key.into(),

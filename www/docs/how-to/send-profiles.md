@@ -87,7 +87,7 @@ It runs inside a Collector distribution, `otelcol-ebpf-profiler`, as the
 `CAP_BPF`) and access to `/proc`.
 
 The profiler names each process with `process.executable.name` but sets no
-`service.name`, and sigiro rejects a profile without a service name. The
+`service.name`, so sigiro would store every profile under `unknown_service`. The
 `resource` processor below fills it in from the executable name:
 
 ```yaml
@@ -158,8 +158,8 @@ The exporter appends `/v1development/profiles` to the endpoint. Set
 - **Path:** `POST /v1development/profiles`.
 - **Body:** a protobuf `ExportProfilesServiceRequest`, with content type
   `application/x-protobuf`. JSON is not accepted for profiles.
-- **Service:** every resource must carry a `service.name` attribute. A request
-  without one returns `400` and stores nothing.
+- **Service:** each resource should carry a `service.name` attribute. A profile
+  without one is stored under `unknown_service`.
 - **Size:** gzip is accepted. A request is limited to 8 MiB after decompression
   by default, and a larger one returns `413`.
 - **Errors:** a malformed profile, or one with no non-zero samples, returns

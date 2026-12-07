@@ -62,7 +62,7 @@ p, err := otelprofile.Start(otelprofile.Config{
 
 [OpenTelemetry eBPF 프로파일러](https://github.com/open-telemetry/opentelemetry-ebpf-profiler)는 프로그램을 바꾸지 않고 Linux 호스트의 모든 프로세스의 CPU를 샘플링합니다. Collector 배포판 `otelcol-ebpf-profiler` 안에서 `profiling` 리시버로 동작하며, root 권한(또는 `CAP_SYS_ADMIN`, `CAP_PERFMON`, `CAP_BPF`)과 `/proc` 접근이 필요합니다.
 
-이 프로파일러는 각 프로세스에 `process.executable.name`을 붙이지만 `service.name`은 설정하지 않으며, sigiro는 서비스 이름이 없는 프로파일을 거부합니다. 아래의 `resource` 프로세서가 실행 파일 이름으로 서비스 이름을 채웁니다.
+이 프로파일러는 각 프로세스에 `process.executable.name`을 붙이지만 `service.name`은 설정하지 않으며, 그대로 두면 sigiro는 모든 프로파일을 `unknown_service`로 저장합니다. 아래의 `resource` 프로세서가 실행 파일 이름으로 서비스 이름을 채웁니다.
 
 ```yaml
 receivers:
@@ -127,7 +127,7 @@ service:
 
 - **경로:** `POST /v1development/profiles`.
 - **본문:** protobuf `ExportProfilesServiceRequest`, 콘텐츠 유형은 `application/x-protobuf`입니다. 프로파일에는 JSON을 받지 않습니다.
-- **서비스:** 모든 리소스에 `service.name` 속성이 있어야 합니다. 없으면 `400`을 반환하고 아무것도 저장하지 않습니다.
+- **서비스:** 각 리소스에 `service.name` 속성을 붙이세요. 없으면 `unknown_service`로 저장합니다.
 - **크기:** gzip을 받습니다. 요청 하나는 기본적으로 압축 해제 후 8 MiB로 제한되며, 이를 넘으면 `413`을 반환합니다.
 - **오류:** 형식이 잘못된 프로파일이나 0이 아닌 샘플이 없는 프로파일은 `400`을 반환합니다. Better Auth OAuth/JWT 베어러 토큰이 없거나 잘못되면 `401`을, 용량 게이트는 `507`을 반환합니다. `2xx` 응답은 sigiro가 배치를 받아들였다는 뜻입니다.
 

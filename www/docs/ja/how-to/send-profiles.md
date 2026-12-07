@@ -62,7 +62,7 @@ p, err := otelprofile.Start(otelprofile.Config{
 
 [OpenTelemetry eBPF プロファイラー](https://github.com/open-telemetry/opentelemetry-ebpf-profiler) は、プログラムを変更せずに、Linux ホスト上のすべてのプロセスの CPU をサンプリングします。Collector のディストリビューション `otelcol-ebpf-profiler` の中で `profiling` レシーバーとして動作し、root 権限（または `CAP_SYS_ADMIN`、`CAP_PERFMON`、`CAP_BPF`）と `/proc` へのアクセスが必要です。
 
-このプロファイラーは各プロセスに `process.executable.name` を付けますが、`service.name` は設定しません。sigiro はサービス名のないプロファイルを拒否します。次の `resource` プロセッサーが、実行ファイル名からサービス名を補います。
+このプロファイラーは各プロセスに `process.executable.name` を付けますが、`service.name` は設定しません。そのままでは sigiro はすべてのプロファイルを `unknown_service` として保存します。次の `resource` プロセッサーが、実行ファイル名からサービス名を補います。
 
 ```yaml
 receivers:
@@ -127,7 +127,7 @@ service:
 
 - **パス:** `POST /v1development/profiles`。
 - **本文:** protobuf の `ExportProfilesServiceRequest`。コンテンツタイプは `application/x-protobuf` です。プロファイルでは JSON を受け付けません。
-- **サービス:** すべてのリソースに `service.name` 属性が必要です。ない場合は `400` を返し、何も保存しません。
+- **サービス:** 各リソースに `service.name` 属性を付けてください。ない場合は `unknown_service` として保存します。
 - **サイズ:** gzip を受け付けます。1 リクエストは既定で展開後 8 MiB までで、それを超えると `413` を返します。
 - **エラー:** 不正なプロファイル、または 0 でないサンプルを含まないプロファイルは `400` を返します。Better Auth OAuth/JWT のベアラートークンがない、または無効な場合は `401` を、容量ゲートは `507` を返します。`2xx` のレスポンスは、sigiro がバッチを受け付けたことを意味します。
 

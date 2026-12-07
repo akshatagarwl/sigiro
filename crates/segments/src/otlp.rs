@@ -204,16 +204,7 @@ impl TraceBuilders {
             self.trace_state.append_value(&span.trace_state);
         }
 
-        let service_name = extract_string_attr(resource, "service.name").unwrap_or_default();
-        if service_name.is_empty()
-            || service_name == "unknown"
-            || service_name == "unknown_service"
-            || service_name.starts_with("unknown_service:")
-        {
-            return Err(DecodeError::Parse(
-                "span with unusable service_name detected; set OTEL_SERVICE_NAME or the service.name resource attribute on the sending application".into(),
-            ));
-        }
+        let service_name = service_name_or_unknown(resource);
         self.service_name.append_value(&service_name);
         self.service_namespace
             .append_option(extract_string_attr(resource, "service.namespace"));
@@ -748,6 +739,21 @@ fn exp_histogram_schema() -> Schema {
     ])
 }
 
+/// What OTel SDKs report when the application sets no `service.name`.
+pub(crate) const UNKNOWN_SERVICE: &str = "unknown_service";
+
+/// The resource's `service.name`, the same for every signal. A placeholder
+/// such as `unknown_service:python3` is kept as sent because it names the
+/// process; a missing or empty name becomes [`UNKNOWN_SERVICE`]. Telemetry is
+/// never dropped for its service name, and no row has an empty one.
+fn service_name_or_unknown(
+    resource: Option<&crate::otel_proto::tonic::resource::v1::Resource>,
+) -> String {
+    extract_string_attr(resource, "service.name")
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| UNKNOWN_SERVICE.to_owned())
+}
+
 fn extract_string_attr(
     resource: Option<&crate::otel_proto::tonic::resource::v1::Resource>,
     key: &str,
@@ -964,16 +970,7 @@ impl LogBuilders {
             time
         };
 
-        let service_name = extract_string_attr(resource, "service.name").unwrap_or_default();
-        if service_name.is_empty()
-            || service_name == "unknown"
-            || service_name == "unknown_service"
-            || service_name.starts_with("unknown_service:")
-        {
-            return Err(DecodeError::Parse(
-                "log with unusable service_name detected; set OTEL_SERVICE_NAME or the service.name resource attribute on the sending application".into(),
-            ));
-        }
+        let service_name = service_name_or_unknown(resource);
 
         let trace_id = if log.trace_id.is_empty() {
             None
@@ -1168,8 +1165,8 @@ impl GaugeBuilders {
         self.metric_unit.append_value(ctx.unit);
         self.value.append_value(val);
 
-        let service_name = extract_string_attr(ctx.resource, "service.name").unwrap_or_default();
-        self.service_name.append_value(&service_name);
+        self.service_name
+            .append_value(service_name_or_unknown(ctx.resource));
         self.service_namespace
             .append_option(extract_string_attr(ctx.resource, "service.namespace"));
         self.service_instance_id
@@ -1307,8 +1304,8 @@ impl SumBuilders {
         self.metric_unit.append_value(ctx.unit);
         self.value.append_value(val);
 
-        let service_name = extract_string_attr(ctx.resource, "service.name").unwrap_or_default();
-        self.service_name.append_value(&service_name);
+        self.service_name
+            .append_value(service_name_or_unknown(ctx.resource));
         self.service_namespace
             .append_option(extract_string_attr(ctx.resource, "service.namespace"));
         self.service_instance_id
@@ -1467,8 +1464,8 @@ impl HistogramBuilders {
             serde_json::to_string(&point.explicit_bounds).unwrap_or_else(|_| "[]".into()),
         );
 
-        let service_name = extract_string_attr(ctx.resource, "service.name").unwrap_or_default();
-        self.service_name.append_value(&service_name);
+        self.service_name
+            .append_value(service_name_or_unknown(ctx.resource));
         self.service_namespace
             .append_option(extract_string_attr(ctx.resource, "service.namespace"));
         self.service_instance_id
@@ -1657,8 +1654,8 @@ impl ExpHistogramBuilders {
             self.negative_bucket_counts.append_value("[]");
         }
 
-        let service_name = extract_string_attr(ctx.resource, "service.name").unwrap_or_default();
-        self.service_name.append_value(&service_name);
+        self.service_name
+            .append_value(service_name_or_unknown(ctx.resource));
         self.service_namespace
             .append_option(extract_string_attr(ctx.resource, "service.namespace"));
         self.service_instance_id

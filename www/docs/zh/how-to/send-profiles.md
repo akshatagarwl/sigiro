@@ -62,7 +62,7 @@ p, err := otelprofile.Start(otelprofile.Config{
 
 [OpenTelemetry eBPF 剖析器](https://github.com/open-telemetry/opentelemetry-ebpf-profiler)无需修改程序，就能对 Linux 主机上所有进程的 CPU 进行采样。它作为 `profiling` 接收器运行在 Collector 发行版 `otelcol-ebpf-profiler` 中，需要 root 权限（或 `CAP_SYS_ADMIN`、`CAP_PERFMON` 和 `CAP_BPF`）以及对 `/proc` 的访问。
 
-该剖析器会给每个进程加上 `process.executable.name`，但不会设置 `service.name`，而 sigiro 会拒绝没有服务名的剖析数据。下面的 `resource` 处理器用可执行文件名补上服务名：
+该剖析器会给每个进程加上 `process.executable.name`，但不会设置 `service.name`，这样 sigiro 会把所有剖析数据存为 `unknown_service`。下面的 `resource` 处理器用可执行文件名补上服务名：
 
 ```yaml
 receivers:
@@ -127,7 +127,7 @@ service:
 
 - **路径：** `POST /v1development/profiles`。
 - **请求体：** protobuf 格式的 `ExportProfilesServiceRequest`，内容类型为 `application/x-protobuf`。剖析数据不接受 JSON。
-- **服务：** 每个资源都必须带有 `service.name` 属性。缺少时返回 `400`，且不存储任何数据。
+- **服务：** 每个资源都应带有 `service.name` 属性。缺少时存为 `unknown_service`。
 - **大小：** 接受 gzip。默认情况下，单个请求解压后不得超过 8 MiB，超出时返回 `413`。
 - **错误：** 格式错误的剖析数据，或没有任何非零样本的剖析数据，返回 `400`。缺少或无效的 Better Auth OAuth/JWT bearer 令牌返回 `401`，容量闸门返回 `507`。`2xx` 响应表示 sigiro 已接受该批数据。
 

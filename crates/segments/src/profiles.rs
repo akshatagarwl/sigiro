@@ -317,7 +317,8 @@ fn transform_profiles_request(
 
     for rp in &request.resource_profiles {
         let service_name = extract_service_name(rp.resource.as_ref())
-            .ok_or_else(|| DecodeError::Parse("resource_profiles entry missing service.name attribute — every profile must identify its service".into()))?;
+            .filter(|name| !name.is_empty())
+            .unwrap_or(crate::otlp::UNKNOWN_SERVICE);
 
         let res_attrs_json = rp
             .resource

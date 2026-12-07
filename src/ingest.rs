@@ -351,8 +351,9 @@ impl LogsService for OtlpGrpcService {
             .await?;
         let partial_success = (rejected > 0).then(|| ExportLogsPartialSuccess {
             rejected_log_records: rejected as i64,
-            error_message: "some log records had an unusable service.name and were skipped"
-                .to_string(),
+            error_message:
+                "some log records had an invalid trace_id, span_id or timestamp and were skipped"
+                    .to_string(),
         });
         Ok(Response::new(ExportLogsServiceResponse { partial_success }))
     }
