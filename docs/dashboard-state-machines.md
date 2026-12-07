@@ -31,7 +31,7 @@ that those changes are present on `main`.
 | Shared scope | `lib/sigiro/controls.tsx`, `components/site-header.tsx` | Service/time/live/refresh; Live opts into a 10-second refresh interval. SQL defines its own time. |
 | Invalid time | `components/sigiro/app-shell.tsx` | Non-SQL content is replaced by Invalid time range; header remains for recovery. SQL is not blocked by this guard. |
 | Overview readiness | `app/page.tsx` | Loading, updating, error, ready, and settled empty are distinct. Selected-service empty results offer scope recovery rather than generic setup. |
-| First export | `components/sigiro/setup-empty.tsx` | Static instructions and guide link; no editable draft, Submit, Copy command, or completion flag. Current copy is hosted-specific even in local mode. |
+| First export | `components/sigiro/setup-empty.tsx` | Static instructions and guide link; no editable draft, Submit, Copy command, or completion flag. Open mode shows this server's origin with no token and links the quickstart; OAuth mode shows the hosted endpoint and token commands. |
 | Workspace actions | `components/nav-user.tsx` | Switch workspace and Sign out are not currently hidden for open mode; do not mistake them for required local setup. |
 
 > Technical note: current `main` detects local access by a loopback-only
@@ -56,9 +56,7 @@ that those changes are present on `main`.
    offers another service/time choice. Loading or a query error is not setup.
 4. **While interacting:** inspect the snippet or choose a scope/refresh action.
    Reading the snippet does not execute it. On mobile, the summary cards precede
-   setup and long commands can require horizontal scrolling. The current hosted
-   endpoint and token commands are wrong for local ingestion; follow the
-   [local quickstart](../www/docs/tutorials/quickstart.mdx) instead.
+   setup and long commands can require horizontal scrolling.
 5. **Finish:** a later successful read with spans/logs replaces Setup with data.
    With Live off, no immediate push update is promised. Following the guide is
    browser navigation, not an installation, login, or completion action.
@@ -106,8 +104,7 @@ The [existing checkpoint report](dashboard-wide-checkpoint.md#entry-and-first-ru
 collects follow-up defects, source causes, verification IDs, and decision needs.
 No full manual pass, screen-reader pass, real populated-profile check, or packaged
 release verification is implied by these descriptions. The worktree's scripted
-results must stay labeled separately from current `main` behavior. Do not execute
-hosted setup commands to reproduce a local copy defect.
+results must stay labeled separately from current `main` behavior.
 
 ## Historical six-route inventory
 

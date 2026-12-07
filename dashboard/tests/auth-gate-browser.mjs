@@ -67,6 +67,12 @@ try {
       0
     );
     assert.equal(identityRequests.length, 0);
+    const setup = page.locator('[data-state="setup"][data-mode="local"]');
+    await setup.waitFor();
+    const setupText = await setup.innerText();
+    assert.ok(setupText.includes(`OTEL_EXPORTER_OTLP_ENDPOINT="${origin}"`));
+    assert.ok(!setupText.includes("sigiro.com"));
+    assert.ok(!setupText.includes("sigiro auth token"));
     assert.ok(queries.length > 0);
     assert.ok(
       queries.every(
@@ -75,7 +81,7 @@ try {
     );
     await context.close();
     console.log(
-      `PASS: ${failure} never means signed out; retry enters open mode without OAuth or bearer tokens`
+      `PASS: ${failure} never means signed out; retry enters open mode without OAuth or bearer tokens and shows local setup`
     );
   }
 
