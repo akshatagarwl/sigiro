@@ -344,15 +344,16 @@ logger boundary.
 
 ## Pi coding agent
 
-[pi-otel](https://github.com/akshatagarwl/pi-otel) exports Pi's traces, logs
+[pi-opentelemetry](https://github.com/akshatagarwl/pi-opentelemetry) exports Pi's traces, logs
 and metrics over OTLP/HTTP: an interaction span with model and tool spans
 beneath it, plus token, cost and cache metrics.
 
 ```bash
-pi install git:github.com/akshatagarwl/pi-otel
+pi install npm:pi-opentelemetry
 ```
 
-Create `~/.pi/agent/pi-otel.json`, protect it with `chmod 600`, then start a new
+Create `pi-opentelemetry.json` in Pi's agent directory (`~/.pi/agent`, or
+`$PI_CODING_AGENT_DIR` when set), protect it with `chmod 600`, then start a new
 session:
 
 ```json
@@ -365,7 +366,7 @@ session:
 
 `content: true` also exports prompts, responses and tool input and output,
 without redaction; leave it off unless you need them. Inside Pi,
-`/otel-status` reports exporter state, and pi-otel warns in the session when
+`/otel-status` reports exporter state, and pi-opentelemetry warns in the session when
 exports keep failing, so a stopped sigiro does not drop data silently.
 
 To let Pi query sigiro too, register the MCP server (Pi 1.7 or later) and check
