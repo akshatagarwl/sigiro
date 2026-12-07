@@ -225,11 +225,7 @@ The CLI prints JSON. The tables are listed in the
 
 sigiro is built to run on your own machine or server. A hosted beta exists at
 [sigiro.com](https://sigiro.com), but it is frozen: it keeps running and gets no
-new features ([#147](https://github.com/akshatagarwl/sigiro/issues/147)). To try it:
-
-```bash
-sigiro signup --name "Your Name" --email you@example.com
-```
+new features ([#147](https://github.com/akshatagarwl/sigiro/issues/147)).
 
 Docs: <https://sigiro.com/docs>.
 
