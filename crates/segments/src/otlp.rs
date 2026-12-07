@@ -114,12 +114,15 @@ pub struct TraceBuilders {
     /// adds the `span_attribute_refs` column.
     values: Option<SpanValueBuilders>,
     span_attribute_refs: StringBuilder,
+    /// Spans whose end came before their start, stored ending at their start.
+    clamped_spans: usize,
 }
 
 impl TraceBuilders {
     pub(crate) fn new() -> Self {
         Self {
             values: None,
+            clamped_spans: 0,
             span_attribute_refs: StringBuilder::new(),
             timestamp: timestamp_builder(),
             end_timestamp: timestamp_builder(),
@@ -168,16 +171,13 @@ impl TraceBuilders {
             ))
         })?;
 
+        if end < start {
+            self.clamped_spans += 1;
+        }
+        let end = end.max(start);
         self.timestamp.append_value(nanos_to_micros(start));
         self.end_timestamp.append_value(nanos_to_micros(end));
-
-        let dur = end.saturating_sub(start);
-        if dur < 0 {
-            return Err(DecodeError::Parse(
-                "span end_time must be >= start_time (negative duration detected)".into(),
-            ));
-        }
-        self.duration.append_value(nanos_to_micros(dur));
+        self.duration.append_value(nanos_to_micros(end - start));
 
         let trace_id = TraceId::try_new(hex::encode(&span.trace_id))
             .map_err(|error| DecodeError::Parse(format!("invalid trace_id: {error}")))?;
@@ -378,6 +378,9 @@ fn decode_traces_json(bytes: &[u8]) -> Result<RecordBatch, DecodeError> {
 pub struct SplitTraces {
     pub spans: RecordBatch,
     pub values: RecordBatch,
+    /// Spans that ended before they started. Clock skew between a span's
+    /// start and end is common, so they are kept with a duration of 0.
+    pub clamped_spans: usize,
 }
 
 /// Like [`transform_traces`], but attribute values of at least
@@ -396,10 +399,13 @@ pub fn transform_traces_split(
     };
     let mut builders = TraceBuilders::new();
     builders.values = Some(SpanValueBuilders::default());
-    let (spans, values) = append_request(builders, request)?.finish_with_values()?;
+    let builders = append_request(builders, request)?;
+    let clamped_spans = builders.clamped_spans;
+    let (spans, values) = builders.finish_with_values()?;
     Ok(SplitTraces {
         spans,
         values: values.expect("split builders produce values"),
+        clamped_spans,
     })
 }
 

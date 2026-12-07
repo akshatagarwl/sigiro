@@ -183,6 +183,27 @@ where
     .map_err(|e| status_internal(format!("{name} task panicked: {e}")))?
 }
 
+fn warn_clamped_spans(project_id: &str, clamped_spans: usize) {
+    if clamped_spans > 0 {
+        tracing::warn!(
+            project_id,
+            clamped_spans,
+            "otlp traces: spans ended before they started; stored with duration 0"
+        );
+    }
+}
+
+/// An OTLP warning: nothing was rejected, but the exporter learns that some
+/// spans were stored with their end moved to their start.
+fn clamped_spans_warning(clamped_spans: usize) -> Option<ExportTracePartialSuccess> {
+    (clamped_spans > 0).then(|| ExportTracePartialSuccess {
+        rejected_spans: 0,
+        error_message: format!(
+            "{clamped_spans} spans ended before they started; stored with duration 0"
+        ),
+    })
+}
+
 /// Transform raw bytes into Arrow RecordBatch on the tokio blocking pool.
 /// Supports both protobuf and JSON input based on Content-Type header.
 #[instrument(skip_all, fields(endpoint = "/v1/traces"))]
@@ -237,7 +258,9 @@ impl TraceService for OtlpGrpcService {
         let SplitTraces {
             spans: batch,
             values,
+            clamped_spans,
         } = transform_traces(self.router.workloads(), bytes, InputFormat::Protobuf).await?;
+        warn_clamped_spans(&project_id, clamped_spans);
         if batch.num_rows() == 0 {
             tracing::warn!(project_id, "export traces: empty batch after transform");
             return Ok(Response::new(ExportTraceServiceResponse {
@@ -254,7 +277,7 @@ impl TraceService for OtlpGrpcService {
         })
         .await?;
         Ok(Response::new(ExportTraceServiceResponse {
-            partial_success: None,
+            partial_success: clamped_spans_warning(clamped_spans),
         }))
     }
 }
@@ -665,6 +688,7 @@ async fn ingest_traces(
     let SplitTraces {
         spans: batch,
         values,
+        clamped_spans,
     } = match transform_traces(state.router.workloads(), body, fmt).await {
         Ok(b) => b,
         Err(e) => {
@@ -672,6 +696,7 @@ async fn ingest_traces(
             return transform_http_status(&e);
         }
     };
+    warn_clamped_spans(&project_id, clamped_spans);
 
     if batch.num_rows() == 0 {
         return StatusCode::OK;
