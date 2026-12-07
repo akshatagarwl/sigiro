@@ -174,8 +174,7 @@ window. If it is empty, check the exporter destination, selected service, and ti
 range; data outside that scope will not appear. Enable Live for refreshes every
 10 seconds, or refresh manually. SQL defines its own query window.
 
-**Local setup:** the current empty-state instructions describe hosted ingestion;
-use the [local quickstart](https://sigiro.com/docs/tutorials/quickstart) instead.
+With no telemetry yet, Overview shows the OTLP settings for this server.
 [Known entry and first-run limitations](docs/dashboard-state-machines.md#current-entry-and-first-run-behavior)
 include misleading sign-in fallback in frontend-only previews. The binary also
 serves documentation at <http://localhost:9999/docs/>.
