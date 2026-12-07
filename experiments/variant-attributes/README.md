@@ -74,8 +74,9 @@ leaves.
 
 Known upstream:
 
-- duckdb#29272 reports the same whole-VARIANT read for a shredded field. It is
-  closed as fixed by duckdb#28272.
+- duckdb#29272 (filed from sigiro's span data) reports the same whole-VARIANT
+  read for a shredded field. A build of duckdb#28272 fixed both of its cases,
+  so it was closed in favour of that PR.
 - duckdb#28272, "Prune shredded VARIANT reads to the extracted field in the
   Parquet reader", is still open, so 2.0.1 does not have it.
 
