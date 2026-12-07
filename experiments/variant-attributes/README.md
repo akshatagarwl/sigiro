@@ -45,10 +45,43 @@ row (no repeats), JSON took 0.18-0.22 s and VARIANT 0.83-0.94 s, at 50.0 MB and
 5. Typed columns are 20-40x faster than JSON. The win is promotion, not the
    container type.
 
+## Why VARIANT is slow: profile
+
+`profile.sql` splits the cost (single thread, 2M rows, best of two):
+
+| Step | Time |
+|---|---|
+| JSON text baseline, group by tool | 0.16 s |
+| `count(span_attributes)`, the whole VARIANT | 1.60 s |
+| `count(span_attributes."gen_ai.tool.name")`, one shredded key | 1.69 s |
+| Same key without the one `{}` row | 1.69 s |
+| Plus `::VARCHAR` cast | 1.75 s |
+| Plus `::JSON::VARCHAR` cast | 1.99 s |
+| A rare key (0.6% of rows) | 1.87 s |
+
+Reading one shredded key costs as much as reading the whole column. The
+cast adds little, so duckdb#27190 (slow `VARIANT -> VARCHAR`) is not the cause
+here, and neither are `{}` rows. The key is shredded in all 17 row groups
+(`typed_value` with 69,155 nulls; its fallback `value` is all null).
+
+A macOS `sample` of the scan shows where the time goes:
+`VariantColumnReader::Read` calls `VariantColumnReader::Convert`, which rebuilds
+the full VARIANT from every shredded column (`VariantNode::ResolveShredded`,
+`ShreddedLeftoverSource::EmitNode`, `VariantBuilder`, object-key sorting and
+malloc). Only then does `VariantUtils::VariantExtract` pick the one key. The
+projection reaches the reader, but the reader does not prune to the key's
+leaves.
+
+Known upstream:
+
+- duckdb#29272 reports the same whole-VARIANT read for a shredded field. It is
+  closed as fixed by duckdb#28272.
+- duckdb#28272, "Prune shredded VARIANT reads to the extracted field in the
+  Parquet reader", is still open, so 2.0.1 does not have it.
+
 ## Conclusion
 
 Do not switch to VARIANT on DuckDB 2.0.1. The adaptable path is data-driven
 promotion: promote the keys the data shows are frequent into typed columns
 (DuckLake adds columns without rewriting files) and keep JSON for the rest.
-Nothing names a producer. Recheck VARIANT when DuckDB reads shredded fields
-without rebuilding the value.
+Nothing names a producer. Recheck VARIANT once duckdb#28272 is released.
