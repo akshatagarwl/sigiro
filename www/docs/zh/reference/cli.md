@@ -14,7 +14,7 @@ you@example.com`。它会通过邮件发送六位数 OTP，在终端中安全地
 `sigiro auth token` 和 `sigiro auth logout` 用于管理已保存的会话。
 
 全局参数 `--token <TOKEN>` 是供自动化使用的显式覆盖，优先于 `SIGIRO_ACCESS_TOKEN`。开放模式的自托管服务器不需要它；
-配置了静态 Bearer 认证的自托管服务器则需要。
+校验 OAuth/JWT 令牌的服务器则需要。
 
 所有客户端子命令（`status`、`mcp`）按以下顺序选择服务器：
 

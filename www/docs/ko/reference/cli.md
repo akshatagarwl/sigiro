@@ -16,7 +16,7 @@ you@example.com`을 실행합니다. 여섯 자리 OTP를 이메일로 보내고
 `sigiro auth status`, `sigiro auth token`, `sigiro auth logout`으로 저장된 세션을 관리합니다.
 
 전역 플래그 `--token <TOKEN>`은 자동화를 위한 명시적 재정의입니다. `SIGIRO_ACCESS_TOKEN`보다
-우선합니다. 오픈 모드의 셀프 호스팅 서버에는 필요하지 않고, 정적 베어러 인증을 설정한 셀프 호스팅
+우선합니다. 오픈 모드의 셀프 호스팅 서버에는 필요하지 않고, OAuth/JWT 토큰을 검증하는
 서버에는 필요합니다.
 
 모든 클라이언트 하위 명령(`status`, `mcp`)은 다음 순서로 서버를 고릅니다.

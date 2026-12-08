@@ -35,7 +35,7 @@ Support/sigiro` on macOS; the CLI moves it on first use. Set
 
 The global flag `--token <TOKEN>` is an explicit override for automation. It
 overrides `SIGIRO_ACCESS_TOKEN`. Open-mode self-hosted servers do not require it;
-self-hosted servers configured with static bearer authentication do.
+servers that verify OAuth/JWT tokens do.
 
 All client subcommands (`status`, `mcp`) pick their server in this order:
 
