@@ -3116,6 +3116,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "otel-semconv"
+version = "0.1.0"
+source = "git+https://github.com/akshatagarwl/duckdb-semconv?rev=6c233bb7dfb084970f8ba87dbb3bc66b5326e81c#6c233bb7dfb084970f8ba87dbb3bc66b5326e81c"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "p256"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4461,6 +4470,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry-proto 0.33.1",
  "opentelemetry_sdk",
+ "otel-semconv",
  "parking_lot 0.13.0",
  "pprof",
  "pprof_util",
