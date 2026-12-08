@@ -1,8 +1,8 @@
 //! The OpenTelemetry semantic conventions as data sigiro can query.
 //!
 //! The data and both SQL definitions come from the
-//! [`otel_semconv`](https://github.com/akshatagarwl/duckdb-semconv) crate,
-//! the same code as the `semconv` DuckDB community extension. sigiro links
+//! [`otel-semconv-registry`](https://github.com/akshatagarwl/duckdb-otel-semconv)
+//! crate, the same code as the `otel_semconv` DuckDB extension. sigiro links
 //! DuckDB itself and locks its filesystem, so it creates the definitions
 //! instead of loading the extension.
 //!
@@ -18,7 +18,8 @@
 use anyhow::{Context, Result};
 use duckdb::{Connection, params};
 
-pub use otel_semconv::{ATTR_MACRO as MACRO, REGISTRY};
+use otel_semconv_registry as registry;
+pub use otel_semconv_registry::{ATTR_MACRO as MACRO, REGISTRY};
 
 /// The table agents query, in the instance's in-memory catalog.
 pub const TABLE: &str = "sigiro_semconv";
@@ -27,7 +28,7 @@ pub const TABLE: &str = "sigiro_semconv";
 /// catalog, which must be the instance's in-memory one.
 pub fn install(conn: &Connection) -> Result<()> {
     let registry = &*REGISTRY;
-    let columns: Vec<String> = otel_semconv::COLUMNS
+    let columns: Vec<String> = registry::COLUMNS
         .iter()
         .map(|column| {
             let not_null = matches!(*column, "kind" | "name" | "semconv_version");
@@ -60,7 +61,7 @@ pub fn install(conn: &Connection) -> Result<()> {
     }
     appender.flush().context("failed to fill sigiro_semconv")?;
     drop(appender);
-    let [attributes, key] = otel_semconv::ATTR_PARAMS;
+    let [attributes, key] = registry::ATTR_PARAMS;
     conn.execute_batch(&format!(
         "CREATE OR REPLACE MACRO {MACRO}({attributes}, {key}) AS {}",
         registry.attr_macro_body()
