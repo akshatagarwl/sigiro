@@ -82,7 +82,7 @@ serde_json = "1"
 sha2 = "0.11"
 strsim = "0.11"
 # The semantic conventions data and SQL, shared with the `otel_semconv` DuckDB extension.
-otel-semconv-registry = { git = "https://github.com/akshatagarwl/duckdb-otel-semconv", rev = "991a3bad5b16bc179a2cc79c53078f3b63d97e66" }
+otel-semconv-registry = { git = "https://github.com/akshatagarwl/duckdb-otel-semconv", rev = "99a96b5c60b9807047a1955a5743ada55fd45f58" }
 tracing = "0.1"
 tracing-attributes = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "ansi"] }

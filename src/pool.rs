@@ -615,7 +615,7 @@ impl ProjectPool {
         let base = open_duckdb()?;
         tracing::info!("DuckDB: loading extensions during project initialization");
         self.attach_ducklake(&base, project_id, project_dir)?;
-        crate::semconv::install(&base)?;
+        crate::otel_semconv::install(&base)?;
 
         base.execute_batch(crate::query_policy::SEARCH_PATH_SQL)
             .context("failed to set DuckDB default schema")?;

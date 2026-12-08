@@ -3118,7 +3118,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 [[package]]
 name = "otel-semconv-registry"
 version = "0.1.0"
-source = "git+https://github.com/akshatagarwl/duckdb-otel-semconv?rev=991a3bad5b16bc179a2cc79c53078f3b63d97e66#991a3bad5b16bc179a2cc79c53078f3b63d97e66"
+source = "git+https://github.com/akshatagarwl/duckdb-otel-semconv?rev=99a96b5c60b9807047a1955a5743ada55fd45f58#99a96b5c60b9807047a1955a5743ada55fd45f58"
 dependencies = [
  "serde",
  "serde_json",

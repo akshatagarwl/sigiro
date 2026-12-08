@@ -13,9 +13,9 @@ Every point in time (`timestamp`, `end_timestamp`, `observed_timestamp`, and met
 
 Attributes and JSON arrays are stored as **`VARCHAR` containing JSON**, not native JSON columns, exactly as the producer sent them; use `json_extract_string(column, 'key')` for attribute keys. Keys depend on the sender and are not enumerated here; `GET /v1/services/{name}` lists the keys one service sends. A nullable DDL declaration does not mean every current ingest path writes null.
 
-`otel_attr(column, 'key')` reads `key`, or an older OpenTelemetry name for it when the rename kept its meaning and type: `otel_attr(span_attributes, 'http.response.status_code')` also finds `http.status_code`. Renames that change a unit or meaning are never merged.
+`otel_semconv_attr(column, 'key')` reads `key`, or an older OpenTelemetry name for it when the rename kept its meaning and type: `otel_semconv_attr(span_attributes, 'http.response.status_code')` also finds `http.status_code`. Renames that change a unit or meaning are never merged.
 
-## `sigiro_semconv`
+## `otel_semconv`
 
 The OpenTelemetry semantic conventions (registry and schema renames) the server was built with, one row per attribute or metric name. Read-only.
 

@@ -31,11 +31,11 @@ pub mod profiling {
         Ok(None)
     }
 }
+pub mod otel_semconv;
 pub(crate) mod quack;
 pub mod responses;
 pub mod runtime_metrics;
 pub mod schema;
-pub mod semconv;
 pub mod server;
 pub(crate) mod sops_store;
 pub(crate) mod static_site;

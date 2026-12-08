@@ -37,15 +37,15 @@ use sigiro_segments::query_policy;
 const SETTINGS_CHANGED_AFTER_LOCK: &[&str] =
     &["threads", "quack_authorization_function", "search_path"];
 
-/// The semantic conventions table and `otel_attr` macro, in the instance's
-/// in-memory catalog (`crate::semconv`).
+/// The semantic conventions table and `otel_semconv_attr` macro, in the instance's
+/// in-memory catalog (`crate::otel_semconv`).
 const REFERENCE: query_policy::Reference = query_policy::Reference {
-    tables: &[("memory", crate::semconv::TABLE)],
-    macros: &[("memory", crate::semconv::MACRO)],
+    tables: &[("memory", crate::otel_semconv::TABLE)],
+    macros: &[("memory", crate::otel_semconv::MACRO)],
 };
 
 /// Name resolution for every connection: telemetry in `lake`, then the
-/// reference table and `otel_attr` in `memory`.
+/// reference table and `otel_semconv_attr` in `memory`.
 pub(crate) const SEARCH_PATH_SQL: &str = "USE lake; SET search_path = 'lake,memory';";
 
 /// A statement the policy refused, or one DuckDB could not parse or bind.
@@ -186,7 +186,7 @@ mod tests {
         );
     }
 
-    /// The semantic conventions table and `otel_attr` are readable by name,
+    /// The semantic conventions table and `otel_semconv_attr` are readable by name,
     /// the table cannot be changed, and the instance's other in-memory tables
     /// stay refused now that `memory` is on the search path.
     #[test]
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(
             query(
                 &readers,
-                "SELECT renamed_to FROM sigiro_semconv WHERE kind = 'attribute' AND name = 'http.status_code'"
+                "SELECT renamed_to FROM otel_semconv WHERE kind = 'attribute' AND name = 'http.status_code'"
             )
             .unwrap(),
             ["Text(\"http.response.status_code\")"]
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(
             query(
                 &readers,
-                "SELECT otel_attr('{\"http.status_code\": 404}'::JSON, 'http.response.status_code')"
+                "SELECT otel_semconv_attr('{\"http.status_code\": 404}'::JSON, 'http.response.status_code')"
             )
             .unwrap(),
             ["Text(\"404\")"]
@@ -211,13 +211,13 @@ mod tests {
         assert_eq!(
             query(
                 &readers,
-                "SELECT otel_attr(log_attributes, 'k') FROM sigiro_logs ORDER BY timestamp"
+                "SELECT otel_semconv_attr(log_attributes, 'k') FROM sigiro_logs ORDER BY timestamp"
             )
             .unwrap(),
             ["Text(\"a\")", "Text(\"b\")"]
         );
         for sql in [
-            "DELETE FROM sigiro_semconv",
+            "DELETE FROM otel_semconv",
             "SELECT token FROM secrets",
             "SELECT token FROM memory.secrets",
         ] {

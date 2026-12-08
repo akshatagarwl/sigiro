@@ -54,12 +54,12 @@ pub struct AttributeKey {
     /// What the OpenTelemetry semantic conventions say about this key; absent
     /// for a key they do not define (custom to the producer).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub semconv: Option<Semconv>,
+    pub otel_semconv: Option<OtelSemconv>,
 }
 
-/// A semantic convention entry, from `sigiro_semconv`.
+/// A semantic convention entry, from `otel_semconv`.
 #[derive(Debug, Serialize, Deserialize, ToSchema, PartialEq)]
-pub struct Semconv {
+pub struct OtelSemconv {
     /// `stable`, `development` and so on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stability: Option<String>,
@@ -70,7 +70,7 @@ pub struct Semconv {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub renamed_to: Option<String>,
     /// Why the old and new values are not interchangeable, when they are not.
-    /// Without a caveat, `otel_attr(attrs, '<renamed_to>')` reads both.
+    /// Without a caveat, `otel_semconv_attr(attrs, '<renamed_to>')` reads both.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caveat: Option<String>,
     /// The defined type (attributes) or unit (metrics).
@@ -78,9 +78,9 @@ pub struct Semconv {
     pub defined_as: Option<String>,
 }
 
-impl Semconv {
+impl OtelSemconv {
     pub(crate) fn lookup(kind: &str, name: &str) -> Option<Self> {
-        let entry = crate::semconv::REGISTRY.find(kind, name)?;
+        let entry = crate::otel_semconv::REGISTRY.find(kind, name)?;
         Some(Self {
             stability: entry.stability.clone(),
             deprecated: entry.deprecated.clone(),
@@ -111,7 +111,7 @@ pub struct MetricShape {
     pub how_to_total: String,
     /// What the semantic conventions say about this metric name.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub semconv: Option<Semconv>,
+    pub otel_semconv: Option<OtelSemconv>,
 }
 
 /// GET /v1/services/{name}
@@ -124,9 +124,9 @@ pub struct ServiceDescription {
     pub sampled: SampledRows,
     pub attributes: Vec<AttributeKey>,
     pub metrics: Vec<MetricShape>,
-    /// The semantic conventions release `semconv` fields come from; the full
-    /// table is queryable as `sigiro_semconv`.
-    pub semconv_version: String,
+    /// The semantic conventions release `otel_semconv` fields come from; the full
+    /// table is queryable as `otel_semconv`.
+    pub otel_semconv_version: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, ToSchema)]

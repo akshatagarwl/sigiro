@@ -56,7 +56,7 @@ use tracing_attributes::instrument;
             crate::describe::AttributeKey,
             crate::describe::MetricShape,
             crate::describe::SampledRows,
-            crate::describe::Semconv,
+            crate::describe::OtelSemconv,
             AlertsResponse,
             AlertsReplayResponse,
             crate::alerts::AlertInstance,
@@ -1607,7 +1607,7 @@ async fn service_detail_handler(
         };
         let promotion_candidate = describe::is_promotion_candidate(&row.key, presence, &row.types);
         attributes.push(describe::AttributeKey {
-            semconv: describe::Semconv::lookup("attribute", &row.key),
+            otel_semconv: describe::OtelSemconv::lookup("attribute", &row.key),
             scope: row.scope,
             key: row.key,
             presence: (presence * 1000.0).round() / 1000.0,
@@ -1628,7 +1628,7 @@ async fn service_detail_handler(
         let row: MetricRow = serde_json::from_value(row)
             .map_err(|e| bad_request("metric profile failed", &e.to_string()))?;
         metrics.push(describe::MetricShape {
-            semconv: describe::Semconv::lookup("metric", &row.name),
+            otel_semconv: describe::OtelSemconv::lookup("metric", &row.name),
             how_to_total: describe::how_to_total(&row.kind, row.temporality, row.monotonic),
             temporality: describe::temporality_name(row.temporality),
             name: row.name,
@@ -1646,7 +1646,7 @@ async fn service_detail_handler(
         sampled,
         attributes,
         metrics,
-        semconv_version: crate::semconv::REGISTRY.version.clone(),
+        otel_semconv_version: crate::otel_semconv::REGISTRY.version.clone(),
     }))
 }
 
