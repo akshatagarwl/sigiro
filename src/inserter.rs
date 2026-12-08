@@ -166,9 +166,40 @@ struct QueuePermit {
     _global: OwnedSemaphorePermit,
 }
 
+/// The identity of one OTLP export request: a hash of its signal and its
+/// decompressed body. An exporter that retries resends the same bytes, so a
+/// retry has the same key, and a committed key is not stored again (#187).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct RequestKey([u8; 16]);
+
+impl RequestKey {
+    pub fn of(signal: &str, body: &[u8]) -> Self {
+        use sha2::Digest;
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(signal.as_bytes());
+        hasher.update([0]);
+        hasher.update(body);
+        let digest = hasher.finalize();
+        let mut key = [0; 16];
+        key.copy_from_slice(&digest[..16]);
+        Self(key)
+    }
+
+    fn hex(&self) -> String {
+        hex::encode(self.0)
+    }
+}
+
+/// How long a committed request key is remembered. Exporters retry within
+/// minutes; a Collector's persistent queue may resend after an outage.
+const REQUEST_KEY_WINDOW_HOURS: u32 = 24;
+/// How often a writer forgets request keys older than the window.
+const REQUEST_KEY_PRUNE_INTERVAL: Duration = Duration::from_secs(600);
+
 /// One queued ingest request.
 struct Job {
     msg: IngestMsg,
+    request: Option<RequestKey>,
     bytes: usize,
     ack: oneshot::Sender<Result<(), String>>,
     _permit: QueuePermit,
@@ -468,9 +499,14 @@ impl MsgRouter {
     }
 
     /// Commit one ingest request. Returns once its rows are committed, or with
-    /// the reason they were not.
+    /// the reason they were not. A request whose `request` key was committed
+    /// in the last day is acknowledged without storing it again.
     #[instrument(skip_all, fields(project_id = %msg.project_id()))]
-    pub async fn send(&self, msg: IngestMsg) -> Result<(), RouterError> {
+    pub async fn send(
+        &self,
+        msg: IngestMsg,
+        request: Option<RequestKey>,
+    ) -> Result<(), RouterError> {
         if self.disk.is_over_cap() {
             return Err(RouterError::DiskCapacityExceeded);
         }
@@ -488,6 +524,7 @@ impl MsgRouter {
         let (ack, committed) = oneshot::channel();
         let job = Box::new(Job {
             msg,
+            request,
             bytes,
             ack,
             _permit: permit,
@@ -738,9 +775,17 @@ impl Writer {
     /// group fails, each request is retried alone, so one bad request cannot
     /// fail the others.
     fn commit(&self, tables: &mut Tables, maintenance: &mut Maintenance, group: Vec<Job>) {
-        let msgs: Vec<&IngestMsg> = group.iter().map(|job| &job.msg).collect();
+        let msgs: Vec<(&IngestMsg, Option<RequestKey>)> =
+            group.iter().map(|job| (&job.msg, job.request)).collect();
         match tables.commit(&msgs) {
             Ok(written) => {
+                if written.retries > 0 {
+                    tracing::info!(
+                        project_id = %self.project_id,
+                        retries = written.retries,
+                        "acknowledged retried requests without storing them again"
+                    );
+                }
                 maintenance.wrote(written);
                 self.pool.touch_project(&self.project_id);
                 for job in group {
@@ -772,6 +817,8 @@ struct Written {
     rows: u64,
     /// Tables whose rows went to a new Parquet file rather than inline.
     files: u64,
+    /// Requests skipped because their key was already committed.
+    retries: u64,
 }
 
 /// The most rows DuckLake inlines into the catalog per table and commit.
@@ -974,6 +1021,9 @@ fn with_threads<T>(conn: &Connection, threads: i64, f: impl FnOnce() -> Result<T
 struct Tables {
     conn: Connection,
     table_names: BTreeMap<SignalTable, String>,
+    /// `sigiro_ingest_batches`: the committed request keys.
+    requests_table: String,
+    next_request_prune: Instant,
     inlining: InliningLimits,
     drain: DrainTree,
     stored_values: StoredValues,
@@ -988,18 +1038,33 @@ impl Tables {
         Self {
             conn,
             table_names,
+            requests_table: format!("{}sigiro_ingest_batches", ProjectPool::prefix()),
+            next_request_prune: Instant::now(),
             inlining,
             drain: DrainTree::new(),
             stored_values: StoredValues::default(),
         }
     }
 
-    /// Append every message's rows and commit them as one transaction (one
-    /// DuckLake snapshot). On failure nothing is stored.
-    fn commit(&mut self, msgs: &[&IngestMsg]) -> Result<Written> {
+    /// Append every new message's rows and commit them as one transaction (one
+    /// DuckLake snapshot), together with the keys of the requests they came
+    /// from. A request whose key is already committed, or repeated within the
+    /// group, is skipped. On failure nothing is stored.
+    fn commit(&mut self, msgs: &[(&IngestMsg, Option<RequestKey>)]) -> Result<Written> {
+        self.prune_request_keys();
+        let mut seen = self.committed_request_keys(msgs)?;
+        let mut new_keys = Vec::new();
+        let mut retries = 0;
         let mut batches: BTreeMap<SignalTable, Vec<RecordBatch>> = BTreeMap::new();
         let mut new_values = Vec::new();
-        for msg in msgs {
+        for (msg, key) in msgs {
+            if let Some(key) = key {
+                if !seen.insert(*key) {
+                    retries += 1;
+                    continue;
+                }
+                new_keys.push(*key);
+            }
             match msg {
                 IngestMsg::Traces { batch, values, .. } => {
                     let values = self.stored_values.keep_new(values)?;
@@ -1037,18 +1102,89 @@ impl Tables {
                 }
             }
         }
-        let result = self.append_all(&batches);
+        let result = self.append_all(&batches, &new_keys);
         if result.is_err() {
             self.stored_values.forget(&new_values);
         }
-        result
+        result.map(|written| Written { retries, ..written })
     }
 
-    fn append_all(&self, batches: &BTreeMap<SignalTable, Vec<RecordBatch>>) -> Result<Written> {
+    /// The keys among `msgs` committed within the window.
+    fn committed_request_keys(
+        &self,
+        msgs: &[(&IngestMsg, Option<RequestKey>)],
+    ) -> Result<std::collections::HashSet<RequestKey>> {
+        let keys: std::collections::HashMap<String, RequestKey> = msgs
+            .iter()
+            .filter_map(|(_, key)| key.map(|key| (key.hex(), key)))
+            .collect();
+        if keys.is_empty() {
+            return Ok(Default::default());
+        }
+        let list: Vec<String> = keys.keys().map(|hex| format!("'{hex}'")).collect();
+        let sql = format!(
+            "SELECT hash FROM {} WHERE timestamp > now() - INTERVAL {REQUEST_KEY_WINDOW_HOURS} HOUR \
+             AND hash IN ({})",
+            self.requests_table,
+            list.join(", ")
+        );
+        let mut stmt = self
+            .conn
+            .prepare(&sql)
+            .context("failed to look up request keys")?;
+        let found = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .context("failed to look up request keys")?
+            .collect::<Result<Vec<_>, _>>()
+            .context("failed to read request keys")?;
+        Ok(found
+            .iter()
+            .filter_map(|hex| keys.get(hex).copied())
+            .collect())
+    }
+
+    /// Forget request keys older than the window, at most every few minutes.
+    /// A failure only keeps old keys longer.
+    fn prune_request_keys(&mut self) {
+        let now = Instant::now();
+        if now < self.next_request_prune {
+            return;
+        }
+        self.next_request_prune = now + REQUEST_KEY_PRUNE_INTERVAL;
+        let sql = format!(
+            "DELETE FROM {} WHERE timestamp < now() - INTERVAL {REQUEST_KEY_WINDOW_HOURS} HOUR",
+            self.requests_table
+        );
+        if let Err(error) = self.conn.execute_batch(&sql) {
+            tracing::warn!("failed to forget old request keys: {error}");
+        }
+    }
+
+    fn append_all(
+        &self,
+        batches: &BTreeMap<SignalTable, Vec<RecordBatch>>,
+        new_keys: &[RequestKey],
+    ) -> Result<Written> {
+        if new_keys.is_empty() && batches.values().flatten().all(|b| b.num_rows() == 0) {
+            return Ok(Written::default());
+        }
         self.conn
             .execute_batch("BEGIN TRANSACTION;")
             .context("failed to begin the commit")?;
         let appended = (|| -> Result<Written> {
+            if !new_keys.is_empty() {
+                let rows: Vec<String> = new_keys
+                    .iter()
+                    .map(|key| format!("(now(), '{}')", key.hex()))
+                    .collect();
+                self.conn
+                    .execute_batch(&format!(
+                        "INSERT INTO {} (timestamp, hash) VALUES {};",
+                        self.requests_table,
+                        rows.join(", ")
+                    ))
+                    .context("failed to record request keys")?;
+            }
             let mut written = Written::default();
             for (table, batches) in batches {
                 let rows: usize = batches.iter().map(RecordBatch::num_rows).sum();

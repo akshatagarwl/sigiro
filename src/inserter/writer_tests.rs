@@ -64,7 +64,7 @@ async fn a_request_is_acknowledged_once_its_rows_are_committed() {
     let (_dir, pool) = local_pool();
     let router = router(&pool, Duration::from_secs(60));
     router
-        .send(logs("p", &["one", "two", "three"]))
+        .send(logs("p", &["one", "two", "three"]), None)
         .await
         .unwrap();
 
@@ -79,7 +79,11 @@ async fn concurrent_requests_all_commit() {
     let sends: Vec<_> = (0..50)
         .map(|i| {
             let router = Arc::clone(&router);
-            tokio::spawn(async move { router.send(logs("p", &[&format!("request {i}")])).await })
+            tokio::spawn(async move {
+                router
+                    .send(logs("p", &[&format!("request {i}")]), None)
+                    .await
+            })
         })
         .collect();
     for send in sends {
@@ -95,7 +99,7 @@ async fn small_commits_are_inlined_and_a_checkpoint_writes_one_file_per_table() 
     let router = router(&pool, Duration::from_secs(60));
     for i in 0..40 {
         router
-            .send(logs("p", &[&format!("turn {i}")]))
+            .send(logs("p", &[&format!("turn {i}")]), None)
             .await
             .unwrap();
     }
@@ -120,7 +124,10 @@ async fn small_commits_are_inlined_and_a_checkpoint_writes_one_file_per_table() 
 async fn an_idle_writer_returns_its_connection_and_restarts_on_the_next_request() {
     let (_dir, pool) = local_pool();
     let router = router(&pool, Duration::from_millis(200));
-    router.send(logs("p", &["before idle"])).await.unwrap();
+    router
+        .send(logs("p", &["before idle"]), None)
+        .await
+        .unwrap();
     assert!(router.writers.contains_key("p"));
 
     tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -128,7 +135,7 @@ async fn an_idle_writer_returns_its_connection_and_restarts_on_the_next_request(
 
     pool.return_writer("p", pool.take_writer("p").expect("writer returned"));
 
-    router.send(logs("p", &["after idle"])).await.unwrap();
+    router.send(logs("p", &["after idle"]), None).await.unwrap();
     assert_eq!(stored_logs(&pool, "p"), 2);
     router.shutdown_and_wait().await.unwrap();
 }
@@ -146,9 +153,12 @@ fn a_failed_commit_stores_nothing_and_the_next_one_succeeds() {
     );
     let good = logs("p", &["kept"]);
 
-    assert!(tables.commit(&[&good, &good]).is_err());
+    assert!(tables.commit(&[(&good, None), (&good, None)]).is_err());
     crate::schema::create_tables(&tables.conn, "lake.").unwrap();
-    assert_eq!(tables.commit(&[&good, &good]).unwrap().rows, 2);
+    assert_eq!(
+        tables.commit(&[(&good, None), (&good, None)]).unwrap().rows,
+        2
+    );
     let count: i64 = tables
         .conn
         .query_row("SELECT count(*) FROM lake.sigiro_logs", [], |row| {
@@ -156,6 +166,49 @@ fn a_failed_commit_stores_nothing_and_the_next_one_succeeds() {
         })
         .unwrap();
     assert_eq!(count, 2);
+}
+
+/// #187: an exporter retry resends the same request. Its key is committed
+/// with the first copy's rows, so the retry is acknowledged and not stored
+/// again: in the same group, in a later commit, and after the writer restarts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retried_request_is_stored_once_even_after_a_restart() {
+    let (_dir, pool) = local_pool();
+    let key = RequestKey::of("logs", b"one export request");
+    let other = RequestKey::of("logs", b"another export request");
+
+    let router = router(&pool, Duration::from_secs(60));
+    let (first, retry) = tokio::join!(
+        router.send(logs("p", &["once"]), Some(key)),
+        router.send(logs("p", &["once"]), Some(key)),
+    );
+    first.unwrap();
+    retry.unwrap();
+    router.send(logs("p", &["once"]), Some(key)).await.unwrap();
+    assert_eq!(stored_logs(&pool, "p"), 1);
+    router.shutdown_and_wait().await.unwrap();
+
+    let router = super::MsgRouter::with_parts(
+        Arc::clone(&pool),
+        DiskCapacityState::disabled(),
+        QueueBudget::new(64 << 20, 16 << 20),
+        schedule(Duration::from_secs(60)),
+    );
+    router.send(logs("p", &["once"]), Some(key)).await.unwrap();
+    assert_eq!(stored_logs(&pool, "p"), 1, "remembered across a restart");
+
+    router
+        .send(logs("p", &["once"]), Some(other))
+        .await
+        .unwrap();
+    router.send(logs("p", &["no key"]), None).await.unwrap();
+    router.send(logs("p", &["no key"]), None).await.unwrap();
+    assert_eq!(
+        stored_logs(&pool, "p"),
+        4,
+        "other keys and unkeyed requests are kept"
+    );
+    router.shutdown_and_wait().await.unwrap();
 }
 
 #[tokio::test]
@@ -220,6 +273,7 @@ fn many_new_files_bring_the_checkpoint_forward_unless_one_is_failing() {
     maintenance.wrote(Written {
         rows: 64,
         files: 64,
+        retries: 0,
     });
     assert!(maintenance.is_due(now));
     maintenance.failures = 1;

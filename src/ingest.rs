@@ -34,7 +34,7 @@ use tonic::{Request, Response, Status};
 use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder};
 use tracing_attributes::instrument;
 
-use crate::inserter::{MsgRouter, RouterError};
+use crate::inserter::{MsgRouter, RequestKey, RouterError};
 use crate::types::IngestMsg;
 
 /// Convenience helper for `Status::internal` to avoid repeating `format!` at call sites.
@@ -67,9 +67,9 @@ impl OtlpGrpcService {
 
     /// Route a batch to the inserter.
     #[instrument(skip_all, fields(project_id))]
-    async fn route_batch(&self, msg: IngestMsg) -> Result<(), Status> {
+    async fn route_batch(&self, msg: IngestMsg, request: RequestKey) -> Result<(), Status> {
         let project_id = msg.project_id().to_string();
-        if let Err(e) = self.router.send(msg).await {
+        if let Err(e) = self.router.send(msg, Some(request)).await {
             tracing::error!(project_id, "ingest router error: {e:?}");
             return Err(router_error_grpc_status(&e));
         }
@@ -289,6 +289,7 @@ impl TraceService for OtlpGrpcService {
         let project_id = extract_project_id_grpc(&self.auth_mode, request.metadata()).await?;
 
         let bytes = Bytes::from(request.into_inner().encode_to_vec());
+        let request_key = RequestKey::of("traces", &bytes);
         let SplitTraces {
             spans: batch,
             values,
@@ -304,11 +305,14 @@ impl TraceService for OtlpGrpcService {
                 }),
             }));
         }
-        self.route_batch(IngestMsg::Traces {
-            project_id,
-            batch,
-            values,
-        })
+        self.route_batch(
+            IngestMsg::Traces {
+                project_id,
+                batch,
+                values,
+            },
+            request_key,
+        )
         .await?;
         Ok(Response::new(ExportTraceServiceResponse {
             partial_success: clamped_spans_warning(clamped_spans),
@@ -325,6 +329,7 @@ impl LogsService for OtlpGrpcService {
     ) -> Result<Response<ExportLogsServiceResponse>, Status> {
         let project_id = extract_project_id_grpc(&self.auth_mode, request.metadata()).await?;
         let bytes = Bytes::from(request.into_inner().encode_to_vec());
+        let request_key = RequestKey::of("logs", &bytes);
         let (batch, rejected) =
             transform_logs(self.router.workloads(), bytes, InputFormat::Protobuf).await?;
         if batch.num_rows() == 0 {
@@ -347,7 +352,7 @@ impl LogsService for OtlpGrpcService {
                 "export logs: skipped unusable records"
             );
         }
-        self.route_batch(IngestMsg::Logs { project_id, batch })
+        self.route_batch(IngestMsg::Logs { project_id, batch }, request_key)
             .await?;
         let partial_success = (rejected > 0).then(|| ExportLogsPartialSuccess {
             rejected_log_records: rejected as i64,
@@ -368,14 +373,18 @@ impl MetricsService for OtlpGrpcService {
     ) -> Result<Response<ExportMetricsServiceResponse>, Status> {
         let project_id = extract_project_id_grpc(&self.auth_mode, request.metadata()).await?;
         let bytes = Bytes::from(request.into_inner().encode_to_vec());
+        let request_key = RequestKey::of("metrics", &bytes);
         let batches =
             transform_metrics(self.router.workloads(), bytes, InputFormat::Protobuf).await?;
         let partial_success = metric_partial_success(&project_id, &batches.skipped);
         if metric_batches_have_data(&batches) {
-            self.route_batch(IngestMsg::Metrics {
-                project_id,
-                batches,
-            })
+            self.route_batch(
+                IngestMsg::Metrics {
+                    project_id,
+                    batches,
+                },
+                request_key,
+            )
             .await?;
         }
         Ok(Response::new(ExportMetricsServiceResponse {
@@ -392,9 +401,10 @@ impl ProfilesService for OtlpGrpcService {
         request: Request<ExportProfilesServiceRequest>,
     ) -> Result<Response<ExportProfilesServiceResponse>, Status> {
         let project_id = extract_project_id_grpc(&self.auth_mode, request.metadata()).await?;
-        let req = request.into_inner();
+        let bytes = request.into_inner().encode_to_vec();
+        let request_key = RequestKey::of("profiles", &bytes);
         let batch = spawn_transform(self.router.workloads(), "transform profiles", move || {
-            sigiro_segments::transform_otlp_profiles(&req.encode_to_vec()).map_err(decode_status)
+            sigiro_segments::transform_otlp_profiles(&bytes).map_err(decode_status)
         })
         .await?;
         if batch.num_rows() == 0 {
@@ -406,7 +416,7 @@ impl ProfilesService for OtlpGrpcService {
                 }),
             }));
         }
-        self.route_batch(IngestMsg::Profiles { project_id, batch })
+        self.route_batch(IngestMsg::Profiles { project_id, batch }, request_key)
             .await?;
         Ok(Response::new(ExportProfilesServiceResponse {
             partial_success: None,
@@ -604,9 +614,13 @@ async fn retry_after_on_unavailable(mut response: AxumResponse) -> AxumResponse 
 }
 
 /// Common helper: send ingest message; 200 on success, else the rejection's status.
-async fn route_ingest_msg(state: &OtlpHttpState, msg: IngestMsg) -> StatusCode {
+async fn route_ingest_msg(
+    state: &OtlpHttpState,
+    msg: IngestMsg,
+    request: RequestKey,
+) -> StatusCode {
     let project_id = msg.project_id().to_string();
-    if let Err(e) = state.router.send(msg).await {
+    if let Err(e) = state.router.send(msg, Some(request)).await {
         tracing::error!(project_id, "ingest router error: {e:?}");
         return router_error_http_status(&e);
     }
@@ -707,6 +721,7 @@ async fn ingest_traces(
     body: Bytes,
 ) -> StatusCode {
     let fmt = detect_format(headers);
+    let request_key = RequestKey::of("traces", &body);
     let SplitTraces {
         spans: batch,
         values,
@@ -730,6 +745,7 @@ async fn ingest_traces(
             batch,
             values,
         },
+        request_key,
     )
     .await
 }
@@ -756,6 +772,7 @@ async fn ingest_logs(
     body: Bytes,
 ) -> StatusCode {
     let fmt = detect_format(headers);
+    let request_key = RequestKey::of("logs", &body);
     let (batch, rejected) = match transform_logs(state.router.workloads(), body, fmt).await {
         Ok(b) => b,
         Err(e) => {
@@ -771,7 +788,7 @@ async fn ingest_logs(
     if batch.num_rows() == 0 {
         return StatusCode::OK;
     }
-    route_ingest_msg(state, IngestMsg::Logs { project_id, batch }).await
+    route_ingest_msg(state, IngestMsg::Logs { project_id, batch }, request_key).await
 }
 
 #[instrument(skip_all, fields(endpoint = "/v1/metrics"))]
@@ -785,6 +802,7 @@ async fn otlp_http_metrics(
         Ok(id) => id,
         Err(failure) => return failure.otlp_response(fmt),
     };
+    let request_key = RequestKey::of("metrics", &body);
     let batches = match transform_metrics(state.router.workloads(), body, fmt).await {
         Ok(b) => b,
         Err(e) => {
@@ -807,6 +825,7 @@ async fn otlp_http_metrics(
             project_id,
             batches,
         },
+        request_key,
     )
     .await;
     if status != StatusCode::OK {
@@ -832,6 +851,7 @@ async fn otlp_http_profiles(
 }
 
 async fn ingest_profiles(state: &OtlpHttpState, project_id: String, body: Bytes) -> StatusCode {
+    let request_key = RequestKey::of("profiles", &body);
     let batch = match spawn_transform(state.router.workloads(), "transform profiles", move || {
         sigiro_segments::transform_otlp_profiles(&body).map_err(decode_status)
     })
@@ -850,7 +870,12 @@ async fn ingest_profiles(state: &OtlpHttpState, project_id: String, body: Bytes)
         );
         return StatusCode::BAD_REQUEST;
     }
-    route_ingest_msg(state, IngestMsg::Profiles { project_id, batch }).await
+    route_ingest_msg(
+        state,
+        IngestMsg::Profiles { project_id, batch },
+        request_key,
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@ Every point in time (`timestamp`, `end_timestamp`, `observed_timestamp`, and met
 
 Attributes and JSON arrays are stored as **`VARCHAR` containing JSON**, not native JSON columns, exactly as the producer sent them; use `json_extract_string(column, 'key')` for attribute keys. Keys depend on the sender and are not enumerated here; `GET /v1/services/{name}` lists the keys one service sends. A nullable DDL declaration does not mean every current ingest path writes null.
 
+**Retries.** OTLP delivers at least once: an exporter that gets no reply resends the request. A request identical to one committed in the last 24 hours (same signal, same decompressed body) is acknowledged and not stored again, across restarts too. Telemetry that arrives twice in different requests is stored twice, so `count(*)` can include it; the trace endpoint and the dashboard's trace view show each `span_id` once.
+
 `otel_semconv_attr(column, 'key')` reads `key`, or an older OpenTelemetry name for it when the rename kept its meaning and type: `otel_semconv_attr(span_attributes, 'http.response.status_code')` also finds `http.status_code`. Renames that change a unit or meaning are never merged.
 
 ## `otel_semconv`

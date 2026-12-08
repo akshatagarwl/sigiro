@@ -81,6 +81,14 @@ fn declare_tables(conn: &Connection, prefix: &str) -> Result<()> {
     .context("failed to create sigiro_span_values")?;
 
     conn.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS {prefix}sigiro_ingest_batches (
+            timestamp             TIMESTAMPTZ NOT NULL,
+            hash                  VARCHAR NOT NULL
+        )"
+    ))
+    .context("failed to create sigiro_ingest_batches")?;
+
+    conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {prefix}sigiro_logs (
             timestamp             TIMESTAMPTZ NOT NULL,
             observed_timestamp    TIMESTAMPTZ NOT NULL,
