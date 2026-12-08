@@ -21,7 +21,6 @@ pub(crate) const TELEMETRY_INGEST_SCOPE: &str = "telemetry:ingest";
 pub(crate) const QUERY_READ_SCOPE: &str = "query:read";
 pub(crate) const SERVICES_READ_SCOPE: &str = "services:read";
 pub(crate) const TRACES_READ_SCOPE: &str = "traces:read";
-pub(crate) const ALERTS_READ_SCOPE: &str = "alerts:read";
 /// Verified-token-only routes use no operation-specific permission.
 pub(crate) const AUTHENTICATED_SCOPE: &str = "";
 const SUPPORTED_SCOPES: &[&str] = &[
@@ -29,7 +28,6 @@ const SUPPORTED_SCOPES: &[&str] = &[
     SERVICES_READ_SCOPE,
     TRACES_READ_SCOPE,
     QUERY_READ_SCOPE,
-    ALERTS_READ_SCOPE,
 ];
 
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -864,10 +862,6 @@ fn required_http_scope(method: &axum::http::Method, path: &str) -> Result<&'stat
             Ok(SERVICES_READ_SCOPE)
         }
         (&Method::GET, "/v1/auth/validate" | "/auth/validate") => Ok(AUTHENTICATED_SCOPE),
-        (&Method::GET, "/v1/alerts" | "/alerts") => Ok(ALERTS_READ_SCOPE),
-
-        (&Method::POST, "/v1/alerts/replay" | "/alerts/replay") => Ok(TELEMETRY_INGEST_SCOPE),
-
         (&Method::GET | &Method::POST, "/v1/ingest-keys" | "/ingest-keys") => {
             Ok(TELEMETRY_INGEST_SCOPE)
         }
@@ -896,6 +890,8 @@ mod legacy_removal_tests {
         for (method, path) in [
             (Method::POST, "/v1/diagnose"),
             (Method::GET, "/v1/anomalies"),
+            (Method::GET, "/v1/alerts"),
+            (Method::POST, "/v1/alerts/replay"),
         ] {
             assert!(required_http_scope(&method, path).is_err(), "{path}");
         }
@@ -903,11 +899,6 @@ mod legacy_removal_tests {
             required_http_scope(&Method::POST, "/v1/query").unwrap(),
             QUERY_READ_SCOPE
         );
-        assert_eq!(
-            required_http_scope(&Method::POST, "/v1/alerts/replay").unwrap(),
-            TELEMETRY_INGEST_SCOPE
-        );
-        assert!(required_http_scope(&Method::GET, "/v1/alerts/replay").is_err());
     }
 }
 

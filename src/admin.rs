@@ -15,7 +15,6 @@ const INSTANCE_STATUS: DeclaredTable = DeclaredTable {
 
 fn reconcile_sqlite(conn: &mut rusqlite::Connection) -> Result<()> {
     let tables: Vec<DeclaredTable> = std::iter::once(INSTANCE_STATUS)
-        .chain(crate::alerts::SQLITE_TABLES.iter().copied())
         .chain(crate::ingest_keys::SQLITE_TABLES.iter().copied())
         .collect();
     let transaction = conn
@@ -106,8 +105,8 @@ pub fn read_all_status(
 
 /// Open or create the admin SQLite database in `dir`.
 ///
-/// Self-hosted and hosted mode both keep admin state (instance status, alerts,
-/// ingest keys) here, next to the project catalogs.
+/// Self-hosted and hosted mode both keep admin state (instance status, ingest
+/// keys) here, next to the project catalogs.
 ///
 /// Takes the resolved data directory rather than calling `data_dir()` again:
 /// the caller has already resolved and created it, and a second resolution is

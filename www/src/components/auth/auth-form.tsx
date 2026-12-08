@@ -119,8 +119,6 @@ const SCOPE_WORDS = new Map([
   ["services:read", "Read services and traces"],
   ["traces:read", "Read services and traces"],
   ["query:read", "Run SQL queries"],
-  ["alerts:read", "Read alerts"],
-  ["alerts:write", "Change alerts"],
   ["tenant:members", "Manage members"],
   ["tenant:agents", "Manage agents"],
   ["tenant:admin", "Administer the workspace"],

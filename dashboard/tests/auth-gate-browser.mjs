@@ -29,7 +29,6 @@ try {
       });
       return route.fulfill({ json: [] });
     });
-    await page.route("**/v1/alerts?**", (route) => route.fulfill({ json: {} }));
     page.on("request", (request) => {
       if (
         request.url().includes("/api/auth/") ||
@@ -151,9 +150,6 @@ try {
   const unnamed = await browser.newPage();
   await unnamed.route("**/v1/auth/config", (route) =>
     route.fulfill({ json: { mode: "open" } })
-  );
-  await unnamed.route("**/v1/alerts?**", (route) =>
-    route.fulfill({ json: {} })
   );
   await unnamed.route("**/v1/query", (route) =>
     route.fulfill({

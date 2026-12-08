@@ -27,8 +27,6 @@ export const SIGIRO_SCOPES = [
   "services:read",
   "traces:read",
   "query:read",
-  "alerts:read",
-  "alerts:write",
   "tenant:members",
   "tenant:agents",
   "tenant:admin",
@@ -40,8 +38,6 @@ export const SIGIRO_AGENT_CAPABILITIES = [
   "services:read",
   "traces:read",
   "query:read",
-  "alerts:read",
-  "alerts:write",
 ] as const;
 
 export interface AuthRuntime {

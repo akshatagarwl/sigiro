@@ -9,7 +9,6 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 import * as React from "react";
 
 import { AgentBridge } from "@/components/sigiro/agent-bridge";
-import { AlertDeliveryNotice } from "@/components/sigiro/alert-delivery-notice";
 import {
   AuthGate,
   useLocalMode,
@@ -138,7 +137,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Navigation />
                   <SiteHeader />
                 </header>
-                <AlertDeliveryNotice />
                 <UnnamedServicesNotice />
                 <main
                   id="main-content"

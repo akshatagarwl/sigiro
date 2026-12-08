@@ -44,7 +44,7 @@ curl -fsS https://sigiro.com/.well-known/agent-configuration | jq
 curl -fsS https://sigiro.com/api/auth/capability/list | jq
 ```
 
-只请求进程必需的能力。OTLP 导出器只需要 `telemetry:ingest`，不需要读取或告警管理能力。
+只请求进程必需的能力。OTLP 导出器只需要 `telemetry:ingest`，不需要读取能力。
 
 ## 2. 添加官方 SDK
 

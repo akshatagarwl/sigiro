@@ -56,25 +56,6 @@ pub(crate) static OTEL_EXPORTER_OTLP_PROFILES_ENDPOINT: Envar<String> =
 pub(crate) static OTEL_AUTH_KEY: Envar<String> =
     Envar::on_startup("SIGIRO_OTEL_AUTH_KEY", || EnvarDef::Default(String::new()));
 
-/// Deployment-wide Alertmanager-compatible webhook. Empty disables delivery.
-pub(crate) static ALERT_WEBHOOK_URL: Envar<String> =
-    Envar::on_startup("SIGIRO_ALERT_WEBHOOK_URL", || {
-        EnvarDef::Default(String::new())
-    });
-/// Optional bearer token for the alert webhook.
-static ALERT_WEBHOOK_TOKEN: Envar<String> = Envar::on_demand("SIGIRO_ALERT_WEBHOOK_TOKEN", || {
-    EnvarDef::Default(String::new())
-});
-
-pub(crate) fn alert_webhook_token() -> Result<Option<crate::alerts::AlertWebhookToken>> {
-    let raw = ALERT_WEBHOOK_TOKEN.value()?;
-    if raw.is_empty() {
-        return Ok(None);
-    }
-    crate::alerts::AlertWebhookToken::try_new(raw)
-        .map(Some)
-        .map_err(|error| anyhow::anyhow!("invalid SIGIRO_ALERT_WEBHOOK_TOKEN: {error}"))
-}
 /// DuckDB worker threads per shared project database. Default: host parallelism.
 static DUCKDB_THREADS: Envar<usize> = Envar::on_startup("SIGIRO_DUCKDB_THREADS", || {
     EnvarDef::Default(

@@ -57,7 +57,6 @@ hosted login themselves. Register them once with `sigiro mcp` as a stdio server
 | What one service sends: attribute keys, their types and how often they appear, metric kinds and how to total each | `describe_service` | `GET /v1/services/{name}` |
 | Ask a question | `run_query` | `POST /v1/query`, SQL as the `text/plain` body |
 | One whole trace | `run_query` on `trace_id` | `GET /v1/traces/{trace_id}` |
-| Alerts that fired | | `GET /v1/alerts` |
 
 `sigiro query` is **not** the CLI form of `/v1/query`. It is a federated
 coordinator over named edges and fails against a plain server. Do not use it to

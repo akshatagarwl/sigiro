@@ -44,7 +44,6 @@ fn router(pool: &Arc<ProjectPool>, idle: Duration) -> MsgRouter {
     MsgRouter::with_parts(
         Arc::clone(pool),
         DiskCapacityState::disabled(),
-        None,
         QueueBudget::new(64 << 20, 16 << 20),
         schedule(idle),
     )

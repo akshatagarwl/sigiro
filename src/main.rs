@@ -287,11 +287,7 @@ async fn main() -> Result<()> {
             let health_client =
                 sigiro::client::SigiroClient::new(&base_url, sigiro::client::ClientAuth::Open);
             let (state, detail) = match health_client.health().await {
-                Ok(HealthResponse::Ready {
-                    alert_webhooks,
-                    disk_gate,
-                    storage,
-                }) => {
+                Ok(HealthResponse::Ready { disk_gate, storage }) => {
                     let mut notes = Vec::new();
                     for (project, p) in storage
                         .iter()
@@ -307,13 +303,6 @@ async fn main() -> Result<()> {
                         notes.push(format!(
                             "disk gate {:?}: ingest rejected at {} of {} bytes",
                             gate.state, gate.sampled_bytes, gate.cap_bytes
-                        ));
-                    }
-                    if let Some(webhooks) = alert_webhooks.filter(|webhooks| webhooks.dead > 0) {
-                        notes.push(format!(
-                            "{} alert webhook(s) dead (last error {}), replay with POST /v1/alerts/replay",
-                            webhooks.dead,
-                            webhooks.last_dead_error.as_deref().unwrap_or("unknown")
                         ));
                     }
                     let detail = if notes.is_empty() {
@@ -608,26 +597,9 @@ async fn run_serve() -> Result<()> {
 
     let shared_admin = Arc::new(Mutex::new(admin_conn));
 
-    let alert_store = {
-        let admin = Arc::clone(&shared_admin);
-        tokio::task::spawn_blocking(move || sigiro::alerts::AlertStore::new(admin))
-            .await
-            .context("alert store initialisation task panicked")??
-    };
-    if let Some(delivery) = sigiro::alerts::DeliveryConfig::from_env()? {
-        tokio::spawn(sigiro::alerts::run_delivery(alert_store.clone(), delivery));
-        tracing::info!("alert webhook delivery enabled");
-    } else {
-        tracing::info!("alert webhook delivery disabled");
-    }
-
     let disk_cap = sigiro::config::max_disk_bytes()?;
     let disk_state = sigiro::inserter::DiskCapacityState::new(disk_cap);
-    let router = Arc::new(MsgRouter::new(
-        Arc::clone(&pool),
-        disk_state,
-        Some(alert_store.clone()),
-    )?);
+    let router = Arc::new(MsgRouter::new(Arc::clone(&pool), disk_state)?);
     router.start();
 
     /// Evict idle connections every 2 minutes
@@ -640,7 +612,7 @@ async fn run_serve() -> Result<()> {
     ));
 
     if let Err(error) =
-        sigiro::server::run_servers(pool, alert_store, router, dir.clone(), init_complete).await
+        sigiro::server::run_servers(pool, shared_admin, router, dir.clone(), init_complete).await
     {
         tracing::error!("sigiro serve failed: {error:#}");
         return Err(error);

@@ -46,7 +46,7 @@ curl -fsS https://sigiro.com/api/auth/capability/list | jq
 ```
 
 프로세스에 필요한 것만 요청하십시오. OTLP 내보내기에는 `telemetry:ingest`만 필요하며,
-읽기 또는 알림 관리 capability는 필요하지 않습니다.
+읽기 capability는 필요하지 않습니다.
 
 ## 2. 공식 SDK 추가하기
 

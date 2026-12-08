@@ -49,7 +49,7 @@ curl -fsS https://sigiro.com/api/auth/capability/list | jq
 ```
 
 Request only what the process needs. An OTLP exporter needs
-`telemetry:ingest`; it does not need read or alert-management capabilities.
+`telemetry:ingest`; it does not need read capabilities.
 
 ## 2. Add the official SDK
 

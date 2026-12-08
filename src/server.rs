@@ -39,8 +39,6 @@ use tracing_attributes::instrument;
         query_handler,
         services_handler,
         service_detail_handler,
-        alerts_handler,
-        alerts_replay_handler,
         trace_detail_handler,
         list_ingest_keys,
         create_ingest_key,
@@ -57,10 +55,6 @@ use tracing_attributes::instrument;
             crate::describe::MetricShape,
             crate::describe::SampledRows,
             crate::describe::OtelSemconv,
-            AlertsResponse,
-            AlertsReplayResponse,
-            crate::alerts::AlertInstance,
-            crate::alerts::DeliverySummary,
             TraceDetailResponse,
             SpanDetail,
             ServiceBreakdownEntry,
@@ -202,7 +196,6 @@ pub struct AppState {
     pub pool: Arc<ProjectPool>,
     /// SQLite control state.
     pub admin_conn: Arc<Mutex<admin::AdminConnection>>,
-    pub alerts: crate::alerts::AlertStore,
     pub http_client: reqwest::Client,
     pub router: Arc<crate::inserter::MsgRouter>,
     /// Explicit auth mode — Open or Key. Never implicit.
@@ -491,8 +484,6 @@ pub fn build_http_router(app_state: Arc<AppState>) -> Router {
         .typed_post(query_handler)
         .typed_get(services_handler)
         .typed_get(service_detail_handler)
-        .typed_get(alerts_handler)
-        .typed_post(alerts_replay_handler)
         .typed_get(trace_detail_handler)
         .layer(axum_mw::map_response(retry_after_on_busy));
 
@@ -624,7 +615,7 @@ pub fn resolve_listener_bind_ips(
 
 pub async fn run_servers(
     pool: Arc<ProjectPool>,
-    alerts: crate::alerts::AlertStore,
+    admin_conn: Arc<Mutex<admin::AdminConnection>>,
     router: Arc<MsgRouter>,
     data_dir: camino::Utf8PathBuf,
     init_complete: Arc<AtomicBool>,
@@ -633,7 +624,7 @@ pub async fn run_servers(
     let max_ingest_body_bytes = crate::config::max_ingest_body_bytes()?.get();
 
     let query_surface = crate::config::query_surface()?;
-    let ingest_keys = crate::ingest_keys::IngestKeys::new(alerts.admin_connection());
+    let ingest_keys = crate::ingest_keys::IngestKeys::new(Arc::clone(&admin_conn));
     let auth_mode = crate::auth::AuthMode::from_runtime_config(query_surface, ingest_keys).await?;
 
     let edge_bind = if query_surface == crate::config::QuerySurface::Quack {
@@ -732,11 +723,9 @@ pub async fn run_servers(
 
     let maintenance_data_dir = data_dir.clone();
 
-    let admin_conn = alerts.admin_connection();
     let app_state = Arc::new(AppState {
         pool: Arc::clone(&pool),
         admin_conn,
-        alerts,
         http_client: crate::tls::http_client()
             .build()
             .context("failed to build the HTTP client")?,
@@ -1130,7 +1119,6 @@ async fn health(
     (
         axum::http::StatusCode::OK,
         axum::Json(HealthResponse::Ready {
-            alert_webhooks: state.alerts.delivery_health(),
             disk_gate: state.router.disk_state().health(),
             storage: state.router.storage_health().snapshot(),
         }),
@@ -1648,119 +1636,6 @@ async fn service_detail_handler(
         metrics,
         otel_semconv_version: crate::otel_semconv::REGISTRY.version.clone(),
     }))
-}
-
-#[derive(serde::Deserialize, utoipa::IntoParams)]
-#[into_params(parameter_in = Query)]
-struct AlertsQuery {
-    /// Filter by lifecycle status: `firing` or `resolved`.
-    status: Option<String>,
-}
-
-#[utoipa::path(
-    get,
-    path = "/v1/alerts",
-    tag = "Telemetry",
-    operation_id = "list-alerts",
-    summary = "List alerts",
-    params(AlertsQuery),
-    responses(
-        (status = 200, description = "Alert instances", body = AlertsResponse),
-        (status = 400, description = "Invalid status filter"),
-        (status = 401, description = "Missing or invalid bearer token")
-    ),
-    security(("bearer" = [])),
-)]
-#[instrument(skip_all)]
-async fn alerts_handler(
-    _path: AlertsPath,
-    State(state): State<Arc<AppState>>,
-    Extension(auth): Extension<TenantId>,
-    axum::extract::Query(query): axum::extract::Query<AlertsQuery>,
-) -> ApiResult<Json<AlertsResponse>> {
-    if let Some(status) = query.status.as_deref()
-        && !matches!(status, "firing" | "resolved")
-    {
-        return Err(bad_request(
-            "invalid alert status",
-            "status must be firing or resolved",
-        ));
-    }
-    let alert_store = state.alerts.clone();
-    let project_id = auth.as_ref().to_string();
-    let status = query.status;
-    let permit = state
-        .router
-        .workloads()
-        .try_acquire(crate::workload::WorkloadClass::Maintenance)
-        .map_err(|error| too_many_requests("alerts busy", &error.to_string()))?;
-    let (alerts, delivery) = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        anyhow::Ok((
-            alert_store.list(&project_id, status.as_deref())?,
-            alert_store.delivery_summary(Some(&project_id))?,
-        ))
-    })
-    .await
-    .map_err(|error| {
-        tracing::error!(project_id = auth.as_ref(), "alerts task failed: {error}");
-        internal_error("alerts query failed", "unable to read alert state")
-    })?
-    .map_err(|error| {
-        tracing::error!(project_id = auth.as_ref(), "alerts query failed: {error:#}");
-        internal_error("alerts query failed", "unable to read alert state")
-    })?;
-    Ok(Json(AlertsResponse { alerts, delivery }))
-}
-
-#[utoipa::path(
-    post,
-    path = "/v1/alerts/replay",
-    tag = "Telemetry",
-    operation_id = "replay-alert-webhooks",
-    summary = "Replay dead alert webhooks",
-    description = "Put this project's dead alert notifications (rejected with a 4xx, or out of attempts) back in the delivery queue, due now.",
-    responses(
-        (status = 200, description = "Notifications requeued", body = AlertsReplayResponse),
-        (status = 401, description = "Missing or invalid bearer token")
-    ),
-    security(("bearer" = [])),
-)]
-#[instrument(skip_all)]
-async fn alerts_replay_handler(
-    _path: AlertsReplayPath,
-    State(state): State<Arc<AppState>>,
-    Extension(auth): Extension<TenantId>,
-) -> ApiResult<Json<AlertsReplayResponse>> {
-    let alert_store = state.alerts.clone();
-    let project_id = auth.as_ref().to_string();
-    let permit = state
-        .router
-        .workloads()
-        .try_acquire(crate::workload::WorkloadClass::Maintenance)
-        .map_err(|error| too_many_requests("alerts busy", &error.to_string()))?;
-    let replayed = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        alert_store.replay_dead(&project_id, crate::alerts::now_us())
-    })
-    .await
-    .map_err(|error| {
-        tracing::error!(
-            project_id = auth.as_ref(),
-            "alert replay task failed: {error}"
-        );
-        internal_error("alert replay failed", "unable to replay alert webhooks")
-    })?
-    .map_err(|error| {
-        tracing::error!(project_id = auth.as_ref(), "alert replay failed: {error:#}");
-        internal_error("alert replay failed", "unable to replay alert webhooks")
-    })?;
-    tracing::info!(
-        project_id = auth.as_ref(),
-        replayed,
-        "dead alert webhooks replayed"
-    );
-    Ok(Json(AlertsReplayResponse { replayed }))
 }
 
 /// A VARCHAR column that holds JSON (attributes, events, links), returned as

@@ -251,30 +251,24 @@ pub struct MsgRouter {
     disk: Arc<DiskCapacityState>,
     health: Arc<StorageHealth>,
     workloads: crate::workload::WorkloadBudget,
-    alerts: Option<crate::alerts::AlertStore>,
     stopping: std::sync::atomic::AtomicBool,
 }
 
 impl MsgRouter {
-    /// The production router: budgets and schedule from config, the given
-    /// disk gate, and alert evaluation on log ingest.
-    pub fn new(
-        pool: Arc<ProjectPool>,
-        disk: Arc<DiskCapacityState>,
-        alerts: Option<crate::alerts::AlertStore>,
-    ) -> Result<Self> {
+    /// The production router: budgets and schedule from config, and the given
+    /// disk gate.
+    pub fn new(pool: Arc<ProjectPool>, disk: Arc<DiskCapacityState>) -> Result<Self> {
         let budget = QueueBudget::new(
             crate::config::ingest_queue_bytes()?,
             crate::config::ingest_project_queue_bytes()?,
         );
         let maintenance = MaintenanceSchedule::from_config()?;
-        Ok(Self::with_parts(pool, disk, alerts, budget, maintenance))
+        Ok(Self::with_parts(pool, disk, budget, maintenance))
     }
 
     fn with_parts(
         pool: Arc<ProjectPool>,
         disk: Arc<DiskCapacityState>,
-        alerts: Option<crate::alerts::AlertStore>,
         budget: QueueBudget,
         maintenance: MaintenanceSchedule,
     ) -> Self {
@@ -288,7 +282,6 @@ impl MsgRouter {
             disk,
             health: StorageHealth::new(),
             workloads: crate::workload::WorkloadBudget::new(),
-            alerts,
             stopping: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -482,10 +475,6 @@ impl MsgRouter {
             return Err(RouterError::DiskCapacityExceeded);
         }
         let project_id = msg.project_id().to_string();
-        let alert_batch = match &msg {
-            IngestMsg::Logs { batch, .. } if self.alerts.is_some() => Some(batch.clone()),
-            _ => None,
-        };
 
         let bytes = msg_byte_size(&msg);
         let handle = self.writer(&project_id).await?;
@@ -514,54 +503,7 @@ impl MsgRouter {
             }
             Err(_) => return Err(RouterError::WriterStopped { project_id }),
         }
-        self.process_alerts(&project_id, alert_batch).await;
         Ok(())
-    }
-
-    /// Evaluate alert rules on committed logs. Waits for an alert slot rather
-    /// than failing the request: the logs are already stored, and a rejection
-    /// here would make the sender retry and store them twice.
-    async fn process_alerts(&self, project_id: &str, batch: Option<RecordBatch>) {
-        let (Some(alerts), Some(batch)) = (self.alerts.clone(), batch) else {
-            return;
-        };
-        let permit = self
-            .workloads
-            .acquire(crate::workload::WorkloadClass::Maintenance)
-            .await;
-        let project_id = project_id.to_string();
-        let alert_project_id = project_id.clone();
-        let result = match tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            alerts.process_log_batch(&alert_project_id, &batch)
-        })
-        .await
-        {
-            Ok(result) => result,
-            Err(source) => {
-                tracing::error!(
-                    project_id,
-                    error = %source,
-                    "alert task failed after telemetry was accepted"
-                );
-                return;
-            }
-        };
-        match result {
-            Ok(result) if result.notifications_enqueued > 0 => tracing::info!(
-                project_id,
-                notifications = result.notifications_enqueued,
-                "alert transitions persisted"
-            ),
-            Ok(_) => {}
-            Err(source) => {
-                tracing::error!(
-                    project_id,
-                    error = %source,
-                    "alert persistence failed after telemetry was accepted"
-                );
-            }
-        }
     }
 
     /// Stop every writer within one deadline (`SIGIRO_SHUTDOWN_TIMEOUT_SECS`).

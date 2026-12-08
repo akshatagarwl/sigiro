@@ -47,7 +47,7 @@ curl -fsS https://sigiro.com/api/auth/capability/list | jq
 ```
 
 プロセスに必要なものだけを要求してください。OTLP エクスポーターに必要なのは
-`telemetry:ingest` だけで、読み取りやアラート管理の capability は不要です。
+`telemetry:ingest` だけで、読み取りの capability は不要です。
 
 ## 2. 公式 SDK を追加する
 
