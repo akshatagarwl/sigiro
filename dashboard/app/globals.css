@@ -83,3 +83,9 @@
 .sigiro-flamegraph .d3-flame-graph-label { overflow: hidden; margin: 0 4px; color: #111; font-family: var(--font-mono); font-size: 11px; line-height: 1.6; white-space: nowrap; text-overflow: ellipsis; }
 .sigiro-flamegraph .fade { opacity: 0.45; }
 .d3-flame-graph-tip { z-index: 50; min-width: 240px; border-radius: var(--ui-radius); padding: 6px 10px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); box-shadow: var(--ui-shadow); }
+.trace-workspace :is(button, a, input, [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; box-shadow: none; }
+.trace-workspace [data-span-row][data-selected="true"] > div:first-child { box-shadow: inset 3px 0 0 var(--foreground); }
+.trace-workspace [data-span-row][data-selected="true"] button[aria-pressed="true"] { font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
