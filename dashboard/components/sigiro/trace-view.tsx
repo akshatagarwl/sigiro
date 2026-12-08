@@ -19,7 +19,7 @@ export function TraceView({ traceId }: { traceId: string }) {
     queryFn: async ({ signal }) =>
       restoreSpanValues(
         await query(
-          `SELECT epoch_us(timestamp) AS start_us, duration, service_name, span_name, span_id, parent_span_id, status_code, status_message, span_attributes, span_attribute_refs, resource_attributes, events_json, links_json FROM sigiro_spans WHERE trace_id = ${sqlString(traceId.toLowerCase())} ORDER BY timestamp, span_id LIMIT 2001`,
+          `SELECT epoch_us(timestamp) AS start_us, duration, service_name, span_name, span_id, parent_span_id, status_code, status_message, span_attributes, span_attribute_refs, resource_attributes, events_json, links_json FROM sigiro_spans WHERE trace_id = ${sqlString(traceId.toLowerCase())} QUALIFY row_number() OVER (PARTITION BY span_id ORDER BY timestamp) = 1 ORDER BY timestamp, span_id LIMIT 2001`,
           signal
         ),
         signal

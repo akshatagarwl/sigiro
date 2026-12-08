@@ -1714,7 +1714,8 @@ async fn restore_span_values(
      operation_id = "get-trace",
      summary = "Fetch one whole trace",
      description = "Every span of one trace, parent links included, so a caller \
-can rebuild the tree. Trace IDs come from any SQL query over `sigiro_spans`.",
+can rebuild the tree, each span once even if it was stored twice. Trace IDs come from \
+any SQL query over `sigiro_spans`.",
      params(
          ("trace_id" = String, Path, description = "Trace ID")
      ),
@@ -1744,6 +1745,7 @@ async fn trace_detail_handler(
             trace_state
          FROM {}sigiro_spans
          WHERE trace_id = '{}'
+         QUALIFY row_number() OVER (PARTITION BY span_id ORDER BY timestamp) = 1
          ORDER BY timestamp",
         prefix, safe_trace_id
     );
