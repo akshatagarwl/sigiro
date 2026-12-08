@@ -1,0 +1,9 @@
+{
+  "attribute": {
+    "db.statement": "db.query.text is sanitized by default (literal values replaced); db.statement may hold the raw query text with its values"
+  },
+  "metric": {
+    "http.server.duration": "the old metric is in milliseconds; http.server.request.duration is in seconds",
+    "http.client.duration": "the old metric is in milliseconds; http.client.request.duration is in seconds"
+  }
+}

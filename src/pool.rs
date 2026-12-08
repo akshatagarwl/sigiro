@@ -101,7 +101,7 @@ impl ReaderPool {
                 .try_clone()
                 .context("failed to clone DuckDB reader connection")?;
             reader
-                .execute_batch("USE lake;")
+                .execute_batch(crate::query_policy::SEARCH_PATH_SQL)
                 .context("failed to set reader default schema")?;
             crate::query_policy::enforce(&reader)?;
             available.push(reader);
@@ -110,7 +110,7 @@ impl ReaderPool {
             .try_clone()
             .context("failed to clone the DuckDB query validator connection")?;
         validator
-            .execute_batch("USE lake;")
+            .execute_batch(crate::query_policy::SEARCH_PATH_SQL)
             .context("failed to set the query validator's default schema")?;
 
         Ok(Self {
@@ -615,8 +615,9 @@ impl ProjectPool {
         let base = open_duckdb()?;
         tracing::info!("DuckDB: loading extensions during project initialization");
         self.attach_ducklake(&base, project_id, project_dir)?;
+        crate::semconv::install(&base)?;
 
-        base.execute_batch("USE lake;")
+        base.execute_batch(crate::query_policy::SEARCH_PATH_SQL)
             .context("failed to set DuckDB default schema")?;
 
         crate::query_policy::install(&base)?;
@@ -624,7 +625,7 @@ impl ProjectPool {
             .try_clone()
             .context("failed to clone DuckDB writer connection")?;
         writer
-            .execute_batch("USE lake;")
+            .execute_batch(crate::query_policy::SEARCH_PATH_SQL)
             .context("failed to set writer default schema")?;
 
         let reader_count = crate::config::duckdb_threads()?.max(

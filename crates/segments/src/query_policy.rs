@@ -38,23 +38,49 @@ pub const ENFORCE_SQL: &str = "CALL gatekeeper_enforce();";
 /// stored points in time are `TIMESTAMPTZ`, so filters on them are right in
 /// any zone, but `date_trunc`, `time_bucket` and text output use the session
 /// zone, and must not differ between hosts.
-pub fn install_sql(catalog: &str, settable: &[&str]) -> String {
+///
+/// `reference` adds what the host defines beside the telemetry, such as the
+/// native server's semantic conventions table and `otel_attr` macro.
+pub fn install_sql(catalog: &str, settable: &[&str], reference: &Reference) -> String {
     let tables: Vec<String> = ALLOWED_TABLES
         .iter()
-        .map(|table| format!("{{catalog: '{catalog}', schema_path: ['main'], 'table': '{table}'}}"))
+        .map(|table| (catalog, *table))
+        .chain(reference.tables.iter().copied())
+        .map(|(catalog, table)| {
+            format!("{{catalog: '{catalog}', schema_path: ['main'], 'table': '{table}'}}")
+        })
+        .collect();
+    let macros: Vec<String> = reference
+        .macros
+        .iter()
+        .map(|(catalog, name)| {
+            format!(
+                "{{catalog: '{catalog}', schema_path: ['main'], name: '{name}', type: 'macro'}}"
+            )
+        })
         .collect();
     let settable: Vec<String> = settable.iter().map(|name| format!("'{name}'")).collect();
     format!(
         "SET autoload_known_extensions = false;
          SET autoinstall_known_extensions = false;
          SET GLOBAL TimeZone = '{}';
-         CALL gatekeeper_configure(allowed_tables := [{}]);
+         CALL gatekeeper_configure(allowed_tables := [{}], allowed_functions := [{}]::STRUCT(catalog VARCHAR, schema_path VARCHAR[], name VARCHAR, type VARCHAR)[]);
          SET allowed_configs = [{}];
          SET lock_configuration = true;",
         crate::TIME_ZONE,
         tables.join(", "),
+        macros.join(", "),
         settable.join(", ")
     )
+}
+
+/// Tables and macros the host defines beside the telemetry, as
+/// `(catalog, name)` in schema `main`. Readable or callable as they are; what a
+/// macro body reads is the macro's own.
+#[derive(Debug, Default)]
+pub struct Reference<'a> {
+    pub tables: &'a [(&'a str, &'a str)],
+    pub macros: &'a [(&'a str, &'a str)],
 }
 
 /// The decision for one statement, from `gatekeeper_validate`, bound as the

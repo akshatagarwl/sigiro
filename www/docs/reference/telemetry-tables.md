@@ -11,7 +11,27 @@ These are the seven queryable `sigiro_*` tables created by `src/schema.rs`. Type
 
 Every point in time (`timestamp`, `end_timestamp`, `observed_timestamp`, and metric `start_timestamp`) is a `TIMESTAMPTZ` at microsecond precision, so any two compare and subtract without a cast, and so does `now()`. Every query runs in the UTC time zone, on a self-hosted server and in the cloud alike. Bound them with `now() - INTERVAL 1 HOUR`, `TIMESTAMP '2026-01-01 00:00:00'` (read as UTC) or `make_timestamptz(<microseconds>)`, not a bare integer. Lengths of time (span `duration`, and an interval such as `end_timestamp - timestamp`) are **microseconds**, converted from OTLP nanoseconds; `/v1/query` returns timestamps as microseconds since the Unix epoch and intervals as microseconds. `events_json` and `exemplars_json` contain nested `time_unix_nano` fields that remain **nanoseconds**. Metric values and histogram bounds use the producer's `metric_unit`, not a fixed Sigiro unit; profile values use `unit`. A producer that sends no start time gets `1970-01-01 00:00:00`.
 
-Attributes and JSON arrays are stored as **`VARCHAR` containing JSON**, not native JSON columns; use `json_extract_string(column, 'key')` for attribute keys. Keys depend on the sender and are not enumerated here. A nullable DDL declaration does not mean every current ingest path writes null.
+Attributes and JSON arrays are stored as **`VARCHAR` containing JSON**, not native JSON columns, exactly as the producer sent them; use `json_extract_string(column, 'key')` for attribute keys. Keys depend on the sender and are not enumerated here; `GET /v1/services/{name}` lists the keys one service sends. A nullable DDL declaration does not mean every current ingest path writes null.
+
+`otel_attr(column, 'key')` reads `key`, or an older OpenTelemetry name for it when the rename kept its meaning and type: `otel_attr(span_attributes, 'http.response.status_code')` also finds `http.status_code`. Renames that change a unit or meaning are never merged.
+
+## `sigiro_semconv`
+
+The OpenTelemetry semantic conventions (registry and schema renames) the server was built with, one row per attribute or metric name. Read-only.
+
+| Column            | Type      | Meaning                                                                 |
+| ----------------- | --------- | ----------------------------------------------------------------------- |
+| `kind`            | `VARCHAR` | `attribute` or `metric`.                                                |
+| `name`            | `VARCHAR` | Attribute key or metric name.                                           |
+| `type`            | `VARCHAR` | Attribute value type (`string`, `int`, `double`, `boolean`, arrays).    |
+| `unit`            | `VARCHAR` | Metric unit.                                                            |
+| `instrument`      | `VARCHAR` | Metric instrument (`counter`, `histogram`, `updowncounter`, `gauge`).   |
+| `stability`       | `VARCHAR` | `stable`, `development`, and so on.                                     |
+| `brief`           | `VARCHAR` | First line of the definition.                                           |
+| `deprecated`      | `VARCHAR` | Why it is deprecated, such as `renamed`.                                |
+| `renamed_to`      | `VARCHAR` | Its current name, when renamed.                                         |
+| `caveat`          | `VARCHAR` | Why old and new values are not interchangeable, when they are not.      |
+| `semconv_version` | `VARCHAR` | The semantic conventions release.                                       |
 
 ## `sigiro_spans`
 

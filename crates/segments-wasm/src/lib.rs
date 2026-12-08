@@ -172,7 +172,10 @@ pub fn query_policy(catalog: &str) -> Result<Object, JsValue> {
     use sigiro_segments::query_policy as policy;
     let out = Object::new();
     for (key, value) in [
-        ("install", policy::install_sql(catalog, &[])),
+        (
+            "install",
+            policy::install_sql(catalog, &[], &Default::default()),
+        ),
         ("enforce", policy::ENFORCE_SQL.to_string()),
         ("validate", policy::VALIDATE_SQL.to_string()),
         ("gatekeeperVersion", policy::GATEKEEPER_VERSION.to_string()),

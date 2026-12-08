@@ -288,7 +288,9 @@ An unknown name fails with the closest known names."
     #[tool(
         description = "Execute read-only SQL against allowlisted telemetry tables: one \
 SELECT, WITH, DESCRIBE or SUMMARIZE statement. On a self-hosted server, `DESCRIBE sigiro_spans` \
-lists a table's columns (information_schema is not readable). Every `*timestamp` column is a TIMESTAMPTZ and the session time zone is UTC: bound it with \
+lists a table's columns (information_schema is not readable). Read attributes with \
+`otel_attr(span_attributes, '<current OTel name>')`, which also finds older names for it; \
+the semantic conventions are the table `sigiro_semconv`. Every `*timestamp` column is a TIMESTAMPTZ and the session time zone is UTC: bound it with \
 `now() - INTERVAL '1 hour'`, `TIMESTAMPTZ '2026-01-01 00:00:00+00'` or \
 `make_timestamptz(<microseconds>)`, never a bare integer. Result \
 rows render timestamps as microseconds since the Unix epoch, and `duration` and intervals \

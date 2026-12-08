@@ -34,7 +34,19 @@ use sigiro_segments::query_policy;
 /// Settings sigiro still changes after the configuration is locked: the writer
 /// lowers `threads` around a checkpoint, and the quack edge installs its
 /// authorization function. Enforced connections cannot run `SET` at all.
-const SETTINGS_CHANGED_AFTER_LOCK: &[&str] = &["threads", "quack_authorization_function"];
+const SETTINGS_CHANGED_AFTER_LOCK: &[&str] =
+    &["threads", "quack_authorization_function", "search_path"];
+
+/// The semantic conventions table and `otel_attr` macro, in the instance's
+/// in-memory catalog (`crate::semconv`).
+const REFERENCE: query_policy::Reference = query_policy::Reference {
+    tables: &[("memory", crate::semconv::TABLE)],
+    macros: &[("memory", crate::semconv::MACRO)],
+};
+
+/// Name resolution for every connection: telemetry in `lake`, then the
+/// reference table and `otel_attr` in `memory`.
+pub(crate) const SEARCH_PATH_SQL: &str = "USE lake; SET search_path = 'lake,memory';";
 
 /// A statement the policy refused, or one DuckDB could not parse or bind.
 #[derive(Debug, thiserror::Error)]
@@ -57,6 +69,7 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
     conn.execute_batch(&query_policy::install_sql(
         "lake",
         SETTINGS_CHANGED_AFTER_LOCK,
+        &REFERENCE,
     ))
     .context("failed to install the /v1/query policy")
 }
@@ -173,6 +186,45 @@ mod tests {
         );
     }
 
+    /// The semantic conventions table and `otel_attr` are readable by name,
+    /// the table cannot be changed, and the instance's other in-memory tables
+    /// stay refused now that `memory` is on the search path.
+    #[test]
+    fn semantic_conventions_are_readable_and_nothing_else_in_memory_is() {
+        let (_dir, _pool, readers) = project();
+        assert_eq!(
+            query(
+                &readers,
+                "SELECT renamed_to FROM sigiro_semconv WHERE kind = 'attribute' AND name = 'http.status_code'"
+            )
+            .unwrap(),
+            ["Text(\"http.response.status_code\")"]
+        );
+        assert_eq!(
+            query(
+                &readers,
+                "SELECT otel_attr('{\"http.status_code\": 404}'::JSON, 'http.response.status_code')"
+            )
+            .unwrap(),
+            ["Text(\"404\")"]
+        );
+        assert_eq!(
+            query(
+                &readers,
+                "SELECT otel_attr(log_attributes, 'k') FROM sigiro_logs ORDER BY timestamp"
+            )
+            .unwrap(),
+            ["Text(\"a\")", "Text(\"b\")"]
+        );
+        for sql in [
+            "DELETE FROM sigiro_semconv",
+            "SELECT token FROM secrets",
+            "SELECT token FROM memory.secrets",
+        ] {
+            assert!(readers.check(sql).is_err(), "{sql} was allowed");
+        }
+    }
+
     #[test]
     fn everything_outside_the_telemetry_tables_is_refused() {
         let (_dir, _pool, readers) = project();
@@ -281,8 +333,12 @@ mod tests {
             .unwrap();
         conn.execute_batch("LOAD gatekeeper; SET GLOBAL TimeZone = 'Asia/Kolkata';")
             .unwrap();
-        conn.execute_batch(&sigiro_segments::query_policy::install_sql("memory", &[]))
-            .unwrap();
+        conn.execute_batch(&sigiro_segments::query_policy::install_sql(
+            "memory",
+            &[],
+            &Default::default(),
+        ))
+        .unwrap();
         let reader = conn.try_clone().unwrap();
         let now_us = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000;
         let row: (String, String, bool, bool) = reader
