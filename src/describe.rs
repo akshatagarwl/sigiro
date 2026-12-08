@@ -51,6 +51,47 @@ pub struct AttributeKey {
     pub types: Vec<String>,
     /// Frequent, one scalar type, and not a credential-like key.
     pub promotion_candidate: bool,
+    /// What the OpenTelemetry semantic conventions say about this key; absent
+    /// for a key they do not define (custom to the producer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semconv: Option<Semconv>,
+}
+
+/// A semantic convention entry, from `sigiro_semconv`.
+#[derive(Debug, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct Semconv {
+    /// `stable`, `development` and so on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stability: Option<String>,
+    /// Why it is deprecated, such as `renamed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<String>,
+    /// Its current name, when it was renamed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renamed_to: Option<String>,
+    /// Why the old and new values are not interchangeable, when they are not.
+    /// Without a caveat, `otel_attr(attrs, '<renamed_to>')` reads both.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caveat: Option<String>,
+    /// The defined type (attributes) or unit (metrics).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defined_as: Option<String>,
+}
+
+impl Semconv {
+    pub(crate) fn lookup(kind: &str, name: &str) -> Option<Self> {
+        let entry = crate::semconv::REGISTRY.find(kind, name)?;
+        Some(Self {
+            stability: entry.stability.clone(),
+            deprecated: entry.deprecated.clone(),
+            renamed_to: entry.renamed_to.clone(),
+            caveat: entry.caveat.clone(),
+            defined_as: match kind {
+                "metric" => entry.unit.clone(),
+                _ => entry.value_type.clone(),
+            },
+        })
+    }
 }
 
 /// One metric seen in the window.
@@ -68,6 +109,9 @@ pub struct MetricShape {
     pub attribute_keys: Vec<String>,
     /// How to read a total from the stored points, from the metadata above.
     pub how_to_total: String,
+    /// What the semantic conventions say about this metric name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semconv: Option<Semconv>,
 }
 
 /// GET /v1/services/{name}
@@ -80,6 +124,9 @@ pub struct ServiceDescription {
     pub sampled: SampledRows,
     pub attributes: Vec<AttributeKey>,
     pub metrics: Vec<MetricShape>,
+    /// The semantic conventions release `semconv` fields come from; the full
+    /// table is queryable as `sigiro_semconv`.
+    pub semconv_version: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, ToSchema)]

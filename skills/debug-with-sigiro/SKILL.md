@@ -77,6 +77,21 @@ looks exactly like a healthy service.
 Read each entry's signal counts too. A service with spans and no logs cannot
 show you a log line; that is its instrumentation, not evidence.
 
+Then describe the one you care about before writing SQL for it:
+`describe_service` (`GET /v1/services/{name}`). It lists the attribute keys the
+producer really sends, how often and with which types, and each metric's kind,
+temporality and how to total it. Each key also carries what the OpenTelemetry
+semantic conventions say about it (`semconv`): standard, deprecated with its
+`renamed_to`, or absent for a key custom to that producer.
+
+Producers on older conventions send old names (`http.status_code`, not
+`http.response.status_code`). Read an attribute with
+`otel_attr(span_attributes, 'http.response.status_code')`: it takes the current
+name, else an older name whose rename kept the meaning and type. A rename with a
+`caveat` (a unit or meaning change, such as `http.server.duration` in
+milliseconds becoming `http.server.request.duration` in seconds) is never
+merged; convert it yourself. The whole registry is the table `sigiro_semconv`.
+
 ## 2. Ask bounded questions
 
 ```bash
@@ -171,6 +186,8 @@ window with new literal bounds and compare against a baseline.
 ## Pitfalls
 
 - Guessing a service name instead of reading `/v1/services`.
+- Filtering on one attribute name when the producer may send an older one: use
+  `otel_attr`, and read `describe_service` to see which names arrive.
 - An unbounded or `now()`-only query on a large history: slow, and on some
   servers refused.
 - Treating microseconds as milliseconds, or comparing `timestamp` with an
