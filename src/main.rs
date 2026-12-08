@@ -551,23 +551,9 @@ async fn run_serve() -> Result<()> {
     } else if hosted {
         tracing::info!("hosted mode — skipping default project pre-create");
     } else {
-        match pool.create_project("default") {
-            Ok(_) => tracing::info!("default project initialized"),
-
-            Err(e)
-                if e.downcast_ref::<sigiro::storage::StorageFormatError>()
-                    .is_some() =>
-            {
-                return Err(e);
-            }
-            Err(e) => {
-                let mut chain = format!("{e}");
-                for cause in e.chain().skip(1) {
-                    chain.push_str(&format!("\n  Caused by: {cause}"));
-                }
-                tracing::warn!("default project init failed (non-fatal): {chain}");
-            }
-        }
+        pool.create_project("default")
+            .context("default project init failed")?;
+        tracing::info!("default project initialized");
     }
 
     let (_profiling, self_profiling_status) = match start_profiling()? {
