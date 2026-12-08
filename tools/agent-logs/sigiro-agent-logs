@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# sigiro-agent-logs: show coding-agent sessions in sigiro, read from the
+# agents' own session logs (pi, Claude Code) in place.
+#
+#   sigiro-agent-logs sync     send every finished run not sent before
+#   sigiro-agent-logs watch    sync now, then every SIGIRO_AGENT_LOGS_INTERVAL seconds
+#   sigiro-agent-logs status   what would be read, and what was sent
+#
+# Each run (a prompt or harness wake-up and the agent's work on it) becomes one trace: a root `invoke_agent` span, a `chat` span
+# per model response and an `execute_tool` span per tool call (OpenTelemetry
+# GenAI conventions). Only timings, token counts, model and tool names leave
+# the logs. Prompts, responses and tool arguments stay in the log files; each
+# span records the file and byte offset to read them from.
+#
+# Needs: duckdb (2.x) with the quackie_stack community extension, curl.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+endpoint=${SIGIRO_OTLP_ENDPOINT:-http://127.0.0.1:4318}
+idle_minutes=${SIGIRO_AGENT_LOGS_IDLE_MINUTES:-10}
+interval=${SIGIRO_AGENT_LOGS_INTERVAL:-60}
+state=${SIGIRO_AGENT_LOGS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/sigiro-agent-logs}
+sources=(
+  "${SIGIRO_AGENT_LOGS_PI:-$HOME/.pi/agent/sessions}"
+  "${SIGIRO_AGENT_LOGS_CLAUDE:-$HOME/.claude/projects}"
+)
+
+log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
+
+# Session logs changed since the last sync, minus the idle window so a turn
+# that has since gone idle is picked up; every log on the first run.
+changed_logs() {
+  local d since=()
+  if [[ -f $state/last-sync ]]; then
+    since=(-newermt "$(date -d "@$(( $(stat -c %Y "$state/last-sync") - idle_minutes * 60 - interval ))" '+%F %T')")
+  fi
+  for d in "${sources[@]}"; do
+    [[ -d $d ]] && find "$d" -name '*.jsonl' -type f "${since[@]}"
+  done
+  return 0
+}
+
+sql_list() { # newline-separated paths -> SQL list literal
+  awk 'BEGIN{printf "["} {gsub("\x27","\x27\x27"); printf "%s\x27%s\x27", (NR>1?",":""), $0} END{printf "]"}'
+}
+
+# Every step checks its own result: `watch` calls this as `sync_once || ...`,
+# where bash ignores `set -e`.
+sync_once() {
+  install -d -m 700 "$state" || return 1
+  local work status=0
+  work=$(mktemp -d "$state/run.XXXXXX") || return 1
+  sync_in "$work" || status=$?
+  rm -rf "$work"
+  return "$status"
+}
+
+sync_in() {
+  local work=$1 files started
+  started=$(date +%s)
+  files=$(changed_logs) || return 1
+  if [[ -z $files ]]; then
+    log "no changed session logs"; touch -d "@$started" "$state/last-sync"; return 0
+  fi
+  log "reading $(wc -l <<<"$files") session log(s)"
+  local done_sql="CREATE TEMP TABLE done (session_id VARCHAR, run BIGINT);" list
+  [[ -f $state/sent-runs.parquet ]] &&
+    done_sql="CREATE TEMP TABLE done AS FROM '$state/sent-runs.parquet';"
+  list=$(sql_list <<<"$files")
+  (cd "$work" && duckdb -no-agent -batch -bail <<SQL
+LOAD quackie_stack;
+SET preserve_insertion_order = false;
+SET VARIABLE idle_minutes = $idle_minutes;
+SET VARIABLE spans_per_request = 2000;
+$done_sql
+CREATE TEMP TABLE ev AS
+SELECT session_id, runtime, filename, seq, source_seq, source_offset, ts, turn,
+       trigger, actor, kind, tool, call_id, model, tokens_input, tokens_output,
+       tokens_cache_read, tokens_cache_write,
+       CASE WHEN kind = 'tool_result'
+            THEN coalesce(TRY_CAST(json_extract_string(data, '\$.is_error') AS BOOLEAN), false)
+       END AS is_error,
+       -- The harness's own error line ("terminated: read ETIMEDOUT"), not
+       -- conversation text.
+       CASE WHEN kind = 'error' THEN left(content, 160) END AS error_text
+FROM read_session_events($list);
+CREATE TEMP TABLE sess AS
+SELECT session_id, filename, cwd, git_branch, parent_session_id FROM read_session_list($list);
+.read $here/derive.sql
+SQL
+  ) >&2 || { log "reading the session logs failed"; return 1; }
+
+  local n=0 req code
+  split -l 1 -a 6 "$work/requests.ndjson" "$work/req." || return 1
+  for req in "$work"/req.*; do
+    [[ -e $req ]] || continue
+    code=$(curl -sS -o "$work/resp" -w '%{http_code}' -X POST "$endpoint/v1/traces" \
+      -H 'Content-Type: application/json' --data-binary "@$req") || code=000
+    if [[ $code != 2* ]]; then
+      log "sending to $endpoint failed (HTTP $code) $(head -c 300 "$work/resp" 2>/dev/null)"; return 1
+    fi
+    n=$((n + 1))
+  done
+
+  # Record sent runs only after every request was accepted. A rerun after a
+  # failure resends the same requests, which sigiro stores once.
+  if [[ -f $state/sent-runs.parquet ]]; then
+    duckdb -no-agent -batch -bail -c "COPY (FROM '$state/sent-runs.parquet' UNION FROM '$work/new-runs.parquet') TO '$work/sent.parquet'" || return 1
+  else
+    cp "$work/new-runs.parquet" "$work/sent.parquet" || return 1
+  fi
+  mv "$work/sent.parquet" "$state/sent-runs.parquet" || return 1
+  touch -d "@$started" "$state/last-sync" || return 1
+  log "sent $n request(s) to $endpoint"
+}
+
+case ${1:-sync} in
+  sync) sync_once ;;
+  watch)
+    while true; do sync_once || log "sync failed; retrying in ${interval}s"; sleep "$interval"; done ;;
+  status)
+    for d in "${sources[@]}"; do
+      [[ -d $d ]] && printf '%-50s %5s logs\n' "$d" "$(find "$d" -name '*.jsonl' -type f | wc -l)"
+    done
+    [[ -f $state/sent-runs.parquet ]] &&
+      duckdb -no-agent -batch -c "SELECT count(DISTINCT session_id) sessions, count(*) runs_sent FROM '$state/sent-runs.parquet'"
+    true ;;
+  *) sed -n '2,15p' "$0" >&2; exit 2 ;;
+esac

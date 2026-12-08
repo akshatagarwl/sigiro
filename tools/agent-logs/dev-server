@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run a throwaway local sigiro for trying sigiro-agent-logs, apart from any
+# sigiro you already run: dashboard on :39999, OTLP/HTTP on :34318.
+#   dev-server          start (keeps earlier data)
+#   dev-server --fresh  wipe its data and the sync state first
+set -euo pipefail
+data=${XDG_STATE_HOME:-$HOME/.local/state}/sigiro-agent-logs-dev
+if [[ ${1:-} == --fresh ]]; then
+  rm -rf "$data" "${XDG_STATE_HOME:-$HOME/.local/state}/sigiro-agent-logs-dev-sync"
+fi
+install -d -m 700 "$data"
+echo "sync with: SIGIRO_OTLP_ENDPOINT=http://127.0.0.1:34318 SIGIRO_AGENT_LOGS_STATE=${data}-sync sigiro-agent-logs sync" >&2
+SIGIRO_BIND=127.0.0.1 SIGIRO_RETENTION_DAYS=0 exec sigiro serve --data-dir "$data" \
+  --http-port 39999 --otlp-http-port 34318 --otlp-grpc-port 34317
