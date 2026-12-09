@@ -1136,21 +1136,61 @@ async fn healthz(
 /// Execute SQL against the local DuckDB project connection. Returns the
 /// result rows plus whether the row cap (`SIGIRO_MAX_RESULT_ROWS`) truncated
 /// them.
+/// Run one read-only query and log it with how long it waited for an
+/// admission slot (`wait_ms`) and how long it ran (`run_ms`). The log line
+/// sits in the caller's span, so `/v1/query`, `describe_service`, service
+/// discovery and trace lookups are all visible, including the ones that
+/// waited for a full queue.
 pub(crate) async fn execute_sql(
     state: &AppState,
     auth: &TenantId,
     sql: &str,
+) -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
+    let sql_preview: String = sql.chars().take(200).collect();
+    let started = std::time::Instant::now();
+    let permit = match state.router.workloads().acquire_query(auth.as_ref()).await {
+        Ok(permit) => permit,
+        Err(e) => {
+            tracing::warn!(
+                wait_ms = started.elapsed().as_millis() as u64,
+                sql = %sql_preview,
+                "query not admitted: {e:#}"
+            );
+            return Err(e.into());
+        }
+    };
+    let wait_ms = started.elapsed().as_millis() as u64;
+    let run_started = std::time::Instant::now();
+    let outcome = run_admitted_sql(state, auth, sql, permit).await;
+    let run_ms = run_started.elapsed().as_millis() as u64;
+    match &outcome {
+        Ok((rows, truncated)) => tracing::info!(
+            wait_ms,
+            run_ms,
+            rows = rows.len(),
+            truncated = *truncated,
+            sql = %sql_preview,
+            "query completed"
+        ),
+        Err(e)
+            if e.downcast_ref::<crate::query_policy::QueryRejected>()
+                .is_some() => {}
+        Err(e) => tracing::warn!(wait_ms, run_ms, sql = %sql_preview, "query failed: {e:#}"),
+    }
+    outcome
+}
+
+async fn run_admitted_sql(
+    state: &AppState,
+    auth: &TenantId,
+    sql: &str,
+    permit: crate::workload::WorkloadPermit,
 ) -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
     let pool = Arc::clone(&state.pool);
     let project_id = auth.as_ref().to_owned();
     let sql_clone = sql.to_string();
     let timeout_secs = crate::config::query_timeout_secs()?;
     let max_rows = crate::config::max_result_rows()?;
-    let permit = state
-        .router
-        .workloads()
-        .acquire_query(auth.as_ref())
-        .await?;
     let (handle_tx, mut handle_rx) =
         tokio::sync::oneshot::channel::<Arc<duckdb::InterruptHandle>>();
 
@@ -1351,16 +1391,8 @@ async fn query_handler(
     Extension(auth): Extension<TenantId>,
     body: String,
 ) -> ApiResult<QueryResponse> {
-    let sql_preview: String = body.chars().take(200).collect();
     match execute_sql(&state, &auth, &body).await {
         Ok((results, truncated)) => {
-            tracing::info!(
-                rows = results.len(),
-                truncated,
-                sql = %sql_preview,
-                "query completed"
-            );
-
             let truncated_header = [(
                 "x-sigiro-truncated",
                 if truncated { "true" } else { "false" },
@@ -1369,13 +1401,13 @@ async fn query_handler(
         }
         Err(e) => {
             if let Some(rejected) = e.downcast_ref::<crate::query_policy::QueryRejected>() {
+                let sql_preview: String = body.chars().take(200).collect();
                 tracing::warn!(sql = %sql_preview, "query rejected (policy): {rejected}");
                 return Err(bad_request(
                     "query rejected",
                     &format!("{rejected}. {}", query_sql_contract()),
                 ));
             }
-            tracing::warn!(sql = %sql_preview, "query failed: {e:#}");
             Err(query_api_error("query rejected", &e))
         }
     }
@@ -1540,7 +1572,7 @@ known names.",
         (status = 404, description = "No telemetry for this service name")
     ),
 )]
-#[instrument(skip_all)]
+#[instrument(skip_all, fields(service = %path.name))]
 async fn service_detail_handler(
     path: ServiceDetailPath,
     axum::extract::Query(query): axum::extract::Query<ServiceDetailQuery>,
