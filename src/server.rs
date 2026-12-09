@@ -627,6 +627,14 @@ pub async fn run_servers(
     let ingest_keys = crate::ingest_keys::IngestKeys::new(Arc::clone(&admin_conn));
     let auth_mode = crate::auth::AuthMode::from_runtime_config(query_surface, ingest_keys).await?;
 
+    if crate::agent_logs::enabled()? {
+        tokio::spawn(crate::agent_logs::run(
+            Arc::clone(&router),
+            data_dir.clone(),
+            Arc::clone(&init_complete),
+        ));
+    }
+
     let edge_bind = if query_surface == crate::config::QuerySurface::Quack {
         let raw_bind = crate::config::QUACK_BIND
             .value()

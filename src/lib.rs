@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod agent_logs;
 pub mod auth;
 pub mod client;
 pub mod config;

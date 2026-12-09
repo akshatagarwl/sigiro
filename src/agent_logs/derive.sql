@@ -1,12 +1,10 @@
 -- Derive OTLP trace requests from coding-agent session logs, read in place.
 --
--- Input: table `ev` (events from quackie_stack's read_session_events, without
--- content; tool results carry the parsed is_error flag), table `sess`
--- (read_session_list: session_id, filename, cwd, git_branch,
--- parent_session_id) and table `done`
+-- Input: tables `ev` and `sess` from read.sql, and table `done`
 -- (session_id, run) for runs already sent. Variables: idle_minutes,
--- spans_per_request. Runs in a work directory and writes requests.ndjson (one
--- OTLP/JSON request per line) and new-runs.parquet.
+-- spans_per_request, oldest (runs that ended earlier are skipped: retention
+-- would delete them). Leaves table `requests` (req, body: one OTLP/JSON
+-- ExportTraceServiceRequest each) and `request_runs` (req, session_id, run).
 --
 -- Shape: one trace per run. A run starts when something wakes the agent (the
 -- user's prompt, or the harness: a finished background job, a queued message)
@@ -15,7 +13,7 @@
 -- the run's root span sit one `chat` span per model response and one
 -- `execute_tool` span per tool call, named after the OpenTelemetry GenAI
 -- semantic conventions. No prompt, response or tool argument text leaves the
--- log file: spans carry the log file and byte offset to read it from instead.
+-- log file: spans carry the log file and record id to find it by instead.
 
 -- A session can appear in more than one file (a copied or forked log holds
 -- the same records). Read each session from its largest file only.
@@ -31,10 +29,13 @@ CREATE OR REPLACE TEMP TABLE rec AS
 WITH r AS (
     SELECT
         session_id, runtime, filename, source_seq,
-        min(source_offset) AS source_offset,
+        any_value(record_id) AS record_id,
         min(ts)::TIMESTAMPTZ AS ts,
         any_value(turn) AS turn,
-        any_value(actor) AS actor,
+        -- A model response is the agent's, and so is a failed one, which
+        -- the log may hold as a bare harness error with no content.
+        CASE WHEN bool_or(actor = 'agent' OR kind = 'error') THEN 'agent'
+             ELSE any_value(actor) END AS actor,
         coalesce(bool_or(ev.trigger IN ('turn', 'run')), false) AS wakes,
         any_value(ev.trigger) FILTER (WHERE ev.trigger IS NOT NULL) AS wake_trigger,
         bool_or(kind = 'error') AS has_error,
@@ -49,7 +50,12 @@ WITH r AS (
     WHERE turn IS NOT NULL AND actor <> 'system'
     GROUP BY ALL
 )
-SELECT *,
+SELECT * REPLACE (
+           -- A failed model call can be a bare harness error with no model:
+           -- it was a call to the model the session used last.
+           CASE WHEN actor = 'agent'
+                THEN coalesce(model, last_value(model IGNORE NULLS) OVER (PARTITION BY session_id ORDER BY source_seq))
+           END AS model),
        sum(wakes::INT) OVER (PARTITION BY session_id ORDER BY source_seq) AS run,
        lag(ts) OVER (PARTITION BY session_id ORDER BY source_seq) AS prev_ts
 FROM r;
@@ -61,13 +67,14 @@ WITH t AS (
            min(turn) AS turn,
            any_value(wake_trigger) FILTER (WHERE wakes) AS wake_trigger,
            min(ts) AS t0, max(ts) AS t1,
-           min(source_offset) AS source_offset,
+           arg_min(record_id, source_seq) AS record_id,
            any_value(model) FILTER (WHERE model IS NOT NULL) AS model,
            coalesce(sum(tokens_input), 0) AS ti, coalesce(sum(tokens_output), 0) AS tout,
            coalesce(sum(tokens_cache_read), 0) AS tcr, coalesce(sum(tokens_cache_write), 0) AS tcw,
            count(*) FILTER (WHERE actor = 'agent') AS model_calls,
            sum(tool_calls) AS tool_calls,
-           bool_or(has_error) AS has_error
+           bool_or(has_error) AS has_error,
+           any_value(error_text) FILTER (WHERE error_text IS NOT NULL) AS error_text
     FROM rec WHERE run > 0 GROUP BY ALL
 )
 SELECT t.*,
@@ -80,8 +87,9 @@ SELECT t.*,
 FROM t
 LEFT JOIN sess se USING (session_id, filename)
 ANTI JOIN done d ON d.session_id = t.session_id AND d.run = t.run
-QUALIFY t.run < last_run
-     OR session_end < now() - to_minutes(getvariable('idle_minutes'));
+QUALIFY (t.run < last_run
+         OR session_end < now() - to_minutes(getvariable('idle_minutes')))
+    AND t.t1 >= getvariable('oldest');
 
 CREATE OR REPLACE MACRO s(k, v) AS json_object('key', k, 'value', json_object('stringValue', v::VARCHAR));
 -- An attribute that is left out when it has no value; attrs() drops them.
@@ -119,8 +127,10 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
            s_opt('vcs.ref.head.name', u.git_branch),
            s_opt('agent.parent_session_id', u.parent_session_id),
            s('agent.log.file', u.filename),
-           i('agent.log.offset', u.source_offset)]),
-         'status', json_object('code', CASE WHEN u.has_error THEN 2 ELSE 0 END)) AS span
+           s('agent.log.record_id', u.record_id)]),
+         'status', CASE WHEN u.has_error
+                        THEN json_object('code', 2, 'message', coalesce(u.error_text, ''))
+                        ELSE json_object('code', 0) END) AS span
 FROM runs u
 UNION ALL
 -- One `chat` span per model response: from the previous record in the run
@@ -141,7 +151,7 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
            i('agent.tool_calls', r.tool_calls),
            s_opt('error.type', r.error_text),
            s('agent.log.file', r.filename),
-           i('agent.log.offset', r.source_offset)]),
+           s('agent.log.record_id', r.record_id)]),
          'status', CASE WHEN r.has_error
                         THEN json_object('code', 2, 'message', coalesce(r.error_text, ''))
                         ELSE json_object('code', 0) END) AS span
@@ -161,7 +171,7 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
            s('gen_ai.tool.name', c.tool),
            s('gen_ai.tool.call.id', c.call_id),
            s('agent.log.file', c.filename),
-           i('agent.log.offset', c.source_offset)),
+           s('agent.log.record_id', c.record_id)),
          'status', json_object('code', CASE WHEN r.is_error THEN 2 ELSE 0 END)) AS span
 FROM ev c
 JOIN rec cr ON cr.session_id = c.session_id AND cr.source_seq = c.source_seq
@@ -180,24 +190,24 @@ WITH sized AS (
     SELECT session_id, run, runtime, count(*) AS n FROM spans GROUP BY ALL
 )
 SELECT session_id, run, runtime,
-       (sum(n) OVER (PARTITION BY runtime ORDER BY session_id, run) // getvariable('spans_per_request')) AS batch
-FROM sized;
+       dense_rank() OVER (ORDER BY runtime, (s // getvariable('spans_per_request'))) AS req
+FROM (SELECT *, sum(n) OVER (PARTITION BY runtime ORDER BY session_id, run) AS s FROM sized);
 
-COPY (
-    SELECT json_array(json_object(
-             'resource', json_object('attributes', json_array(
-                 s('service.name', b.runtime),
-                 s('telemetry.source', 'agent-session-logs'))),
-             'scopeSpans', json_array(json_object(
-                 'scope', json_object('name', 'sigiro.agent_logs', 'version', '0.1.0'),
-                 'spans', json_group_array(sp.span))))) AS "resourceSpans"
+CREATE OR REPLACE TEMP TABLE requests AS
+    -- A request holds one runtime's runs, so it has one service.name. The
+    -- spans are joined as text: json_group_array parses each one again and
+    -- needed over 2 GB for 64 MB of spans.
+    SELECT b.req,
+           '{"resourceSpans":[{"resource":'
+             || json_object('attributes', json_array(
+                  s('service.name', any_value(b.runtime)),
+                  s('telemetry.source', 'agent-session-logs')))::VARCHAR
+             || ',"scopeSpans":[{"scope":'
+             || json_object('name', 'sigiro.agent_logs', 'version', '0.1.0')::VARCHAR
+             || ',"spans":[' || string_agg(sp.span::VARCHAR, ',') || ']}]}]}' AS body,
+           count(*) AS spans
     FROM spans sp JOIN batches b USING (session_id, run, runtime)
-    GROUP BY b.runtime, b.batch
-    ORDER BY b.runtime, b.batch
-) TO 'requests.ndjson' (FORMAT json);
+    GROUP BY b.req;
 
-COPY (SELECT DISTINCT session_id, run FROM spans) TO 'new-runs.parquet';
-
-SELECT count(DISTINCT session_id) AS sessions, count(DISTINCT trace_id) AS runs, count(*) AS spans,
-       count(*) - count(DISTINCT span->>'spanId') AS duplicate_span_ids
-FROM spans;
+CREATE OR REPLACE TEMP TABLE request_runs AS
+    SELECT DISTINCT req, session_id, run FROM batches;

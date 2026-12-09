@@ -461,6 +461,12 @@ pub(crate) static TLS_KEY: Envar<String> = Envar::on_startup("SIGIRO_TLS_KEY", |
 pub(crate) static RETENTION_DAYS: Envar<u32> =
     Envar::on_startup("SIGIRO_RETENTION_DAYS", || EnvarDef::Default(7));
 
+/// Coding-agent session logs. "on" (default): an open-mode `sigiro serve`
+/// reads pi and Claude Code session logs from the home directory and stores
+/// each finished run as a trace (`crate::agent_logs`). "off": it does not.
+pub(crate) static AGENT_LOGS: Envar<String> =
+    Envar::on_startup("SIGIRO_AGENT_LOGS", || EnvarDef::Default("on".to_string()));
+
 /// Which cross-project query surface (if any) this node exposes.
 /// - "none" (default): no cross-project query surface.
 /// - "quack": the DuckDB `quack` extension serves this node's DuckLake data

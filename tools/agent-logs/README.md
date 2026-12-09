@@ -1,96 +1,89 @@
-# Agent session logs in sigiro (proof of concept)
+# Coding-agent session logs in sigiro
 
-Coding agents already write everything they do to session logs on disk. This
-tool shows those sessions in sigiro as traces, read from the logs in place,
-with no exporter to configure in the agent.
-
-Status: proof of concept for #271. Runs beside sigiro as a separate process; a
-real version would be `sigiro agents watch`.
+Coding agents already write everything they do to session logs on disk.
+`sigiro serve` reads the pi (`~/.pi/agent/sessions`) and Claude Code
+(`~/.claude/projects`) logs in place and shows each run as a trace, with no
+exporter to configure in the agent and no import step. `SIGIRO_AGENT_LOGS=off`
+turns it off. See #271.
 
 ## The scenario
 
 > "My agent felt slow this week. Why?"
 
-1. sigiro is already running (`sigiro serve`).
-2. Run `sigiro-agent-logs watch` once. It finds pi and Claude Code logs, sends
-   every finished run, then keeps up as you work.
-3. Ask your agent, which has `sigiro mcp`: *"Use sigiro: where did my agents'
+1. Run `sigiro serve`. Within a minute, your agent sessions are traces in the
+   `default` project.
+2. Ask your agent, which has `sigiro mcp`: *"Use sigiro: where did my agents'
    time go this week, and what failed?"* It runs the queries in
    [`questions.sql`](questions.sql) and answers from your own history.
-4. Open the slowest run in the dashboard's trace view to see the waterfall.
+3. Open the slowest run in the dashboard's trace view to see the waterfall.
 
-On the author's machine (144 pi sessions, 635 MB of logs) step 3 found that
-in the last 7 days **model calls that hung and then died with `ECONNRESET` or
-`ETIMEDOUT` cost about 25 hours**, the worst one 62 minutes. The fix it points
-at is a short stream idle timeout in the agent, so a dead connection is
-retried in minutes instead of an hour.
+On the author's machine (159 pi sessions, 1 GB of logs) this found that model
+calls which hung and then died with `Request timed out`, `ECONNRESET` or
+`ETIMEDOUT` cost 25 to 56 hours of agent time a week (summed over sessions
+that ran in parallel). The fix it points at is a short stream
+idle timeout in the agent, so a dead connection is retried in minutes instead
+of an hour.
 
 ## What becomes a trace
 
 | Log | sigiro |
 |---|---|
 | A run: a prompt or a harness wake-up (finished background job, queued message) and the agent's work until the next one | One trace. Root span `pi · <project> · prompt` or `· wake-up` (`gen_ai.operation.name = invoke_agent`) |
-| A model response | `chat <model>` span from the previous record to the response, with `gen_ai.usage.*` tokens. Failed responses have status ERROR and the harness's error line |
+| A model response | `chat <model>` span from the previous record to the response, with `gen_ai.usage.*` tokens. Failed responses have status ERROR and the first 160 characters of the harness's error line |
 | A tool call and its result | `execute_tool <tool>` span, ERROR when the result is an error |
 | Session id, working directory | `gen_ai.conversation.id`, `process.working_directory` |
-| Where the text is | `agent.log.file` and `agent.log.offset` on every span |
+| Where the text is | `agent.log.file` and `agent.log.record_id` on every span |
 
 Idle time between runs (waiting for you, or for a background job) is not part
 of any trace, so durations measure the agent's work only.
 
 ## What stays on disk
 
-Prompts, responses, thinking and tool arguments are never sent. sigiro stores
-names, timings, token counts, ids and file offsets. The logs remain the source
-of truth: read the text from `agent.log.file` at `agent.log.offset` when you
-need it.
+Prompts, responses, thinking and tool arguments are never stored. sigiro keeps
+names, timings, token counts, ids and harness error lines. The logs remain the
+source of truth: find the text in `agent.log.file` by `agent.log.record_id`
+when you need it.
 
 ## How it works
 
-1. `find` lists session logs changed since the last sync (all of them the
-   first time).
-2. DuckDB with the [quackie_stack](https://github.com/teaguesterling/duckdb_quackie_stack)
-   community extension reads them in place (`read_session_events`,
-   `read_session_list`).
-3. [`derive.sql`](derive.sql) shapes finished runs into OTLP/JSON requests.
-4. `curl` posts them to sigiro's OTLP/HTTP endpoint. Batching is
+The code is in [`src/agent_logs.rs`](../../src/agent_logs.rs).
+
+1. Every minute, list the session logs changed since the last sync (all of
+   them the first time).
+2. A DuckDB of its own (1 GB, two threads, spilling to
+   `<data dir>/agent-logs/tmp`, able to read only the log directories) reads
+   them with the [quackie_stack](https://github.com/teaguesterling/duckdb_quackie_stack)
+   extension, compiled into sigiro, using
+   [`read.sql`](../../src/agent_logs/read.sql).
+3. [`derive.sql`](../../src/agent_logs/derive.sql) shapes finished runs into
+   OTLP/JSON requests, which go through sigiro's normal ingest. Batching is
    deterministic, so a resent request is stored once.
-5. Sent runs are recorded in `$XDG_STATE_HOME/sigiro-agent-logs` only after
-   sigiro accepted every request.
+4. Sent runs are recorded in `<data dir>/agent-logs/sent-runs.tsv` once sigiro
+   has committed them.
 
 A run is sent once it is finished: a later run exists in the session, or the
-session has been idle for `SIGIRO_AGENT_LOGS_IDLE_MINUTES` (default 10).
+session has been idle for 10 minutes. A log that needs more than the reader's
+memory is skipped with a warning, and not read again unless it shrinks.
 
-| Measured on 144 sessions, 635 MB | |
+| Measured on 159 sessions, 1 GB | |
 |---|---|
-| First sync | 4,988 runs, 75,651 spans in about 25 s |
-| Later syncs | about 1 s (only changed logs are read) |
-| Querying the logs directly on every dashboard request instead | 5 to 14 s per query, one query out of memory at 19 GB |
+| First sync | 5,020 runs, 77,720 spans in about 30 s, peak RSS 1.4 GB |
+| Between syncs | about 60 MB RSS; only changed logs are read again |
+| Skipped | 2 logs with multi-megabyte lines (40 MB needing 1.5 GB, 181 MB needing 3 to 4 GB) |
 
-## Try it
+Most of the reader's memory is DuckDB's JSON functions keeping each vector's
+parsed documents. Fixes are proposed upstream in
+teaguesterling/duckdb_quackie_stack#2 and duckdb/duckdb#30063; sigiro uses a
+fork with the quackie_stack ones until they are released.
 
-Needs `duckdb` 2.x and `curl`. Install the extension once:
-`duckdb -c "INSTALL quackie_stack FROM community"`.
+## Checking the SQL without building sigiro
 
-```bash
-# a throwaway sigiro on :39999 (dashboard) and :34318 (OTLP), apart from yours
-tools/agent-logs/dev-server --fresh
-
-# in another terminal
-SIGIRO_OTLP_ENDPOINT=http://127.0.0.1:34318 \
-SIGIRO_AGENT_LOGS_STATE=$HOME/.local/state/sigiro-agent-logs-dev-sync \
-  tools/agent-logs/sigiro-agent-logs watch
-
-# ask it
-SIGIRO_ENDPOINT=http://127.0.0.1:39999 claude mcp add sigiro-agents -- sigiro mcp
-```
-
-Against your normal sigiro, drop the two overrides.
+[`scripts/agent-logs-derive.sh`](../../scripts/agent-logs-derive.sh) runs
+`read.sql` and `derive.sql` in the `duckdb` CLI with quackie_stack installed
+(`INSTALL quackie_stack FROM community`).
 
 ## Known gaps
 
-- Claude Code logs go through the same path but were not tested here (none on
-  the test machine). Codex and opencode are not wired in.
-- quackie_stack is v0.1.0 with one maintainer; pin it before relying on it.
+- Claude Code logs are tested on fixtures only. Codex and opencode are not
+  wired in.
 - A run that is still in progress is not shown until it finishes.
-- `find -newermt`, `stat -c` and `touch -d` assume GNU coreutils.

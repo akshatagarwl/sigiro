@@ -750,6 +750,41 @@ async fn ingest_traces(
     .await
 }
 
+/// Store one OTLP/JSON trace export that sigiro produced itself (agent
+/// session logs, `crate::agent_logs`). It takes the same path as an OTLP/HTTP
+/// request, including the request-key deduplication of resends.
+pub(crate) async fn ingest_trace_json(
+    router: &MsgRouter,
+    project_id: &str,
+    body: Bytes,
+) -> anyhow::Result<usize> {
+    let request_key = RequestKey::of("traces", &body);
+    let SplitTraces {
+        spans: batch,
+        values,
+        clamped_spans,
+    } = transform_traces(router.workloads(), body, InputFormat::Json)
+        .await
+        .map_err(|status| anyhow::anyhow!("invalid trace export: {}", status.message()))?;
+    warn_clamped_spans(project_id, clamped_spans);
+    let rows = batch.num_rows();
+    if rows == 0 {
+        return Ok(0);
+    }
+    router
+        .send(
+            IngestMsg::Traces {
+                project_id: project_id.to_string(),
+                batch,
+                values,
+            },
+            Some(request_key),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("failed to store agent runs: {error}"))?;
+    Ok(rows)
+}
+
 #[instrument(skip_all, fields(endpoint = "/v1/logs"))]
 async fn otlp_http_logs(
     State(state): State<Arc<OtlpHttpState>>,

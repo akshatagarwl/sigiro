@@ -105,6 +105,16 @@ seconds, then less often, and never stops ingest. `GET /health` lists, under
 `storage`, each project's last checkpoint, its failures since the last success,
 its data files and the rows still waiting for a checkpoint.
 
+`sigiro serve` also reads the session logs of coding agents on this machine
+(pi in `~/.pi/agent/sessions`, Claude Code in `~/.claude/projects`) about once
+a minute, in place, and stores each finished run as a trace in the `default`
+project: a root span per prompt or wake-up, a `chat` span per model response
+and an `execute_tool` span per tool call. Only names, timings, token counts,
+ids and harness error lines are stored, never prompt, response or tool text;
+each span names the log file and record to find the text in. A log too large
+to read in 1 GB of memory is skipped with a warning.
+`SIGIRO_AGENT_LOGS=off` turns this off.
+
 These settings are environment variables only, read once at start:
 
 | Variable                            | Default                    | Meaning                                                                     |
@@ -119,6 +129,7 @@ These settings are environment variables only, read once at start:
 | `SIGIRO_DUCKDB_THREADS`             | number of CPUs             | DuckDB threads per project. A checkpoint uses at most 2                     |
 | `SIGIRO_MAX_INGEST_BODY_BYTES`      | `8388608` (8 MiB)          | Largest request body, after decompression                                   |
 | `SIGIRO_SHUTDOWN_TIMEOUT_SECS`      | `5`                        | One deadline for all writers to stop at shutdown                            |
+| `SIGIRO_AGENT_LOGS`                 | `on`                       | Read coding-agent session logs into traces. `off` turns it off              |
 
 The data directory records a storage format version. Before 1.0, sigiro does
 not migrate stored telemetry: a release with a new format refuses to start on
