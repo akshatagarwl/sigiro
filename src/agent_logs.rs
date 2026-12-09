@@ -1,0 +1,587 @@
+//! Coding-agent session logs as traces, with nothing to set up.
+//!
+//! pi and Claude Code write every session to JSONL logs in the home directory.
+//! `sigiro serve` reads those logs in place, about once a minute,
+//! and stores each finished run (a prompt or harness wake-up and the agent's
+//! work on it) as one trace: an `invoke_agent` root, a `chat` span per model
+//! response and an `execute_tool` span per tool call, named after the
+//! OpenTelemetry GenAI semantic conventions. `SIGIRO_AGENT_LOGS=off` turns it
+//! off.
+//!
+//! Only names, timings, token counts, ids and the harness's error lines are
+//! stored. Prompts, responses and tool arguments are never read: each span
+//! records the log file and the record id to find the text by.
+//!
+//! `agent_logs/read.sql` reads the logs with the quackie_stack extension
+//! (compiled into sigiro's DuckDB), which knows each agent's log format, and
+//! keeps only the metadata above. Its memory follows the largest file: a log
+//! that does not fit the reader's memory limit is skipped with a warning.
+//! `agent_logs/derive.sql` shapes finished runs into OTLP/JSON exports. Both run in a DuckDB instance of their own that can read only the
+//! agents' log directories. The exports then take the same ingest path as an
+//! OTLP/HTTP request, so a resent export is stored once.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use axum::body::Bytes;
+use camino::{Utf8Path, Utf8PathBuf};
+use duckdb::Connection;
+
+use crate::inserter::MsgRouter;
+
+const READ_SQL: &str = include_str!("agent_logs/read.sql");
+const DERIVE_SQL: &str = include_str!("agent_logs/derive.sql");
+
+/// How often the logs are checked.
+const INTERVAL: Duration = Duration::from_secs(60);
+/// A session's last run counts as finished after this long without a record.
+const IDLE_MINUTES: u64 = 10;
+/// About this many spans go into one export.
+const SPANS_PER_REQUEST: u64 = 2000;
+/// About this many bytes of logs are read per query; a bigger file is read
+/// alone.
+const CHUNK_BYTES: u64 = 64 << 20;
+/// The project the runs are stored in: open mode's only project.
+const PROJECT: &str = "default";
+
+/// Where an agent keeps its session logs, relative to the home directory.
+const AGENTS: &[(&str, &str)] = &[
+    ("pi", ".pi/agent/sessions"),
+    ("claude_code", ".claude/projects"),
+];
+
+/// One agent's log directory.
+#[derive(Clone, Debug)]
+pub struct LogDir {
+    /// The agent, which also names its part of `read.sql`.
+    pub runtime: &'static str,
+    pub path: Utf8PathBuf,
+}
+
+/// Whether `SIGIRO_AGENT_LOGS` leaves the reader on.
+pub fn enabled() -> Result<bool> {
+    let value = crate::config::AGENT_LOGS
+        .value()
+        .map_err(anyhow::Error::from)?;
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" | "1" | "true" => Ok(true),
+        "off" | "0" | "false" => Ok(false),
+        other => anyhow::bail!("SIGIRO_AGENT_LOGS must be on or off, not {other:?}"),
+    }
+}
+
+/// The agents' log directories that exist on this machine.
+pub fn log_dirs() -> Vec<LogDir> {
+    let Some(home) = dirs::home_dir().and_then(|h| Utf8PathBuf::from_path_buf(h).ok()) else {
+        return Vec::new();
+    };
+    AGENTS
+        .iter()
+        .map(|(runtime, rel)| LogDir {
+            runtime,
+            path: home.join(rel),
+        })
+        .filter(|dir| dir.path.is_dir())
+        .collect()
+}
+
+/// Read the logs every [`INTERVAL`] for as long as the server runs, into the
+/// default project. A machine with no agent logs (a hosted server) reads
+/// nothing.
+pub async fn run(router: Arc<MsgRouter>, data_dir: Utf8PathBuf, init_complete: Arc<AtomicBool>) {
+    let dirs = log_dirs();
+    if dirs.is_empty() {
+        tracing::info!("agent logs: no pi or Claude Code session logs found");
+        return;
+    }
+    while !init_complete.load(Ordering::Acquire) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let paths: Vec<&str> = dirs.iter().map(|d| d.path.as_str()).collect();
+    tracing::info!(
+        dirs = ?paths,
+        "agent logs: reading coding-agent sessions (SIGIRO_AGENT_LOGS=off turns this off)"
+    );
+    let mut reader = match Reader::open(&data_dir.join("agent-logs")) {
+        Ok(reader) => reader,
+        Err(error) => {
+            tracing::error!("agent logs: {error:#}");
+            return;
+        }
+    };
+    loop {
+        if let Err(error) = reader.sync(&router, &dirs).await {
+            tracing::warn!(
+                "agent logs: sync failed, retrying in {}s: {error:#}",
+                INTERVAL.as_secs()
+            );
+        }
+        tokio::time::sleep(INTERVAL).await;
+    }
+}
+
+/// What has been sent, kept in `sent-runs.tsv` (session id, tab, run number).
+struct Reader {
+    state_file: Utf8PathBuf,
+    /// Where the reader's DuckDB spills what does not fit its memory limit.
+    spill_dir: Utf8PathBuf,
+    sent: HashSet<(String, i64)>,
+    last_sync: Option<SystemTime>,
+    /// Logs that could not be read, and their size then. A log only grows,
+    /// so it is not read again unless it shrinks (was rewritten).
+    unreadable: HashMap<Utf8PathBuf, u64>,
+}
+
+/// One sync's output: exports in order, the runs each one carries, and the
+/// logs that could not be read.
+struct Derived {
+    requests: Vec<(i64, String)>,
+    runs: BTreeMap<i64, Vec<(String, i64)>>,
+    unreadable: Vec<LogFile>,
+}
+
+impl Reader {
+    fn open(state_dir: &Utf8Path) -> Result<Self> {
+        std::fs::create_dir_all(state_dir)
+            .with_context(|| format!("failed to create {state_dir}"))?;
+        let state_file = state_dir.join("sent-runs.tsv");
+        let sent = match std::fs::read_to_string(&state_file) {
+            Ok(text) => text
+                .lines()
+                .filter_map(|line| {
+                    let (session, run) = line.split_once('\t')?;
+                    Some((session.to_string(), run.parse().ok()?))
+                })
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashSet::new(),
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read {state_file}"));
+            }
+        };
+        Ok(Self {
+            state_file,
+            spill_dir: state_dir.join("tmp"),
+            sent,
+            last_sync: None,
+            unreadable: HashMap::new(),
+        })
+    }
+
+    /// Read the logs changed since the last sync, looking back over the idle
+    /// window too: a session whose last run has since gone idle must be read
+    /// again to send that run.
+    async fn sync(&mut self, router: &MsgRouter, dirs: &[LogDir]) -> Result<()> {
+        let started = SystemTime::now();
+        let since = self
+            .last_sync
+            .map(|t| t - Duration::from_secs(IDLE_MINUTES * 60) - INTERVAL);
+        let mut files = changed_logs(dirs, since);
+        files.retain(|f| {
+            self.unreadable
+                .get(&f.path)
+                .is_none_or(|&bytes| f.bytes < bytes)
+        });
+        if files.is_empty() {
+            self.last_sync = Some(started);
+            return Ok(());
+        }
+        let oldest = oldest_kept(started)?;
+        let sent: Vec<(String, i64)> = self.sent.iter().cloned().collect();
+        let dirs = dirs.to_vec();
+        let spill_dir = self.spill_dir.clone();
+        let file_count = files.len();
+        let derived =
+            tokio::task::spawn_blocking(move || derive(&dirs, &files, &sent, oldest, &spill_dir))
+                .await
+                .context("agent log reader panicked")??;
+        for file in derived.unreadable {
+            self.unreadable.insert(file.path, file.bytes);
+        }
+
+        let (mut runs, mut spans) = (0, 0);
+        for (req, body) in derived.requests {
+            spans += crate::ingest::ingest_trace_json(router, PROJECT, Bytes::from(body)).await?;
+            let req_runs = derived
+                .runs
+                .get(&req)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            self.record(req_runs)?;
+            runs += req_runs.len();
+        }
+        if runs > 0 {
+            tracing::info!(
+                runs,
+                spans,
+                logs = file_count,
+                "agent logs: stored finished runs"
+            );
+        }
+        self.last_sync = Some(started);
+        Ok(())
+    }
+
+    /// Remember runs once sigiro has committed them.
+    fn record(&mut self, runs: &[(String, i64)]) -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.state_file)
+            .with_context(|| format!("failed to open {}", self.state_file))?;
+        let mut text = String::new();
+        for (session, run) in runs {
+            text.push_str(&format!("{session}\t{run}\n"));
+        }
+        file.write_all(text.as_bytes())
+            .with_context(|| format!("failed to write {}", self.state_file))?;
+        self.sent.extend(runs.iter().cloned());
+        Ok(())
+    }
+}
+
+/// Runs that ended before this are skipped: retention would delete them.
+fn oldest_kept(now: SystemTime) -> Result<i64> {
+    let days = crate::config::RETENTION_DAYS
+        .value()
+        .map_err(anyhow::Error::from)?;
+    if days == 0 {
+        return Ok(0);
+    }
+    let cutoff = now - Duration::from_secs(u64::from(days) * 86_400);
+    Ok(cutoff
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64)
+}
+
+/// A session log and the agent that wrote it.
+#[derive(Clone, Debug)]
+struct LogFile {
+    runtime: &'static str,
+    path: Utf8PathBuf,
+    bytes: u64,
+}
+
+/// Session logs modified since `since` (all of them when `None`).
+fn changed_logs(dirs: &[LogDir], since: Option<SystemTime>) -> Vec<LogFile> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        for entry in walkdir::WalkDir::new(&dir.path)
+            .max_depth(4)
+            .follow_links(false)
+        {
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_file()
+                || entry.path().extension().is_none_or(|ext| ext != "jsonl")
+            {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            let fresh = match (since, meta.modified().ok()) {
+                (None, _) | (_, None) => true,
+                (Some(since), Some(modified)) => modified >= since,
+            };
+            if let (true, Some(path)) = (fresh, Utf8Path::from_path(entry.path())) {
+                files.push(LogFile {
+                    runtime: dir.runtime,
+                    path: path.to_owned(),
+                    bytes: meta.len(),
+                });
+            }
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files
+}
+
+/// Group one agent's files into chunks of about [`CHUNK_BYTES`].
+fn chunks<'a>(files: &'a [LogFile], runtime: &str) -> Vec<Vec<&'a LogFile>> {
+    let mut chunks: Vec<Vec<&LogFile>> = Vec::new();
+    let mut size = 0;
+    for file in files.iter().filter(|f| f.runtime == runtime) {
+        if chunks.is_empty() || size + file.bytes > CHUNK_BYTES {
+            chunks.push(Vec::new());
+            size = 0;
+        }
+        size += file.bytes;
+        chunks
+            .last_mut()
+            .expect("a chunk was just pushed")
+            .push(file);
+    }
+    chunks
+}
+
+fn sql_string(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// `read.sql`: the table definitions, then one part per agent.
+fn read_sql() -> Result<(&'static str, BTreeMap<&'static str, &'static str>)> {
+    let mut parts = READ_SQL.split("\n-- @@ ");
+    let schema = parts.next().context("read.sql is empty")?;
+    let mut by_runtime = BTreeMap::new();
+    for part in parts {
+        let (runtime, sql) = part.split_once('\n').context("read.sql part has no name")?;
+        by_runtime.insert(runtime.trim(), sql);
+    }
+    Ok((schema, by_runtime))
+}
+
+/// Read `files` and shape their finished, unsent runs into exports. When a
+/// chunk of logs fails, its logs are read one by one, so a log that cannot be
+/// read within the reader's memory is skipped and cannot hold back the rest.
+fn derive(
+    dirs: &[LogDir],
+    files: &[LogFile],
+    sent: &[(String, i64)],
+    oldest_unix_secs: i64,
+    spill_dir: &Utf8Path,
+) -> Result<Derived> {
+    let conn = open_reader(dirs, spill_dir)?;
+    conn.execute_batch(&format!(
+        "SET VARIABLE idle_minutes = {IDLE_MINUTES};
+         SET VARIABLE spans_per_request = {SPANS_PER_REQUEST};
+         SET VARIABLE oldest = to_timestamp({oldest_unix_secs});
+         CREATE TABLE done (session_id VARCHAR, run BIGINT);"
+    ))?;
+    {
+        let mut appender = conn.appender("done")?;
+        for (session, run) in sent {
+            appender.append_row(duckdb::params![session, run])?;
+        }
+    }
+    let (schema, by_runtime) = read_sql()?;
+    conn.execute_batch(schema)?;
+    let mut unreadable = Vec::new();
+    for (runtime, sql) in &by_runtime {
+        for chunk in chunks(files, runtime) {
+            if read_chunk(&conn, sql, &chunk).is_ok() {
+                continue;
+            }
+            for file in chunk {
+                if let Err(error) = read_chunk(&conn, sql, &[file]) {
+                    tracing::warn!(
+                        path = %file.path,
+                        bytes = file.bytes,
+                        "agent logs: skipping a session log that cannot be read until it shrinks: {error:#}"
+                    );
+                    unreadable.push(file.clone());
+                }
+            }
+        }
+    }
+    conn.execute_batch(DERIVE_SQL)
+        .context("failed to shape the session logs into traces")?;
+
+    let requests = conn
+        .prepare("SELECT req, body FROM requests ORDER BY req")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<(i64, String)>, _>>()?;
+    let mut runs: BTreeMap<i64, Vec<(String, i64)>> = BTreeMap::new();
+    let rows = conn
+        .prepare("SELECT req, session_id, run FROM request_runs")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<(i64, String, i64)>, _>>()?;
+    for (req, session, run) in rows {
+        runs.entry(req).or_default().push((session, run));
+    }
+    Ok(Derived {
+        requests,
+        runs,
+        unreadable,
+    })
+}
+
+/// Read one chunk of logs with one agent's part of `read.sql`, all or nothing.
+fn read_chunk(conn: &Connection, sql: &str, files: &[&LogFile]) -> Result<()> {
+    let list = format!(
+        "[{}]",
+        files
+            .iter()
+            .map(|f| sql_string(f.path.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    conn.execute_batch("BEGIN")?;
+    match conn.execute_batch(&sql.replace("{files}", &list)) {
+        Ok(()) => Ok(conn.execute_batch("COMMIT")?),
+        Err(error) => {
+            conn.execute_batch("ROLLBACK")?;
+            Err(error.into())
+        }
+    }
+}
+
+/// A DuckDB of its own that can read the agents' log directories and nothing
+/// else. It spills to `spill_dir`, which keeps a large log within its memory
+/// limit: without it, a 40 MB log needs more than 1 GB.
+fn open_reader(dirs: &[LogDir], spill_dir: &Utf8Path) -> Result<Connection> {
+    let conn = crate::pool::open_duckdb()?;
+    let allowed = dirs
+        .iter()
+        .map(|d| sql_string(d.path.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    conn.execute_batch(&format!(
+        "LOAD json; LOAD icu; LOAD quackie_stack;
+         SET threads = 2; SET memory_limit = '1GB'; SET preserve_insertion_order = false;
+         SET temp_directory = {spill}; SET max_temp_directory_size = '4GB';
+         SET allowed_directories = [{allowed}]; SET enable_external_access = false;",
+        spill = sql_string(spill_dir.as_str()),
+    ))
+    .context("failed to set up the agent log reader")?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(runtime: &'static str) -> (Vec<LogDir>, Vec<LogFile>) {
+        let path = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/agent-logs")
+            .join(runtime);
+        let dirs = vec![LogDir { runtime, path }];
+        let files = changed_logs(&dirs, None);
+        assert_eq!(files.len(), 1, "the fixture session log");
+        (dirs, files)
+    }
+
+    fn spill_dir() -> (tempfile::TempDir, Utf8PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        (dir, path)
+    }
+
+    fn spans(derived: &Derived) -> Vec<serde_json::Value> {
+        assert_eq!(derived.requests.len(), 1);
+        let body = &derived.requests[0].1;
+        assert!(
+            !body.contains("SECRET"),
+            "message text reached the export: {body}"
+        );
+        let export: serde_json::Value = serde_json::from_str(body).unwrap();
+        export["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    fn names(spans: &[serde_json::Value]) -> Vec<String> {
+        let mut names: Vec<String> = spans
+            .iter()
+            .map(|s| s["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    fn duration_ns(span: &serde_json::Value) -> i64 {
+        let ns = |k: &str| span[k].as_str().unwrap().parse::<i64>().unwrap();
+        ns("endTimeUnixNano") - ns("startTimeUnixNano")
+    }
+
+    #[test]
+    fn a_pi_session_becomes_one_trace_per_run_without_its_text() {
+        let (dirs, files) = fixture("pi");
+        let (_spill, spill) = spill_dir();
+        let derived = derive(&dirs, &files, &[], 0, &spill).unwrap();
+        let spans = spans(&derived);
+        assert_eq!(
+            names(&spans),
+            [
+                "chat claude-demo",
+                "chat claude-demo",
+                "chat claude-demo",
+                "execute_tool bash",
+                "pi \u{b7} demo \u{b7} prompt",
+                "pi \u{b7} demo \u{b7} prompt",
+            ]
+        );
+        let tool = spans
+            .iter()
+            .find(|s| s["name"] == "execute_tool bash")
+            .unwrap();
+        assert_eq!(duration_ns(tool), 2_000_000_000);
+
+        let failed = spans
+            .iter()
+            .find(|s| s["status"]["code"] == 2 && s["name"] == "chat claude-demo")
+            .unwrap();
+        assert_eq!(failed["status"]["message"], "terminated: read ECONNRESET");
+        assert_eq!(
+            duration_ns(failed),
+            180_000_000_000,
+            "the second prompt's model call hung for three minutes"
+        );
+
+        let runs: Vec<(String, i64)> = derived.runs.values().flatten().cloned().collect();
+        assert_eq!(runs.len(), 2);
+        let again = derive(&dirs, &files, &runs, 0, &spill).unwrap();
+        assert!(again.requests.is_empty(), "sent runs are not sent again");
+    }
+
+    #[test]
+    fn a_claude_code_response_split_over_lines_counts_its_tokens_once() {
+        let (dirs, files) = fixture("claude_code");
+        let (_spill, spill) = spill_dir();
+        let derived = derive(&dirs, &files, &[], 0, &spill).unwrap();
+        let spans = spans(&derived);
+        assert_eq!(
+            names(&spans),
+            [
+                "chat claude-demo",
+                "chat claude-demo",
+                "claude_code \u{b7} demo \u{b7} prompt",
+                "execute_tool Bash",
+            ]
+        );
+        let first = spans
+            .iter()
+            .filter(|s| s["name"] == "chat claude-demo")
+            .min_by_key(|s| {
+                s["startTimeUnixNano"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<i64>()
+                    .unwrap()
+            })
+            .unwrap();
+        let output = first["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == "gen_ai.usage.output_tokens")
+            .unwrap();
+        assert_eq!(output["value"]["intValue"], "20");
+        let tool = spans
+            .iter()
+            .find(|s| s["name"] == "execute_tool Bash")
+            .unwrap();
+        assert_eq!(duration_ns(tool), 2_000_000_000);
+        assert_eq!(tool["status"]["code"], 2, "the tool result was an error");
+    }
+
+    #[test]
+    fn the_reader_cannot_open_files_outside_the_log_directories() {
+        let (dirs, _) = fixture("pi");
+        let (_spill, spill) = spill_dir();
+        let conn = open_reader(&dirs, &spill).unwrap();
+        let outside = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        let error = conn
+            .execute_batch(&format!(
+                "SELECT * FROM read_text({})",
+                sql_string(&outside)
+            ))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("disabled by configuration"),
+            "{error}"
+        );
+    }
+}
