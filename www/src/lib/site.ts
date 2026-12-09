@@ -46,6 +46,7 @@ import { ZH } from "./site.zh";
 
 export {
   CF_ANALYTICS_TOKEN,
+  FOUNDER,
   LANDING_LOCALES,
   type LandingLocale,
   type Locale,

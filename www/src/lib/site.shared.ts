@@ -390,6 +390,17 @@ export const SOCIAL = [
 ] as const;
 
 /**
+ * The person behind sigiro. The footer links his site with `rel="author"` and
+ * the Organization JSON-LD names him as `founder`, using the same `@id` as the
+ * Person on akshat.dev, so search and answer engines join the two entities.
+ */
+export const FOUNDER = {
+  id: "https://akshat.dev/#person",
+  name: "Akshat Agarwal",
+  href: "https://akshat.dev",
+} as const;
+
+/**
  * A call with the people building it — the route to the hosted service.
  *
  * The division of labour on this page: **the site sells self-hosted and local

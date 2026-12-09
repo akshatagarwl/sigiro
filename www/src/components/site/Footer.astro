@@ -1,7 +1,7 @@
 ---
 import { AskAI } from '@/components/site/ask-ai';
 import { Logo } from '@/components/site/logo';
-import { getCopy, type Locale, SOCIAL } from '@/lib/site';
+import { FOUNDER, getCopy, type Locale, SOCIAL } from '@/lib/site';
 
 /**
  * `AskAI` and `Logo` are React components rendered here with no `client:*`
@@ -108,5 +108,8 @@ const localize = (href: string) =>
       is where the convention says it belongs.
     */}
     <a href="/llms.txt" class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">llms.txt</a>
+    <a href={FOUNDER.href} rel="author" class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">
+      by {FOUNDER.name.toLowerCase()}
+    </a>
   </nav>
 </footer>

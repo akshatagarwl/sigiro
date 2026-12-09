@@ -17,7 +17,7 @@ import data from 'blume:data';
 import SiteFooter from '@/components/site/Footer.astro';
 import SiteHeader from '@/components/site/Header.astro';
 import { jsonLd } from '@/lib/json-ld';
-import { CF_ANALYTICS_TOKEN, getCopy, LANDING_LOCALES, type Locale, SITE } from '@/lib/site';
+import { CF_ANALYTICS_TOKEN, FOUNDER, getCopy, LANDING_LOCALES, type Locale, SITE } from '@/lib/site';
 
 /**
  * The landing page's document, and the panel it sits in.
@@ -119,6 +119,13 @@ const graph = {
       url: SITE.url,
       description: SITE.description,
       sameAs: ['https://x.com/SigiroAI', 'https://www.linkedin.com/company/sigiro'],
+      founder: { '@id': FOUNDER.id },
+    },
+    {
+      '@type': 'Person',
+      '@id': FOUNDER.id,
+      name: FOUNDER.name,
+      url: FOUNDER.href,
     },
     {
       '@type': 'WebSite',
