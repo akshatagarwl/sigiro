@@ -1305,8 +1305,9 @@ fn query_sql_contract() -> String {
          SELECT, WITH (also WITH RECURSIVE), DESCRIBE, SUMMARIZE or PIVOT. \
          Allowed tables (optionally qualified as lake.* or main.*): {}. \
          Functions are those on DuckDB gatekeeper {}'s reviewed default list \
-         (aggregates, list, JSON, string, date/time and math functions); \
-         file/network readers, settings, secrets, catalog metadata such as \
+         (aggregates, list, JSON, string, date/time and math functions), \
+         plus the text charts tp_bar, tp_sparkline, tp_sparkline_agg and \
+         tp_density; file/network readers, settings, secrets, catalog metadata such as \
          information_schema, and dynamic SQL are refused. Use DESCRIBE <table> \
          to see a table's columns.",
         ALLOWED_TABLES.join(", "),
@@ -1334,7 +1335,11 @@ fn query_sql_contract() -> String {
 /// [gatekeeper](https://github.com/nozzle/duckdb-gatekeeper/blob/v0.4.5/inventories/default_identities.json)
 /// extension (v0.4.5): aggregates such as `string_agg`, `list` and `arg_max`,
 /// list, JSON, string, date and math functions, and the `range` and `unnest`
-/// table functions. File and network readers, settings, secrets, catalog
+/// table functions. It may also draw text charts with the
+/// [textplot](https://query.farm/products/extensions/textplot/) extension's
+/// `tp_bar`, `tp_sparkline`, `tp_sparkline_agg` and `tp_density`, for example
+/// `SELECT tp_sparkline_agg(duration ORDER BY timestamp) FROM sigiro_spans`.
+/// File and network readers, settings, secrets, catalog
 /// metadata (`information_schema`, `duckdb_*()`) and SQL that runs other SQL
 /// are refused. To see a table's columns, run `DESCRIBE sigiro_spans`. Lambdas
 /// use DuckDB's `lambda x: ...` syntax; the old `x -> ...` form is an error.

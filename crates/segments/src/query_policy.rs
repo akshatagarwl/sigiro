@@ -40,7 +40,8 @@ pub const ENFORCE_SQL: &str = "CALL gatekeeper_enforce();";
 /// zone, and must not differ between hosts.
 ///
 /// `reference` adds what the host defines beside the telemetry, such as the
-/// native server's semantic conventions table and `otel_attr` macro.
+/// native server's semantic conventions table and `otel_attr` macro, and the
+/// functions of extensions it links.
 pub fn install_sql(catalog: &str, settable: &[&str], reference: &Reference) -> String {
     let tables: Vec<String> = ALLOWED_TABLES
         .iter()
@@ -50,12 +51,19 @@ pub fn install_sql(catalog: &str, settable: &[&str], reference: &Reference) -> S
             format!("{{catalog: '{catalog}', schema_path: ['main'], 'table': '{table}'}}")
         })
         .collect();
-    let macros: Vec<String> = reference
+    let macros = reference
         .macros
         .iter()
-        .map(|(catalog, name)| {
+        .map(|(catalog, name)| (*catalog, *name, "macro"));
+    let functions = reference
+        .functions
+        .iter()
+        .map(|(name, kind)| ("system", *name, *kind));
+    let grants: Vec<String> = macros
+        .chain(functions)
+        .map(|(catalog, name, kind)| {
             format!(
-                "{{catalog: '{catalog}', schema_path: ['main'], name: '{name}', type: 'macro'}}"
+                "{{catalog: '{catalog}', schema_path: ['main'], name: '{name}', type: '{kind}'}}"
             )
         })
         .collect();
@@ -69,7 +77,7 @@ pub fn install_sql(catalog: &str, settable: &[&str], reference: &Reference) -> S
          SET lock_configuration = true;",
         crate::TIME_ZONE,
         tables.join(", "),
-        macros.join(", "),
+        grants.join(", "),
         settable.join(", ")
     )
 }
@@ -81,6 +89,9 @@ pub fn install_sql(catalog: &str, settable: &[&str], reference: &Reference) -> S
 pub struct Reference<'a> {
     pub tables: &'a [(&'a str, &'a str)],
     pub macros: &'a [(&'a str, &'a str)],
+    /// Functions of extensions the host links, beyond gatekeeper's reviewed
+    /// defaults, as `(name, type)` (`scalar`, `aggregate` or `table`).
+    pub functions: &'a [(&'a str, &'a str)],
 }
 
 /// The decision for one statement, from `gatekeeper_validate`, bound as the
