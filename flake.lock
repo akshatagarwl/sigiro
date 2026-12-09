@@ -20,11 +20,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1796006256,
-        "narHash": "sha256-5WmzEXQ8X85X7TnzWIZBztfclXKQvTcm+wG245GVAT0=",
+        "lastModified": 1796805058,
+        "narHash": "sha256-tX+6bsNaYWvIHXKNB/KnJLQpgWESSJgRs7aATr5kr1s=",
         "owner": "akshatagarwl",
         "repo": "duckdb-static",
-        "rev": "da06fd3bb8e9ff05a41aa6cfa71330828585586f",
+        "rev": "000a7bf7476415bfca565a940f19b926d0039cdf",
         "type": "github"
       },
       "original": {
