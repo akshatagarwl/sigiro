@@ -82,7 +82,27 @@ impl SigiroClient {
         &self.base_url
     }
 
+    /// Send once, and once more after the server's `Retry-After` when it
+    /// answers 429. Every `/v1` call is read-only, so a retry is safe, and one
+    /// retry rides out a briefly full query-admission queue.
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let busy_retry = request.try_clone();
+        let response = self.send_once(request).await?;
+        if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Ok(response);
+        }
+        let Some(again) = busy_retry else {
+            return Ok(response);
+        };
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok());
+        tokio::time::sleep(busy_retry_delay(retry_after)).await;
+        self.send_once(again).await
+    }
+
+    async fn send_once(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let retry = request.try_clone();
         let response = self
             .auth
@@ -109,7 +129,15 @@ impl SigiroClient {
         match resp.status().as_u16() {
             200 => Ok(resp),
             401 => bail!(self.auth.unauthorized_message()),
-            429 => bail!("Rate limited. Try again later."),
+            429 => {
+                let retry_after = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let body = resp.text().await.unwrap_or_default();
+                bail!(rate_limited_message(&body, retry_after.as_deref()))
+            }
             s => {
                 let body = resp.text().await.context("failed to read error body")?;
                 bail!("Server error ({s}): {body}")
@@ -277,4 +305,78 @@ pub async fn try_build_client() -> anyhow::Result<SigiroClient> {
         configured_endpoint
     };
     Ok(SigiroClient::new(&endpoint, ClientAuth::Open))
+}
+
+/// How long to wait before retrying a 429: the server's `Retry-After` in
+/// seconds, clamped to 1..=5 so a large hint cannot stall the caller.
+fn busy_retry_delay(retry_after: Option<&str>) -> std::time::Duration {
+    let secs = retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(1)
+        .clamp(1, 5);
+    std::time::Duration::from_secs(secs)
+}
+
+/// Describe a 429 with the server's reason and retry hint, so a caller can
+/// tell a full query-admission queue from the request rate limiter.
+fn rate_limited_message(body: &str, retry_after: Option<&str>) -> String {
+    let detail = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            let title = v.get("title")?.as_str()?.to_owned();
+            Some(match v.get("detail").and_then(|d| d.as_str()) {
+                Some(detail) if !detail.is_empty() => format!("{title}: {detail}"),
+                _ => title,
+            })
+        })
+        .unwrap_or_else(|| body.trim().chars().take(200).collect());
+    let mut message = String::from("Server busy (429)");
+    if !detail.is_empty() {
+        message.push_str(": ");
+        message.push_str(&detail);
+    }
+    match retry_after {
+        Some(secs) => message.push_str(&format!(". Retry after {secs}s.")),
+        None => message.push_str(". Try again later."),
+    }
+    message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{busy_retry_delay, rate_limited_message};
+    use std::time::Duration;
+
+    #[test]
+    fn busy_retry_delay_follows_retry_after_within_bounds() {
+        assert_eq!(busy_retry_delay(Some("2")), Duration::from_secs(2));
+        assert_eq!(busy_retry_delay(Some("0")), Duration::from_secs(1));
+        assert_eq!(busy_retry_delay(Some("600")), Duration::from_secs(5));
+        assert_eq!(
+            busy_retry_delay(Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+            Duration::from_secs(1)
+        );
+        assert_eq!(busy_retry_delay(None), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn rate_limited_message_names_the_admission_queue() {
+        let body = r#"{"status":429,"title":"query rejected","detail":"query workload admission rejected: per-tenant capacity 4 is in use"}"#;
+        assert_eq!(
+            rate_limited_message(body, Some("1")),
+            "Server busy (429): query rejected: query workload admission rejected: per-tenant capacity 4 is in use. Retry after 1s."
+        );
+    }
+
+    #[test]
+    fn rate_limited_message_handles_plain_and_empty_bodies() {
+        assert_eq!(
+            rate_limited_message("Too Many Requests!", None),
+            "Server busy (429): Too Many Requests!. Try again later."
+        );
+        assert_eq!(
+            rate_limited_message("", None),
+            "Server busy (429). Try again later."
+        );
+    }
 }
