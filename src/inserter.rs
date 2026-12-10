@@ -234,6 +234,37 @@ struct WriterHandle {
     thread: parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
+/// A writer connection taken from the pool on a blocking thread. If the
+/// request that asked for it is dropped before it is claimed, as when a
+/// client disconnects during overload, the connection goes back to the pool
+/// instead of being closed. Without this the project's pool slot stays empty
+/// and every later request fails until the server restarts.
+struct WriterLease {
+    pool: Arc<ProjectPool>,
+    project_id: String,
+    conn: Option<Connection>,
+}
+
+impl WriterLease {
+    fn into_connection(mut self) -> Connection {
+        self.conn
+            .take()
+            .expect("a lease holds its connection until claimed")
+    }
+}
+
+impl Drop for WriterLease {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            tracing::warn!(
+                project_id = %self.project_id,
+                "returning a writer connection whose request was dropped"
+            );
+            self.pool.return_writer(&self.project_id, conn);
+        }
+    }
+}
+
 impl WriterHandle {
     /// Queue a command unless the writer is exiting; returns it back if so.
     fn send(&self, command: WriterCommand) -> std::result::Result<(), WriterCommand> {
@@ -402,9 +433,14 @@ impl MsgRouter {
             .try_acquire(crate::workload::WorkloadClass::ProjectInit)?;
         let pool = Arc::clone(&self.pool);
         let open_pid = pid.clone();
-        let conn = tokio::task::spawn_blocking(move || {
+        let lease = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            pool.create_project_writer(&open_pid)
+            let conn = pool.create_project_writer(&open_pid)?;
+            Ok(WriterLease {
+                pool,
+                project_id: open_pid,
+                conn: Some(conn),
+            })
         })
         .await
         .map_err(|source| RouterError::ConnectionFailed {
@@ -416,7 +452,7 @@ impl MsgRouter {
             source,
         })?;
 
-        let handle = self.spawn_writer(&pid, conn)?;
+        let handle = self.spawn_writer(&pid, lease.into_connection())?;
         self.writers.insert(pid.clone(), Arc::clone(&handle));
         self.initializers.remove(&pid);
         Ok(handle)
