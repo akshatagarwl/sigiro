@@ -26,7 +26,9 @@
 //!
 //! **Lifecycle (#190, #192).** A writer with nothing to do exits, returns its
 //! connection to the pool and leaves the project evictable; the next request
-//! starts a new one. Shutdown has one deadline for every writer; a writer
+//! starts a new one. On the way out it runs only bounded maintenance, since
+//! requests that arrive meanwhile wait for it; the full checkpoint schedule
+//! carries over to the next writer (#279). Shutdown has one deadline for every writer; a writer
 //! still running at the deadline is interrupted and reported.
 
 use anyhow::{Context, Result};
@@ -324,6 +326,9 @@ pub struct MsgRouter {
     next_writer_id: AtomicU64,
     budget: QueueBudget,
     maintenance: MaintenanceSchedule,
+    /// Each project's maintenance state while it has no writer, so the
+    /// checkpoint schedule survives writers that go idle and restart.
+    maintenance_state: Arc<DashMap<String, Maintenance>>,
     disk: Arc<DiskCapacityState>,
     health: Arc<StorageHealth>,
     workloads: crate::workload::WorkloadBudget,
@@ -355,6 +360,7 @@ impl MsgRouter {
             next_writer_id: AtomicU64::new(0),
             budget,
             maintenance,
+            maintenance_state: Arc::new(DashMap::new()),
             disk,
             health: StorageHealth::new(),
             workloads: crate::workload::WorkloadBudget::new(),
@@ -493,6 +499,7 @@ impl MsgRouter {
             pool: Arc::clone(&self.pool),
             health: Arc::clone(&self.health),
             schedule: self.maintenance,
+            maintenance_state: Arc::clone(&self.maintenance_state),
         };
         let conn_slot = Arc::new(parking_lot::Mutex::new(Some(conn)));
         let thread_conn = Arc::clone(&conn_slot);
@@ -722,6 +729,7 @@ struct Writer {
     pool: Arc<ProjectPool>,
     health: Arc<StorageHealth>,
     schedule: MaintenanceSchedule,
+    maintenance_state: Arc<DashMap<String, Maintenance>>,
 }
 
 impl Writer {
@@ -729,7 +737,10 @@ impl Writer {
         let project_id = self.project_id.clone();
         let inlining = InliningLimits::CATALOG;
         let mut tables = Tables::new(conn, inlining);
-        let mut maintenance = Maintenance::new(self.schedule);
+        let mut maintenance = self
+            .maintenance_state
+            .remove(&project_id)
+            .map_or_else(|| Maintenance::new(self.schedule), |(_, state)| state);
         let readers = self.pool.get_project(&project_id).ok();
         self.health.refresh(&project_id, &tables.conn);
         let mut exit = self.serve(&mut tables, &mut maintenance, rx);
@@ -745,8 +756,10 @@ impl Writer {
             }
         }
         if exit == WriterExit::Idle && maintenance.dirty() {
-            maintenance.checkpoint(&project_id, &tables.conn, &self.health);
+            maintenance.before_idle_exit(&project_id, &tables.conn, &self.health);
         }
+        self.maintenance_state
+            .insert(project_id.clone(), maintenance);
         if let Err(error) = tables.end_failed_transaction() {
             tracing::error!(project_id, "{error:#}");
             exit = WriterExit::Invalidated;
@@ -985,6 +998,37 @@ impl Maintenance {
         self.files_due() || now >= self.next
     }
 
+    /// Maintenance for a writer that is going idle: only the bounded steps,
+    /// with the merge capped at [`IDLE_MERGE_BUDGET`]. The full checkpoint
+    /// runs on its schedule while a writer is serving, where requests queue
+    /// behind it instead of waiting for the writer to exit.
+    fn before_idle_exit(&mut self, project_id: &str, conn: &Connection, health: &StorageHealth) {
+        let started = Instant::now();
+        let result = with_threads(conn, CHECKPOINT_THREADS, || {
+            bounded_maintenance(conn, self.schedule.merge_files, IDLE_MERGE_BUDGET)
+        });
+        let elapsed_ms = started.elapsed().as_millis();
+        match result {
+            Ok(()) => {
+                self.written = Written::default();
+                tracing::info!(
+                    project_id,
+                    elapsed_ms,
+                    "idle DuckLake maintenance completed"
+                );
+            }
+            Err(error) => {
+                health.record_checkpoint(project_id, Some(&format!("{error:#}")));
+                tracing::warn!(
+                    project_id,
+                    elapsed_ms,
+                    "idle DuckLake maintenance failed; ingest continues: {error:#}"
+                );
+            }
+        }
+        health.refresh(project_id, conn);
+    }
+
     fn checkpoint(&mut self, project_id: &str, conn: &Connection, health: &StorageHealth) {
         let started = Instant::now();
         let outcome = run_checkpoint(conn, self.schedule.merge_files);
@@ -1043,6 +1087,12 @@ const CHECKPOINT_THREADS: i64 = 2;
 /// How long one fallback keeps merging batches of files. Each batch is small
 /// and quick; the budget bounds how long ingest waits behind it.
 const FALLBACK_MERGE_BUDGET: Duration = Duration::from_secs(10);
+
+/// How long a writer going idle keeps merging files before it returns its
+/// connection. The writer has stopped taking requests by then, so requests
+/// that arrive wait for it; a full `CHECKPOINT lake` here once made them wait
+/// six minutes (#279).
+const IDLE_MERGE_BUDGET: Duration = Duration::from_secs(10);
 
 /// Run DuckLake's full maintenance pass. If it fails, run the steps that
 /// matter for file count on their own, with the merge bounded to
