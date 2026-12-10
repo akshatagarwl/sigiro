@@ -9,6 +9,8 @@ pub mod describe;
 pub mod disk_gate;
 pub(crate) mod docs;
 pub mod docs_mcp;
+#[cfg(feature = "failpoints")]
+pub mod failpoint;
 pub mod federate;
 
 pub mod ingest;

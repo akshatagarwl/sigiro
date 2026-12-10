@@ -1352,6 +1352,10 @@ impl Tables {
         if new_keys.is_empty() && batches.values().flatten().all(|b| b.num_rows() == 0) {
             return Ok(Written::default());
         }
+        fail::fail_point!("ingest.before_begin", |action| Err(crate::failpoint::act(
+            "ingest.before_begin",
+            action.as_deref()
+        )));
         self.conn
             .execute_batch("BEGIN TRANSACTION;")
             .context("failed to begin the commit")?;
@@ -1384,9 +1388,17 @@ impl Tables {
             Ok(written)
         })();
         let committed = appended.and_then(|written| {
+            fail::fail_point!("ingest.before_commit", |action| Err(crate::failpoint::act(
+                "ingest.before_commit",
+                action.as_deref()
+            )));
             self.conn
                 .execute_batch("COMMIT;")
                 .context("failed to commit")?;
+            fail::fail_point!("ingest.after_commit", |action| Err(crate::failpoint::act(
+                "ingest.after_commit",
+                action.as_deref()
+            )));
             Ok(written)
         });
         if committed.is_err()
