@@ -179,7 +179,12 @@ in
           waitForNixStore = false;
           config = {
             ProgramArguments = command;
-            EnvironmentVariables = environment;
+            # macOS malloc keeps freed large blocks resident in a cache. After
+            # queries that ran out of memory that held about 1 GB on top of
+            # the DuckDB limits; without it the footprint stays near them.
+            EnvironmentVariables = environment // {
+              MallocLargeCache = "0";
+            };
             RunAtLoad = true;
             KeepAlive = true;
             # Back off after a crash instead of restarting in a tight loop.

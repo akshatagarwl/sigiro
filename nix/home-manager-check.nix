@@ -74,6 +74,7 @@ let
       assert expect "StandardErrorPath" config.launchd.agents.sigiro.config.StandardErrorPath
         "/home/alice/Library/Logs/sigiro/sigiro.err.log";
       assert expect "Umask" config.launchd.agents.sigiro.config.Umask 63;
+      assert expect "MallocLargeCache" env.MallocLargeCache "0";
       config.launchd.agents.sigiro
     else
       assert expect "launchd agents on Linux" (builtins.attrNames config.launchd.agents) [ ];
