@@ -106,15 +106,16 @@
           };
           craneLib = (crane.mkLib pkgs).overrideToolchain (_: buildToolchain);
 
-          # The default archive plus two community extensions, which
-          # duckdb-static links only on request and does not cache: gatekeeper,
-          # which enforces sigiro's query policy (src/query_policy.rs), and
-          # quackie_stack, which reads coding-agent session logs
-          # (src/agent_logs.rs).
+          # The default archive plus community extensions, which duckdb-static
+          # links only on request and does not cache: gatekeeper, which
+          # enforces sigiro's query policy (src/query_policy.rs), quackie_stack,
+          # which reads coding-agent session logs (src/agent_logs.rs), and
+          # textplot, whose text charts queries may draw.
           duckdb = nixpkgs.legacyPackages.${system}.pkgsStatic.callPackage duckdb-static.lib.package {
             communityExtensions = [
               "gatekeeper"
               "quackie_stack"
+              "textplot"
             ];
           };
           # The same DuckDB and gatekeeper for the hosted Query worker.

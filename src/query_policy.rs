@@ -6,7 +6,7 @@
 //! binds a statement, then checks what it resolved to: one read-only statement
 //! (`SELECT`, `WITH`, `DESCRIBE`, `SUMMARIZE`, `PIVOT`), only the `sigiro_*`
 //! tables, and only functions on gatekeeper's reviewed list of about 920
-//! side-effect-free defaults. Readers of files, settings, secrets, the
+//! side-effect-free defaults, plus textplot's text charts. Readers of files, settings, secrets, the
 //! environment, the catalog or remote databases are not on it, and SQL that
 //! runs other SQL (`query`, `quack_query`) can never be granted.
 //!
@@ -42,7 +42,19 @@ const SETTINGS_CHANGED_AFTER_LOCK: &[&str] =
 const REFERENCE: query_policy::Reference = query_policy::Reference {
     tables: &[("memory", crate::otel_semconv::TABLE)],
     macros: &[("memory", crate::otel_semconv::MACRO)],
+    functions: TEXTPLOT_FUNCTIONS,
 };
+
+/// The text charts of the textplot extension (compiled in by duckdb-static,
+/// with its QR code function and telemetry removed): bars, density plots and
+/// sparklines drawn as text, so an answer over `/v1/query` or MCP can carry a
+/// chart. They compute on their arguments only.
+const TEXTPLOT_FUNCTIONS: &[(&str, &str)] = &[
+    ("tp_bar", "scalar"),
+    ("tp_density", "scalar"),
+    ("tp_sparkline", "scalar"),
+    ("tp_sparkline_agg", "aggregate"),
+];
 
 /// Name resolution for every connection: telemetry in `lake`, then the
 /// reference table and `otel_semconv_attr` in `memory`.
@@ -222,6 +234,31 @@ mod tests {
             "SELECT token FROM memory.secrets",
         ] {
             assert!(readers.check(sql).is_err(), "{sql} was allowed");
+        }
+    }
+
+    /// textplot's charts run, so an answer can carry one.
+    #[test]
+    fn text_charts_run() {
+        let (_dir, _pool, readers) = project();
+        assert_eq!(
+            query(
+                &readers,
+                "SELECT tp_bar(5, min := 0, max := 10, width := 4)"
+            )
+            .unwrap(),
+            ["Text(\"🟥🟥⬜⬜\")"]
+        );
+        for sql in [
+            "SELECT tp_sparkline([1, 2, 3])",
+            "SELECT tp_density([1.0, 2.0, 2.5, 3.0])",
+            "SELECT tp_sparkline_agg(severity_number ORDER BY timestamp) FROM sigiro_logs",
+        ] {
+            assert!(
+                query(&readers, sql).is_ok_and(|rows| rows.len() == 1),
+                "{sql}: {:?}",
+                query(&readers, sql)
+            );
         }
     }
 
