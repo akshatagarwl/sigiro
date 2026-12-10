@@ -367,3 +367,40 @@ fn bounded_maintenance_merges_a_lake_with_too_many_files_in_batches() {
         .unwrap();
     assert_eq!(rows, 120);
 }
+
+/// A request dropped while its writer is still being opened, as happens when
+/// a client gives up during overload, must not lose the project's writer
+/// connection. One blocking thread, kept busy, holds the open in the queue
+/// until the request has been dropped.
+#[test]
+fn a_request_dropped_while_its_writer_opens_keeps_the_connection() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (_dir, pool) = local_pool();
+        pool.create_project("p").unwrap();
+        let router = router(&pool, Duration::from_secs(60));
+
+        let (release, blocked) = std_mpsc::channel::<()>();
+        let busy = tokio::task::spawn_blocking(move || {
+            blocked.recv().unwrap();
+        });
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(200),
+            router.send(logs("p", &["dropped"]), None),
+        )
+        .await;
+        assert!(dropped.is_err(), "the request was still opening its writer");
+        release.send(()).unwrap();
+        busy.await.unwrap();
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+
+        router.send(logs("p", &["after"]), None).await.unwrap();
+        assert_eq!(stored_logs(&pool, "p"), 1);
+        router.shutdown_and_wait().await.unwrap();
+    });
+}
