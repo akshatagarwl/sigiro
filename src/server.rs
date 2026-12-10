@@ -1169,7 +1169,9 @@ pub(crate) async fn execute_sql(
     };
     let wait_ms = started.elapsed().as_millis() as u64;
     let run_started = std::time::Instant::now();
-    let outcome = run_admitted_sql(state, auth, sql, permit).await;
+    let outcome = run_admitted_sql(state, auth, sql, permit)
+        .await
+        .map_err(explain_out_of_memory);
     let run_ms = run_started.elapsed().as_millis() as u64;
     match &outcome {
         Ok((rows, truncated)) => tracing::info!(
@@ -1186,6 +1188,28 @@ pub(crate) async fn execute_sql(
         Err(e) => tracing::warn!(wait_ms, run_ms, sql = %sql_preview, "query failed: {e:#}"),
     }
     outcome
+}
+
+/// Say what to do when a query runs out of memory. DuckDB's own message names
+/// only the allocation that failed; the caller, often an agent, needs to know
+/// the query itself was too big for the query memory, and what to change.
+/// DuckDB's "Possible solutions" are dropped: they are SET statements the
+/// query surface refuses.
+fn explain_out_of_memory(error: anyhow::Error) -> anyhow::Error {
+    let message = format!("{error:#}");
+    if !message.contains("Out of Memory Error") {
+        return error;
+    }
+    let cause = message
+        .split("\n\nPossible solutions:")
+        .next()
+        .unwrap_or_default();
+    let limit = crate::config::duckdb_memory_limit().unwrap_or_else(|_| "configured".into());
+    anyhow::anyhow!(
+        "the query needed more than the {limit} of query memory \
+         (SIGIRO_DUCKDB_MEMORY_LIMIT). Narrow its time range, filter before \
+         string_agg or list, or return fewer and shorter values: {cause}"
+    )
 }
 
 async fn run_admitted_sql(
@@ -2207,6 +2231,22 @@ mod admission_response_tests {
 
         let ok = retry_after_on_busy(StatusCode::OK.into_response()).await;
         assert!(ok.headers().get(RETRY_AFTER).is_none());
+    }
+
+    #[test]
+    fn an_out_of_memory_query_says_what_to_change() {
+        let error = explain_out_of_memory(anyhow::anyhow!(
+            "failed to execute query: Out of Memory Error: failed to allocate data of size 2.0 MiB\n\n\
+             Possible solutions:\n* Increasing the memory limit (SET memory_limit='...GB')"
+        ));
+        let message = format!("{error:#}");
+        assert!(message.contains("SIGIRO_DUCKDB_MEMORY_LIMIT"), "{message}");
+        assert!(message.contains("Narrow its time range"), "{message}");
+        assert!(message.contains("failed to allocate data"), "{message}");
+        assert!(!message.contains("SET memory_limit"), "{message}");
+
+        let other = explain_out_of_memory(anyhow::anyhow!("Binder Error: no column x"));
+        assert_eq!(format!("{other:#}"), "Binder Error: no column x");
     }
 
     #[test]
