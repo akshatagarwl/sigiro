@@ -404,3 +404,46 @@ fn a_request_dropped_while_its_writer_opens_keeps_the_connection() {
         router.shutdown_and_wait().await.unwrap();
     });
 }
+
+/// A writer that is exiting still holds the project's connection, for as
+/// long as a slow final checkpoint takes. A request that gives up while
+/// waiting for it must not leave the next request to open a second writer
+/// before the connection is back: that failed every write with "writer
+/// already owned" until the old writer finished (#279).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_dropped_while_a_writer_exits_does_not_fail_the_next_one() {
+    let (_dir, pool) = local_pool();
+    pool.create_project("p").unwrap();
+    let router = router(&pool, Duration::from_secs(60));
+
+    let conn = pool.take_writer("p").unwrap();
+    let (tx, _rx) = std_mpsc::channel();
+    let exiting = Arc::new(WriterHandle {
+        id: u64::MAX,
+        tx,
+        open: parking_lot::Mutex::new(false),
+        project_budget: Arc::new(Semaphore::new(1)),
+        interrupt: conn.interrupt_handle(),
+        thread: parking_lot::Mutex::new(None),
+    });
+    let returning = Arc::clone(&pool);
+    *exiting.thread.lock() = Some(std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(600));
+        returning.return_writer("p", conn);
+    }));
+    router.writers.insert("p".to_string(), exiting);
+
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(100),
+        router.send(logs("p", &["dropped"]), None),
+    )
+    .await;
+    assert!(
+        dropped.is_err(),
+        "the request was waiting for the old writer"
+    );
+
+    router.send(logs("p", &["after"]), None).await.unwrap();
+    assert_eq!(stored_logs(&pool, "p"), 1);
+    router.shutdown_and_wait().await.unwrap();
+}

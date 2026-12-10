@@ -92,6 +92,11 @@ const QUEUE_WAIT: Duration = Duration::from_secs(2);
 /// returns its connection, so the project can be evicted (#190).
 const WRITER_IDLE: Duration = Duration::from_secs(60);
 
+/// How often a request waiting for an exiting writer checks whether its
+/// thread has finished. Polling keeps the wait cancel-safe: nothing is lost
+/// when the request is dropped.
+const WRITER_EXIT_POLL: Duration = Duration::from_millis(20);
+
 /// How often a busy writer re-reads its data-file and inlined-row counts for
 /// `/health` and metrics. Each read is a few catalog queries.
 const HEALTH_REFRESH: Duration = Duration::from_secs(10);
@@ -503,13 +508,25 @@ impl MsgRouter {
     }
 
     /// Wait for an exiting writer to finish and forget it.
+    ///
+    /// The thread handle stays on the writer until the thread has finished.
+    /// A request dropped while waiting here (a client that gives up during a
+    /// slow final checkpoint) then leaves the next request to wait in its
+    /// place, instead of opening a second writer while this one still holds
+    /// the project's connection.
     async fn join_writer(&self, project_id: &str, handle: &Arc<WriterHandle>) {
-        if let Some(thread) = handle.take_thread() {
-            match tokio::task::spawn_blocking(move || thread.join()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(_)) => tracing::error!(project_id, "writer thread panicked"),
-                Err(error) => tracing::error!(project_id, "writer join task failed: {error}"),
-            }
+        while handle
+            .thread
+            .lock()
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+        {
+            tokio::time::sleep(WRITER_EXIT_POLL).await;
+        }
+        if let Some(thread) = handle.take_thread()
+            && thread.join().is_err()
+        {
+            tracing::error!(project_id, "writer thread panicked");
         }
         self.writers
             .remove_if(project_id, |_, current| current.id == handle.id);
