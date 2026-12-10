@@ -520,3 +520,63 @@ async fn a_request_dropped_while_a_writer_exits_does_not_fail_the_next_one() {
     assert_eq!(stored_logs(&pool, "p"), 1);
     router.shutdown_and_wait().await.unwrap();
 }
+
+/// A writer going idle writes its inlined rows out and returns its
+/// connection without running a full checkpoint: requests that arrive while
+/// it exits wait for it (#279).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_writer_flushes_inlined_rows_without_a_full_checkpoint() {
+    let (_dir, pool) = local_pool();
+    let router = router(&pool, Duration::from_millis(200));
+    router.send(logs("p", &["one", "two"]), None).await.unwrap();
+
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!router.writers.contains_key("p"), "idle writer exited");
+
+    let conn = pool.take_writer("p").expect("writer returned");
+    let (files, inlined) = crate::storage_health::catalog_counts(&conn).unwrap();
+    pool.return_writer("p", conn);
+    assert_eq!(inlined, 0, "inlined rows were written out");
+    assert!(files > 0);
+    let checkpointed = router
+        .health
+        .snapshot()
+        .get("p")
+        .and_then(|p| p.last_checkpoint_ok);
+    assert_eq!(checkpointed, None, "no full checkpoint ran");
+    router.shutdown_and_wait().await.unwrap();
+}
+
+/// Writers that go idle sooner than the checkpoint interval still get the
+/// full checkpoint: the schedule carries over to the next writer.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_checkpoint_schedule_survives_writers_that_go_idle() {
+    let (_dir, pool) = local_pool();
+    let router = MsgRouter::with_parts(
+        Arc::clone(&pool),
+        DiskCapacityState::disabled(),
+        QueueBudget::new(64 << 20, 16 << 20),
+        MaintenanceSchedule {
+            idle: Duration::from_millis(200),
+            ..MaintenanceSchedule::new(Duration::from_millis(1200), Some(256))
+        },
+    );
+    for i in 0..5 {
+        router
+            .send(logs("p", &[&format!("burst {i}")]), None)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let checkpointed = router
+        .health
+        .snapshot()
+        .get("p")
+        .and_then(|p| p.last_checkpoint_ok);
+    assert_eq!(
+        checkpointed,
+        Some(true),
+        "a full checkpoint ran on schedule"
+    );
+    router.shutdown_and_wait().await.unwrap();
+}
