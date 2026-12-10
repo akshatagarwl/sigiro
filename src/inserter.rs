@@ -214,11 +214,20 @@ enum WriterCommand {
     Stop,
 }
 
+/// The error a request gets when it was queued behind a commit that found the
+/// database invalidated. Retrying it reopens the project.
+const INVALIDATED: &str =
+    "DuckDB invalidated the project's database; it reopens on the next request, retry";
+
 /// Why a writer thread stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WriterExit {
     Idle,
     Stopped,
+    /// The writer's database cannot be used again: DuckDB invalidated it, or
+    /// a failed commit's rollback kept failing. The project reopens on the
+    /// next request.
+    Invalidated,
 }
 
 /// A running writer, shared between the router and its thread.
@@ -704,15 +713,41 @@ impl Writer {
         let inlining = InliningLimits::CATALOG;
         let mut tables = Tables::new(conn, inlining);
         let mut maintenance = Maintenance::new(self.schedule);
+        let readers = self.pool.get_project(&project_id).ok();
         self.health.refresh(&project_id, &tables.conn);
-        let exit = self.serve(&mut tables, &mut maintenance, rx);
+        let mut exit = self.serve(&mut tables, &mut maintenance, rx);
 
         self.handle.close();
-        while let Ok(command) = rx.try_recv() {
-            self.handle_command(&mut tables, &mut maintenance, command, rx);
+        while exit != WriterExit::Invalidated
+            && let Ok(command) = rx.try_recv()
+        {
+            if let Some(WriterExit::Invalidated) =
+                self.handle_command(&mut tables, &mut maintenance, command, rx)
+            {
+                exit = WriterExit::Invalidated;
+            }
         }
         if exit == WriterExit::Idle && maintenance.dirty() {
             maintenance.checkpoint(&project_id, &tables.conn, &self.health);
+        }
+        if let Err(error) = tables.end_failed_transaction() {
+            tracing::error!(project_id, "{error:#}");
+            exit = WriterExit::Invalidated;
+        }
+        if exit == WriterExit::Invalidated {
+            while let Ok(command) = rx.try_recv() {
+                if let WriterCommand::Ingest(job) = command {
+                    let _ignored = job.ack.send(Err(INVALIDATED.to_string())).is_ok();
+                }
+            }
+            if let Some(readers) = &readers {
+                self.pool.discard_invalidated(&project_id, readers);
+            }
+            drop(tables);
+            self.writers
+                .remove_if(&project_id, |_, current| current.id == self.handle.id);
+            tracing::error!(project_id, ?exit, "writer stopped");
+            return;
         }
         self.pool
             .return_writer(&project_id, tables.into_connection());
@@ -738,11 +773,8 @@ impl Writer {
                 .min(last_activity + self.schedule.idle);
             match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(command) => {
-                    if self
-                        .handle_command(tables, maintenance, command, rx)
-                        .is_some()
-                    {
-                        return WriterExit::Stopped;
+                    if let Some(exit) = self.handle_command(tables, maintenance, command, rx) {
+                        return exit;
                     }
                     last_activity = Instant::now();
                 }
@@ -791,17 +823,18 @@ impl Writer {
                         Err(_) => break,
                     }
                 }
-                self.commit(tables, maintenance, group);
+                if self.commit(tables, maintenance, group) {
+                    return Some(WriterExit::Invalidated);
+                }
                 next.and_then(|command| self.handle_command(tables, maintenance, command, rx))
             }
             WriterCommand::RetentionCleanup { days, ack } => {
-                let result = tables
-                    .retention_cleanup(&self.project_id, days)
-                    .map_err(|e| format!("{e:#}"));
-                if ack.send(result).is_err() {
+                let result = tables.retention_cleanup(&self.project_id, days);
+                let invalidated = result.as_ref().is_err_and(crate::pool::is_invalidated);
+                if ack.send(result.map_err(|e| format!("{e:#}"))).is_err() {
                     tracing::debug!(project_id = %self.project_id, "retention cleanup receiver dropped");
                 }
-                None
+                invalidated.then_some(WriterExit::Invalidated)
             }
             WriterCommand::Stop => Some(WriterExit::Stopped),
         }
@@ -809,8 +842,9 @@ impl Writer {
 
     /// Commit a group in one transaction and acknowledge each request. If the
     /// group fails, each request is retried alone, so one bad request cannot
-    /// fail the others.
-    fn commit(&self, tables: &mut Tables, maintenance: &mut Maintenance, group: Vec<Job>) {
+    /// fail the others. Returns true when DuckDB invalidated the database:
+    /// every request in the group then fails, since no retry can succeed.
+    fn commit(&self, tables: &mut Tables, maintenance: &mut Maintenance, group: Vec<Job>) -> bool {
         let msgs: Vec<(&IngestMsg, Option<RequestKey>)> =
             group.iter().map(|job| (&job.msg, job.request)).collect();
         match tables.commit(&msgs) {
@@ -827,11 +861,14 @@ impl Writer {
                 for job in group {
                     let _ignored = job.ack.send(Ok(())).is_ok();
                 }
+                false
             }
-            Err(error) if group.len() == 1 => {
+            Err(error) if group.len() == 1 || crate::pool::is_invalidated(&error) => {
                 tracing::error!(project_id = %self.project_id, "commit failed: {error:#}");
-                let job = group.into_iter().next().expect("one job");
-                let _ignored = job.ack.send(Err(format!("{error:#}"))).is_ok();
+                for job in group {
+                    let _ignored = job.ack.send(Err(format!("{error:#}"))).is_ok();
+                }
+                crate::pool::is_invalidated(&error)
             }
             Err(error) => {
                 tracing::warn!(
@@ -839,9 +876,15 @@ impl Writer {
                     requests = group.len(),
                     "group commit failed, committing each request alone: {error:#}"
                 );
+                let mut invalidated = false;
                 for job in group {
-                    self.commit(tables, maintenance, vec![job]);
+                    if invalidated {
+                        let _ignored = job.ack.send(Err(INVALIDATED.to_string())).is_ok();
+                    } else {
+                        invalidated = self.commit(tables, maintenance, vec![job]);
+                    }
                 }
+                invalidated
             }
         }
     }
@@ -1063,6 +1106,9 @@ struct Tables {
     inlining: InliningLimits,
     drain: DrainTree,
     stored_values: StoredValues,
+    /// A failed commit's `ROLLBACK` failed too, so the connection is still in
+    /// the aborted transaction. (duckdb-rs's `is_autocommit` always says no.)
+    rollback_pending: std::cell::Cell<bool>,
 }
 
 impl Tables {
@@ -1079,6 +1125,7 @@ impl Tables {
             inlining,
             drain: DrainTree::new(),
             stored_values: StoredValues::default(),
+            rollback_pending: std::cell::Cell::new(false),
         }
     }
 
@@ -1087,6 +1134,7 @@ impl Tables {
     /// from. A request whose key is already committed, or repeated within the
     /// group, is skipped. On failure nothing is stored.
     fn commit(&mut self, msgs: &[(&IngestMsg, Option<RequestKey>)]) -> Result<Written> {
+        self.end_failed_transaction()?;
         self.prune_request_keys();
         let mut seen = self.committed_request_keys(msgs)?;
         let mut new_keys = Vec::new();
@@ -1143,6 +1191,35 @@ impl Tables {
             self.stored_values.forget(&new_values);
         }
         result.map(|written| Written { retries, ..written })
+    }
+
+    /// Roll back a transaction an earlier commit left open. Its `ROLLBACK` can
+    /// itself fail, for example when queries hold all the memory; every later
+    /// statement then fails with "Current transaction is aborted" until one
+    /// succeeds, so each commit retries it first.
+    fn end_failed_transaction(&self) -> Result<()> {
+        if self.rollback_pending.get() {
+            self.rollback()
+                .context("failed to roll back an earlier failed commit")?;
+        }
+        Ok(())
+    }
+
+    /// Roll back the open transaction. A `ROLLBACK` that fails, for example
+    /// out of memory, can still have ended the transaction; DuckDB then
+    /// answers the next one with "no transaction is active", which is the
+    /// state this wants.
+    fn rollback(&self) -> Result<()> {
+        match self.conn.execute_batch("ROLLBACK;") {
+            Err(error) if !error.to_string().contains("no transaction is active") => {
+                self.rollback_pending.set(true);
+                Err(error.into())
+            }
+            _ => {
+                self.rollback_pending.set(false);
+                Ok(())
+            }
+        }
     }
 
     /// The keys among `msgs` committed within the window.
@@ -1242,9 +1319,11 @@ impl Tables {
             Ok(written)
         });
         if committed.is_err()
-            && let Err(error) = self.conn.execute_batch("ROLLBACK;")
+            && let Err(error) = self.rollback()
         {
-            tracing::debug!("rollback after a failed commit: {error}");
+            tracing::warn!(
+                "rollback after a failed commit failed; the next commit retries it: {error}"
+            );
         }
         committed
     }

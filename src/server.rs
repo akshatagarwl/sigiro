@@ -1209,52 +1209,58 @@ async fn run_admitted_sql(
             .create_project(&project_id)
             .with_context(|| format!("failed to initialize project {project_id}"))?;
 
-        readers.check(&sql_clone)?;
-        let conn = readers.get();
+        let result = (|| -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
+            readers.check(&sql_clone)?;
+            let conn = readers.get();
 
-        handle_tx
-            .send(conn.interrupt_handle())
-            .map_err(|_| anyhow::anyhow!("query timed out before execution"))?;
+            handle_tx
+                .send(conn.interrupt_handle())
+                .map_err(|_| anyhow::anyhow!("query timed out before execution"))?;
 
-        let mut stmt = conn
-            .prepare(&sql_clone)
-            .map_err(|e| anyhow::anyhow!("failed to prepare query: {e}"))?;
+            let mut stmt = conn
+                .prepare(&sql_clone)
+                .map_err(|e| anyhow::anyhow!("failed to prepare query: {e}"))?;
 
-        let mut rows = stmt
-            .query([])
-            .map_err(|e| anyhow::anyhow!("failed to execute query: {e}"))?;
-        let column_names: Vec<String> = rows
-            .as_ref()
-            .map(duckdb::Statement::column_names)
-            .unwrap_or_default();
-        let column_types = rows
-            .as_ref()
-            .map(|statement| {
-                (0..statement.column_count())
-                    .map(|idx| statement.column_type(idx))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let mut results = Vec::new();
-        let mut truncated = false;
+            let mut rows = stmt
+                .query([])
+                .map_err(|e| anyhow::anyhow!("failed to execute query: {e}"))?;
+            let column_names: Vec<String> = rows
+                .as_ref()
+                .map(duckdb::Statement::column_names)
+                .unwrap_or_default();
+            let column_types = rows
+                .as_ref()
+                .map(|statement| {
+                    (0..statement.column_count())
+                        .map(|idx| statement.column_type(idx))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let mut results = Vec::new();
+            let mut truncated = false;
 
-        while let Some(row) = rows
-            .next()
-            .map_err(|e| anyhow::anyhow!("row read failed: {e}"))?
-        {
-            if results.len() >= max_rows {
-                truncated = true;
-                break;
+            while let Some(row) = rows
+                .next()
+                .map_err(|e| anyhow::anyhow!("row read failed: {e}"))?
+            {
+                if results.len() >= max_rows {
+                    truncated = true;
+                    break;
+                }
+                let mut obj = serde_json::Map::new();
+                for (i, name) in column_names.iter().enumerate() {
+                    let val = duckdb_row_value_to_json(row, i, &column_types[i])
+                        .map_err(|e| anyhow::anyhow!("column read failed: {e}"))?;
+                    obj.insert(name.clone(), val);
+                }
+                results.push(serde_json::Value::Object(obj));
             }
-            let mut obj = serde_json::Map::new();
-            for (i, name) in column_names.iter().enumerate() {
-                let val = duckdb_row_value_to_json(row, i, &column_types[i])
-                    .map_err(|e| anyhow::anyhow!("column read failed: {e}"))?;
-                obj.insert(name.clone(), val);
-            }
-            results.push(serde_json::Value::Object(obj));
+            Ok((results, truncated))
+        })();
+        if result.as_ref().is_err_and(crate::pool::is_invalidated) {
+            pool.discard_invalidated(&project_id, &readers);
         }
-        Ok((results, truncated))
+        result
     });
 
     tokio::select! {

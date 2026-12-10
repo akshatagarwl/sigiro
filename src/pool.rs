@@ -27,6 +27,10 @@ pub struct ProjectPool {
     initialized: Condvar,
     /// Serializes the final capacity check and insertion across project IDs.
     capacity: Mutex<()>,
+    /// Settings a test applies to each project before its configuration is
+    /// locked, such as DuckDB's `debug_*` fault injection.
+    #[cfg(test)]
+    test_settings: Option<String>,
 }
 
 pub struct PoolEntry {
@@ -233,7 +237,17 @@ impl ProjectPool {
             initializing: Mutex::new(HashSet::new()),
             initialized: Condvar::new(),
             capacity: Mutex::new(()),
+            #[cfg(test)]
+            test_settings: None,
         }
+    }
+
+    /// Apply `sql` to every project this pool opens, before its configuration
+    /// is locked.
+    #[cfg(test)]
+    pub(crate) fn with_test_settings(mut self, sql: &str) -> Self {
+        self.test_settings = Some(sql.to_string());
+        self
     }
 
     /// The storage mode this pool was built with (resolved once at boot).
@@ -539,6 +553,11 @@ impl ProjectPool {
             crate::storage::stamp_storage_format(conn)?;
         }
         set_ducklake_catalog_policy(conn, retention_days)?;
+        #[cfg(test)]
+        if let Some(sql) = &self.test_settings {
+            conn.execute_batch(sql)
+                .context("failed to apply test settings")?;
+        }
 
         let lock_local = !self.storage_mode.uses_s3();
         if lock_local {
@@ -681,6 +700,23 @@ impl ProjectPool {
         Some((oldest, entry))
     }
 
+    /// Drop the project instance `readers` belongs to after DuckDB invalidated
+    /// its database, so the next request opens the project again. An instance
+    /// opened since then is kept. No `CHECKPOINT`: it cannot succeed on an
+    /// invalidated database, and every committed row is already durable.
+    pub(crate) fn discard_invalidated(&self, project_id: &str, readers: &ReaderPool) {
+        if self
+            .connections
+            .remove_if(project_id, |_, entry| entry.readers.same_pool(readers))
+            .is_some()
+        {
+            tracing::error!(
+                project_id,
+                "DuckDB invalidated the project's database; it reopens on the next request"
+            );
+        }
+    }
+
     /// Remove a project's connection (for account deletion).
     #[tracing::instrument(skip(self), fields(project_id = %project_id))]
     pub fn remove(&self, project_id: &str) {
@@ -688,6 +724,14 @@ impl ProjectPool {
             entry.shutdown();
         }
     }
+}
+
+/// Whether `error` says DuckDB invalidated the database. After a fatal error
+/// (an out-of-memory rollback, a failed catalog checkpoint) every later
+/// statement on that instance fails with "... has been invalidated ...", so
+/// the instance must be dropped and opened again.
+pub(crate) fn is_invalidated(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("has been invalidated")
 }
 
 /// Rows per table and commit that DuckLake stores in a local catalog instead

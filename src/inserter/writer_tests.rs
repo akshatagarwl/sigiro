@@ -140,6 +140,47 @@ async fn an_idle_writer_returns_its_connection_and_restarts_on_the_next_request(
     router.shutdown_and_wait().await.unwrap();
 }
 
+/// An out-of-memory rollback makes DuckDB invalidate the database, after
+/// which every statement on it fails. The writer must drop the instance so
+/// the next request reopens the project, instead of failing until a restart.
+/// `debug_checkpoint_abort` invalidates the catalog the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalidated_database_reopens_on_the_next_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let pool = Arc::new(
+        ProjectPool::new(data, 8, crate::storage::StorageMode::local())
+            .with_test_settings("SET debug_checkpoint_abort = 'before_header';"),
+    );
+    let router = router(&pool, Duration::from_millis(200));
+    router.send(logs("p", &["before"]), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!router.writers.contains_key("p"), "idle writer exited");
+
+    let conn = pool.take_writer("p").unwrap();
+    let invalidate = conn.execute_batch("CHECKPOINT __ducklake_metadata_lake;");
+    assert!(
+        invalidate
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("has been invalidated")),
+        "the catalog is invalidated: {invalidate:?}"
+    );
+    pool.return_writer("p", conn);
+
+    let failed = router.send(logs("p", &["lost"]), None).await;
+    assert!(
+        matches!(&failed, Err(RouterError::CommitFailed { message, .. }) if message.contains("has been invalidated")),
+        "the request that finds the database invalidated fails: {failed:?}"
+    );
+    router.send(logs("p", &["after"]), None).await.unwrap();
+    assert_eq!(
+        stored_logs(&pool, "p"),
+        2,
+        "the reopened project has both commits"
+    );
+    router.shutdown_and_wait().await.unwrap();
+}
+
 #[test]
 fn a_failed_commit_stores_nothing_and_the_next_one_succeeds() {
     let conn = crate::pool::open_duckdb().unwrap();
@@ -166,6 +207,38 @@ fn a_failed_commit_stores_nothing_and_the_next_one_succeeds() {
         })
         .unwrap();
     assert_eq!(count, 2);
+}
+
+/// A `ROLLBACK` that runs out of memory leaves the writer inside the aborted
+/// transaction, and the next commit's request-key lookup ran inside it too,
+/// so ingest failed until a restart. The next commit must roll it back first.
+#[test]
+fn a_commit_after_a_failed_rollback_rolls_it_back_and_succeeds() {
+    let conn = crate::pool::open_duckdb().unwrap();
+    conn.execute_batch("ATTACH ':memory:' AS lake").unwrap();
+    crate::schema::create_tables(&conn, "lake.").unwrap();
+    let mut tables = Tables::new(
+        conn,
+        InliningLimits {
+            rows: 0,
+            profiles: 0,
+        },
+    );
+    tables.conn.execute_batch("BEGIN TRANSACTION;").unwrap();
+    assert!(tables.conn.execute_batch("SELECT error('boom');").is_err());
+    tables.rollback_pending.set(true);
+
+    let good = logs("p", &["kept"]);
+    let key = RequestKey::of("logs", b"after an aborted transaction");
+    assert_eq!(tables.commit(&[(&good, Some(key))]).unwrap().rows, 1);
+
+    tables.rollback_pending.set(true);
+    let next = logs("p", &["also kept"]);
+    assert_eq!(
+        tables.commit(&[(&next, None)]).unwrap().rows,
+        1,
+        "a failed ROLLBACK that still ended the transaction does not block commits"
+    );
 }
 
 /// #187: an exporter retry resends the same request. Its key is committed
