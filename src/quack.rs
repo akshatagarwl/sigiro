@@ -1,8 +1,7 @@
 //! Edge query-serving surface: serves this node's DuckLake data read-only
 //! over the DuckDB `quack` client-server protocol, in-process, on a
-//! connection cloned from the same in-memory DuckDB instance ingest writes
-//! to (a DuckDB-file catalog is one-writer-XOR-many-readers, so a separate
-//! process cannot share the lock — see `pool::ProjectPool::clone_connection`).
+//! connection cloned from the project's query instance, which attaches the
+//! catalog read-only (see `pool::ProjectPool::clone_connection`).
 //!
 //! Two independent guards, both required:
 //! - [`load_and_pin`]: refuses to serve an unpinned/unexpected quack build.

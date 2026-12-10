@@ -124,9 +124,10 @@ These settings are environment variables only, read once at start:
 | `SIGIRO_CHECKPOINT_INTERVAL_SECS`   | `3600`                     | Seconds between checkpoints of a busy project                               |
 | `SIGIRO_INGEST_QUEUE_BYTES`         | `134217728` (128 MiB)      | Decoded bytes waiting for a commit, all projects. Past it, requests get 503 |
 | `SIGIRO_INGEST_PROJECT_QUEUE_BYTES` | `33554432` (32 MiB)        | The share of that one project may hold                                      |
-| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | DuckDB memory per open project                                              |
+| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | DuckDB memory for one open project's queries                                |
+| `SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT` | `256MB`                    | DuckDB memory for one open project's ingest, kept apart from its queries    |
 | `SIGIRO_DUCKDB_TOTAL_MEMORY_LIMIT`  | half the machine's memory  | DuckDB memory for all open projects; sets how many stay open at once        |
-| `SIGIRO_DUCKDB_THREADS`             | number of CPUs             | DuckDB threads per project. A checkpoint uses at most 2                     |
+| `SIGIRO_DUCKDB_THREADS`             | number of CPUs             | DuckDB threads for one project's queries. Ingest uses at most 2             |
 | `SIGIRO_MAX_INGEST_BODY_BYTES`      | `8388608` (8 MiB)          | Largest request body, after decompression                                   |
 | `SIGIRO_SHUTDOWN_TIMEOUT_SECS`      | `5`                        | One deadline for all writers to stop at shutdown                            |
 | `SIGIRO_AGENT_LOGS`                 | `on`                       | Read coding-agent session logs into traces. `off` turns it off              |

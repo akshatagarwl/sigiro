@@ -11,8 +11,10 @@ use std::time::Instant;
 
 /// Per-project DuckDB connection pool.
 /// Each project gets its own DuckLake catalog + Parquet directory for data isolation.
-/// The DuckDB connection is in-memory (just a coordinator) — all data lives in
-/// the `.ducklake` catalog file + Parquet files under the project directory.
+/// Each project opens two in-memory DuckDB instances (just coordinators) on
+/// its SQLite catalog: one for ingest (the writer) and one for queries (the
+/// readers), each with its own memory limit and threads. All data lives in the
+/// catalog file + Parquet files under the project directory.
 pub struct ProjectPool {
     pub connections: DashMap<String, PoolEntry>,
     data_dir: Utf8PathBuf,
@@ -516,52 +518,82 @@ impl ProjectPool {
         }
     }
 
-    /// Shared setup for a fresh in-memory DuckDB connection: set the
-    /// extension cache, cap memory/threads, attach the project's DuckLake file
-    /// catalog, and create the sigiro tables. Used by per-project connections.
+    /// Set up one of a project's DuckDB instances: its temp directory, memory
+    /// and threads, and the project's DuckLake catalog attached as `lake`. The
+    /// ingest instance, which attaches first, also creates the sigiro tables
+    /// and owns the catalog's settings; the query instance attaches read-only.
+    /// Both run in the time zone queries use (#242), so a naive timestamp the
+    /// ingest instance writes means what a query reads.
     fn attach_ducklake(
         &self,
         conn: &Connection,
         project_id: &str,
         project_dir: &camino::Utf8Path,
+        instance: crate::storage::Instance,
     ) -> Result<()> {
-        let temp_dir = project_dir.join(".tmp");
+        use crate::storage::Instance;
+
+        let (temp_name, memory_limit, threads) = match instance {
+            Instance::Ingest => (
+                "ingest",
+                crate::config::duckdb_ingest_memory_limit()?,
+                crate::config::duckdb_threads()?.min(INGEST_THREADS),
+            ),
+            Instance::Queries => (
+                "queries",
+                crate::config::duckdb_memory_limit()?,
+                crate::config::duckdb_threads()?,
+            ),
+        };
+        let temp_dir = project_dir.join(".tmp").join(temp_name);
         std::fs::create_dir_all(&temp_dir)
             .with_context(|| format!("failed to create DuckDB temp directory: {temp_dir}"))?;
         let temp_dir_sql = temp_dir.as_str().replace('\'', "''");
         conn.execute_batch(&format!("SET temp_directory = '{temp_dir_sql}';"))
             .context("failed to set the DuckDB temp directory")?;
         tracing::info!(%temp_dir, "DuckDB temp directory configured");
-        let memory_limit = crate::config::duckdb_memory_limit()?;
         let memory_limit = memory_limit.replace('\'', "''");
-        let threads = crate::config::duckdb_threads()?;
         conn.execute_batch(&format!(
             "SET memory_limit = '{memory_limit}'; SET threads = {threads};"
         ))
         .context("failed to set DuckDB memory/threads")?;
+        conn.execute_batch(&format!(
+            "LOAD icu; SET GLOBAL TimeZone = '{}';",
+            sigiro_segments::TIME_ZONE
+        ))
+        .context("failed to set the DuckDB time zone")?;
 
-        crate::storage::attach_project(conn, self.storage_mode.data(), project_dir, project_id)?;
+        crate::storage::attach_project(
+            conn,
+            self.storage_mode.data(),
+            project_dir,
+            project_id,
+            instance,
+        )?;
 
-        let retention_days = crate::config::RETENTION_DAYS
-            .value()
-            .context("invalid SIGIRO_RETENTION_DAYS")?;
-
-        let format = crate::storage::check_storage_format(conn, project_dir)?;
-        set_ducklake_inlining(conn, INLINING_ROW_LIMIT)?;
-        crate::schema::create_tables(conn, Self::prefix())?;
-        if format == crate::storage::StorageFormat::Fresh {
-            crate::storage::stamp_storage_format(conn)?;
-        }
-        set_ducklake_catalog_policy(conn, retention_days)?;
-        #[cfg(test)]
-        if let Some(sql) = &self.test_settings {
-            conn.execute_batch(sql)
-                .context("failed to apply test settings")?;
+        if instance == Instance::Ingest {
+            let retention_days = crate::config::RETENTION_DAYS
+                .value()
+                .context("invalid SIGIRO_RETENTION_DAYS")?;
+            let format = crate::storage::check_storage_format(conn, project_dir)?;
+            set_ducklake_inlining(conn, INLINING_ROW_LIMIT)?;
+            crate::schema::create_tables(conn, Self::prefix())?;
+            if format == crate::storage::StorageFormat::Fresh {
+                crate::storage::stamp_storage_format(conn)?;
+            }
+            set_ducklake_catalog_policy(conn, retention_days)?;
+            #[cfg(test)]
+            if let Some(sql) = &self.test_settings {
+                conn.execute_batch(sql)
+                    .context("failed to apply test settings")?;
+            }
         }
 
         let lock_local = !self.storage_mode.uses_s3();
         if lock_local {
-            if crate::config::query_surface()? == crate::config::QuerySurface::Quack {
+            if instance == Instance::Queries
+                && crate::config::query_surface()? == crate::config::QuerySurface::Quack
+            {
                 conn.execute_batch("LOAD httpfs;").context(
                     "failed to preload httpfs (required internally by quack) before \
                      locking down filesystem access",
@@ -631,21 +663,21 @@ impl ProjectPool {
         project_id: &str,
         project_dir: &camino::Utf8Path,
     ) -> Result<OpenedProject> {
-        let base = open_duckdb()?;
+        use crate::storage::Instance;
+
         tracing::info!("DuckDB: loading extensions during project initialization");
-        self.attach_ducklake(&base, project_id, project_dir)?;
-        crate::otel_semconv::install(&base)?;
-
-        base.execute_batch(crate::query_policy::SEARCH_PATH_SQL)
-            .context("failed to set DuckDB default schema")?;
-
-        crate::query_policy::install(&base)?;
-        let writer = base
-            .try_clone()
-            .context("failed to clone DuckDB writer connection")?;
+        let writer = open_duckdb()?;
+        self.attach_ducklake(&writer, project_id, project_dir, Instance::Ingest)?;
         writer
             .execute_batch(crate::query_policy::SEARCH_PATH_SQL)
             .context("failed to set writer default schema")?;
+
+        let base = open_duckdb()?;
+        self.attach_ducklake(&base, project_id, project_dir, Instance::Queries)?;
+        crate::otel_semconv::install(&base)?;
+        base.execute_batch(crate::query_policy::SEARCH_PATH_SQL)
+            .context("failed to set DuckDB default schema")?;
+        crate::query_policy::install(&base)?;
 
         let reader_count = crate::config::duckdb_threads()?.max(
             NonZeroUsize::new(crate::workload::QUERIES_PER_TENANT)
@@ -744,6 +776,10 @@ pub(crate) fn is_invalidated(error: &anyhow::Error) -> bool {
 /// file per table. Larger commits still go straight to Parquet, as files of a
 /// useful size.
 pub(crate) const INLINING_ROW_LIMIT: usize = 1_000;
+
+/// Threads for a project's ingest instance: appends need few, and the
+/// hourly checkpoint uses at most 2 (`crate::inserter::CHECKPOINT_THREADS`).
+const INGEST_THREADS: NonZeroUsize = NonZeroUsize::new(2).expect("non-zero");
 
 /// Set DuckLake's data inlining limit for the whole catalog. Must run before
 /// any table is created.

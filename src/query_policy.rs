@@ -130,7 +130,7 @@ mod tests {
     use crate::storage::StorageMode;
 
     /// A local project opened as `sigiro serve` opens it, holding two logs and
-    /// a table and a sequence outside the policy, in the instance's own
+    /// a table and a sequence outside the policy, in the query instance's own
     /// in-memory catalog.
     fn project() -> (tempfile::TempDir, ProjectPool, ReaderPool) {
         let dir = tempfile::tempdir().unwrap();
@@ -142,13 +142,18 @@ mod tests {
                 "INSERT INTO lake.sigiro_logs (timestamp, observed_timestamp, service_name, \
                      severity_number, severity_text, body, log_attributes) VALUES \
                  (TIMESTAMP '2026-11-26 00:00:00', TIMESTAMP '2026-11-26 00:00:00', 'api', 9, 'INFO', 'ok', '{\"k\": \"a\"}'), \
-                 (TIMESTAMP '2026-11-26 00:00:01', TIMESTAMP '2026-11-26 00:00:01', 'api', 17, 'ERROR', 'not json', '{\"k\": \"b\"}'); \
-                 CREATE TABLE memory.main.secrets AS SELECT 'hunter2' AS token; \
-                 CREATE SEQUENCE memory.main.s;",
+                 (TIMESTAMP '2026-11-26 00:00:01', TIMESTAMP '2026-11-26 00:00:01', 'api', 17, 'ERROR', 'not json', '{\"k\": \"b\"}');",
             )
             .unwrap();
         pool.return_writer("p", writer);
         let readers = pool.create_project("p").unwrap();
+        pool.clone_connection("p")
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE memory.main.secrets AS SELECT 'hunter2' AS token; \
+                 CREATE SEQUENCE memory.main.s;",
+            )
+            .unwrap();
         (dir, pool, readers)
     }
 
@@ -297,12 +302,12 @@ mod tests {
                 .check("PRAGMA version_x(nextval('memory.main.s'))")
                 .is_err()
         );
-        let writer = pool.take_writer("p").unwrap();
-        let next: i64 = writer
+        let next: i64 = pool
+            .clone_connection("p")
+            .unwrap()
             .query_row("SELECT nextval('memory.main.s')", [], |r| r.get(0))
             .unwrap();
         assert_eq!(next, 1, "the refused PRAGMA advanced the sequence");
-        pool.return_writer("p", writer);
     }
 
     #[test]

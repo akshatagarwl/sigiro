@@ -82,9 +82,10 @@ sigiro 在内部使用官方的 Agent Auth 实现，不提供第二个用于注�
 | `SIGIRO_CHECKPOINT_INTERVAL_SECS`   | `3600`                     | 接收中的项目两次检查点之间的秒数                                        |
 | `SIGIRO_INGEST_QUEUE_BYTES`         | `134217728`（128 MiB）     | 所有项目中等待提交的解码后字节数。超过后请求收到 503                    |
 | `SIGIRO_INGEST_PROJECT_QUEUE_BYTES` | `33554432`（32 MiB）       | 其中单个项目可占用的份额                                                |
-| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | 每个已打开项目的 DuckDB 内存                                            |
+| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | 每个已打开项目用于查询的 DuckDB 内存                                    |
+| `SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT` | `256MB`                    | 每个已打开项目用于摄取的 DuckDB 内存，与查询分开                        |
 | `SIGIRO_DUCKDB_TOTAL_MEMORY_LIMIT`  | 机器内存的一半             | 所有已打开项目的 DuckDB 内存；决定可同时打开多少个项目                  |
-| `SIGIRO_DUCKDB_THREADS`             | CPU 数                     | 每个项目的 DuckDB 线程数。检查点最多使用 2 个                           |
+| `SIGIRO_DUCKDB_THREADS`             | CPU 数                     | 每个项目用于查询的 DuckDB 线程数。摄取最多使用 2 个                     |
 | `SIGIRO_MAX_INGEST_BODY_BYTES`      | `8388608`（8 MiB）         | 解压后请求体的最大大小                                                  |
 | `SIGIRO_SHUTDOWN_TIMEOUT_SECS`      | `5`                        | 关闭时所有写入器停止的统一期限                                          |
 

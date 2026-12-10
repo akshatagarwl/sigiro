@@ -94,9 +94,10 @@ Parquet に書き出し、小さなファイルをまとめます。失敗した
 | `SIGIRO_CHECKPOINT_INTERVAL_SECS`   | `3600`                     | 取り込み中のプロジェクトのチェックポイント間隔 (秒)                     |
 | `SIGIRO_INGEST_QUEUE_BYTES`         | `134217728` (128 MiB)      | 全プロジェクトでコミット待ちにできるデコード済みバイト数。超えると 503  |
 | `SIGIRO_INGEST_PROJECT_QUEUE_BYTES` | `33554432` (32 MiB)        | そのうち 1 プロジェクトが使える量                                       |
-| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | 開いているプロジェクト 1 つあたりの DuckDB メモリ                       |
+| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | 開いているプロジェクト 1 つのクエリ用 DuckDB メモリ                     |
+| `SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT` | `256MB`                    | 開いているプロジェクト 1 つの取り込み用 DuckDB メモリ。クエリとは別     |
 | `SIGIRO_DUCKDB_TOTAL_MEMORY_LIMIT`  | マシンのメモリの半分       | 開いている全プロジェクトの DuckDB メモリ。同時に開ける数を決める        |
-| `SIGIRO_DUCKDB_THREADS`             | CPU 数                     | プロジェクトごとの DuckDB スレッド数。チェックポイントは最大 2          |
+| `SIGIRO_DUCKDB_THREADS`             | CPU 数                     | プロジェクトごとのクエリ用 DuckDB スレッド数。取り込みは最大 2          |
 | `SIGIRO_MAX_INGEST_BODY_BYTES`      | `8388608` (8 MiB)          | 展開後のリクエスト本文の上限                                            |
 | `SIGIRO_SHUTDOWN_TIMEOUT_SECS`      | `5`                        | シャットダウン時に全ライターが停止するまでの単一の期限                  |
 

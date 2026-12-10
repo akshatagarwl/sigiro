@@ -90,9 +90,10 @@ OTLP gRPC 서버, OTLP HTTP 서버, 쿼리 API를 시작합니다.
 | `SIGIRO_CHECKPOINT_INTERVAL_SECS`   | `3600`                     | 수집 중인 프로젝트의 체크포인트 간격(초)                                |
 | `SIGIRO_INGEST_QUEUE_BYTES`         | `134217728`(128 MiB)       | 모든 프로젝트에서 커밋을 기다릴 수 있는 디코딩된 바이트. 넘으면 503     |
 | `SIGIRO_INGEST_PROJECT_QUEUE_BYTES` | `33554432`(32 MiB)         | 그중 한 프로젝트가 쓸 수 있는 양                                        |
-| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | 열려 있는 프로젝트 하나당 DuckDB 메모리                                 |
+| `SIGIRO_DUCKDB_MEMORY_LIMIT`        | `400MB`                    | 열려 있는 프로젝트 하나의 쿼리용 DuckDB 메모리                          |
+| `SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT` | `256MB`                    | 열려 있는 프로젝트 하나의 수집용 DuckDB 메모리. 쿼리와 분리됨           |
 | `SIGIRO_DUCKDB_TOTAL_MEMORY_LIMIT`  | 머신 메모리의 절반         | 열려 있는 모든 프로젝트의 DuckDB 메모리. 동시에 열 수 있는 수를 정함    |
-| `SIGIRO_DUCKDB_THREADS`             | CPU 수                     | 프로젝트당 DuckDB 스레드 수. 체크포인트는 최대 2개 사용                 |
+| `SIGIRO_DUCKDB_THREADS`             | CPU 수                     | 프로젝트 하나의 쿼리용 DuckDB 스레드 수. 수집은 최대 2개 사용           |
 | `SIGIRO_MAX_INGEST_BODY_BYTES`      | `8388608`(8 MiB)           | 압축 해제 후 요청 본문의 최대 크기                                      |
 | `SIGIRO_SHUTDOWN_TIMEOUT_SECS`      | `5`                        | 종료할 때 모든 라이터가 멈춰야 하는 하나의 기한                         |
 

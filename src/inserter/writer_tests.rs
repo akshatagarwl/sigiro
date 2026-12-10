@@ -143,7 +143,8 @@ async fn an_idle_writer_returns_its_connection_and_restarts_on_the_next_request(
 /// An out-of-memory rollback makes DuckDB invalidate the database, after
 /// which every statement on it fails. The writer must drop the instance so
 /// the next request reopens the project, instead of failing until a restart.
-/// `debug_checkpoint_abort` invalidates the catalog the same way.
+/// The test swaps the writer's `lake` for a DuckDB file and invalidates it
+/// with `debug_checkpoint_abort`, which fails the same way.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invalidated_database_reopens_on_the_next_request() {
     let dir = tempfile::tempdir().unwrap();
@@ -158,7 +159,14 @@ async fn an_invalidated_database_reopens_on_the_next_request() {
     assert!(!router.writers.contains_key("p"), "idle writer exited");
 
     let conn = pool.take_writer("p").unwrap();
-    let invalidate = conn.execute_batch("CHECKPOINT __ducklake_metadata_lake;");
+    let doomed = dir.path().join("invalidated.duckdb");
+    conn.execute_batch(&format!(
+        "USE memory; DETACH lake; ATTACH '{}' AS lake; USE lake;",
+        doomed.display()
+    ))
+    .unwrap();
+    crate::schema::create_tables(&conn, "lake.").unwrap();
+    let invalidate = conn.execute_batch("CHECKPOINT lake;");
     assert!(
         invalidate
             .as_ref()

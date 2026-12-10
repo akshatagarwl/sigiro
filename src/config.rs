@@ -65,21 +65,30 @@ static DUCKDB_THREADS: Envar<usize> = Envar::on_startup("SIGIRO_DUCKDB_THREADS",
     )
 });
 
-/// DuckDB memory cap per shared project database. Default: 400 MB — safely
-/// under a small hosted container's limit, so DuckDB errors/spills instead of
-/// the OS OOM-killing the whole process. Still env-overridable for larger boxes.
+/// DuckDB memory cap for each project's query instance (`/v1/query`, MCP,
+/// quack, the dashboard). Default: 400 MB — safely under a small hosted
+/// container's limit, so DuckDB errors/spills instead of the OS OOM-killing
+/// the whole process. Still env-overridable for larger boxes.
 pub(crate) static DUCKDB_MEMORY_LIMIT: Envar<String> =
     Envar::on_startup("SIGIRO_DUCKDB_MEMORY_LIMIT", || {
         EnvarDef::Default("400MB".to_string())
     });
 
+/// DuckDB memory cap for each project's ingest instance, which appends
+/// telemetry and runs the hourly checkpoint. Separate from the query
+/// instance's, so a query that runs out of memory cannot fail ingest.
+pub(crate) static DUCKDB_INGEST_MEMORY_LIMIT: Envar<String> =
+    Envar::on_startup("SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT", || {
+        EnvarDef::Default("256MB".to_string())
+    });
+
 /// Memory all open project databases may use together. Default: half of the
 /// machine's memory, or of the cgroup's `memory.max` when that is lower.
 ///
-/// Each open project is its own DuckDB database capped at
-/// `SIGIRO_DUCKDB_MEMORY_LIMIT`, so the per-database cap alone does not bound
-/// the process (#189). The pool therefore keeps at most
-/// `total / per-project` projects open, evicting the least recently used idle
+/// Each open project is two DuckDB databases, capped at
+/// `SIGIRO_DUCKDB_MEMORY_LIMIT` and `SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT`, so the
+/// per-database caps alone do not bound the process (#189). The pool therefore
+/// keeps at most `total / per-project` projects open, evicting the least recently used idle
 /// one to open another, and refuses to open a project when all are busy.
 /// Memory outside DuckDB (decoded ingest, bounded by
 /// `SIGIRO_INGEST_QUEUE_BYTES`, and query results, bounded by
@@ -93,7 +102,9 @@ static DUCKDB_TOTAL_MEMORY_LIMIT: Envar<String> =
 /// one and at most `ceiling`.
 pub fn max_open_projects(ceiling: usize) -> Result<usize> {
     let per_project = parse_memory_bytes(&duckdb_memory_limit()?)
-        .context("invalid SIGIRO_DUCKDB_MEMORY_LIMIT")?;
+        .context("invalid SIGIRO_DUCKDB_MEMORY_LIMIT")?
+        + parse_memory_bytes(&duckdb_ingest_memory_limit()?)
+            .context("invalid SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT")?;
     let configured = DUCKDB_TOTAL_MEMORY_LIMIT.value()?;
     let total = if configured.trim().is_empty() {
         default_total_memory().unwrap_or(per_project)
@@ -266,6 +277,15 @@ pub(crate) fn duckdb_memory_limit() -> Result<String> {
     anyhow::ensure!(
         !memory_limit.trim().is_empty(),
         "SIGIRO_DUCKDB_MEMORY_LIMIT must not be empty"
+    );
+    Ok(memory_limit)
+}
+
+pub(crate) fn duckdb_ingest_memory_limit() -> Result<String> {
+    let memory_limit = DUCKDB_INGEST_MEMORY_LIMIT.value()?;
+    anyhow::ensure!(
+        !memory_limit.trim().is_empty(),
+        "SIGIRO_DUCKDB_INGEST_MEMORY_LIMIT must not be empty"
     );
     Ok(memory_limit)
 }

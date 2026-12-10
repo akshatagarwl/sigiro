@@ -20,31 +20,63 @@ const EXPECTED_DUCKLAKE_VERSION: &str = "08089b16dc";
 /// when a project opens. The Workers check the same version.
 pub(crate) use sigiro_segments::query_policy::GATEKEEPER_VERSION as EXPECTED_GATEKEEPER_VERSION;
 
+/// The project's DuckLake catalog: a SQLite file, so the ingest and query
+/// DuckDB instances can both attach it (a DuckDB file catalog allows one).
+const CATALOG_FILE: &str = "catalog.sqlite";
+
+/// The DuckDB-file catalog of storage format 3 and older.
+const LEGACY_CATALOG_FILE: &str = "catalog.ducklake";
+
+/// Which of a project's two DuckDB instances is attaching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Instance {
+    /// Appends telemetry, runs maintenance, owns the catalog's settings.
+    Ingest,
+    /// Runs `/v1/query` and the query surfaces; attaches `READ_ONLY`.
+    Queries,
+}
+
 /// Attach a project's DuckLake catalog as `lake`. Tables are `lake.sigiro_*`.
 ///
-/// Every project, self-hosted or hosted, has its own DuckDB file catalog at
-/// `project_dir/catalog.ducklake` (a DuckDB file, NOT SQLite: the appender API
-/// is verified against DuckDB file catalogs, see
-/// tests/ducklake_appender_test.rs). Parquet goes to
-/// `project_dir/catalog.ducklake.files/`, or to `s3://<bucket>/<project>/`
-/// when an S3 bucket is configured. One process owns a catalog file at a time.
+/// Every project, self-hosted or hosted, has its own SQLite catalog at
+/// `project_dir/catalog.sqlite`. Parquet goes to
+/// `project_dir/catalog.sqlite.files/`, or to `s3://<bucket>/<project>/`
+/// when an S3 bucket is configured. Each project has two DuckDB instances, one
+/// for ingest and one for queries, each with its own memory limit, so a query
+/// that runs out of memory cannot fail or invalidate ingest. Both attach the
+/// catalog; the catalog runs in WAL mode so a commit does not wait for readers.
 #[instrument(skip(conn, data), fields(dir = %project_dir))]
 pub(crate) fn attach_project(
     conn: &Connection,
     data: &DataLocation,
     project_dir: &Utf8Path,
     project_id: &str,
+    instance: Instance,
 ) -> Result<()> {
     std::fs::create_dir_all(project_dir)
         .with_context(|| format!("failed to create project directory: {project_dir}"))?;
+    if project_dir.join(LEGACY_CATALOG_FILE).exists() {
+        return Err(StorageFormatError {
+            dir: project_dir.to_string(),
+            found: "format 3 or older (a DuckDB-file catalog)".to_string(),
+        }
+        .into());
+    }
 
     match data {
-        DataLocation::LocalFilesystem => load_extensions(conn, &["ducklake", "gatekeeper"])?,
-        DataLocation::S3(_) => load_extensions(conn, &["ducklake", "gatekeeper", "httpfs"])?,
+        DataLocation::LocalFilesystem => {
+            load_extensions(conn, &["ducklake", "sqlite_scanner", "gatekeeper"])?
+        }
+        DataLocation::S3(_) => load_extensions(
+            conn,
+            &["ducklake", "sqlite_scanner", "gatekeeper", "httpfs"],
+        )?,
     }
     verify_duckdb_stack(conn)?;
+    conn.execute_batch("SET sqlite_keep_database_open = true;")
+        .context("failed to keep the SQLite catalog open")?;
 
-    let attach = project_attach_sql(data, project_dir, project_id)?;
+    let attach = project_attach_sql(data, project_dir, project_id, instance)?;
     if let Some(secret_sql) = &attach.secret_sql {
         conn.execute_batch(secret_sql).map_err(|_| {
             anyhow::anyhow!(
@@ -70,7 +102,8 @@ pub(crate) fn attach_project(
     tracing::info!(
         project_id,
         data_path = %attach.data_path,
-        "DuckLake attached — catalog: DuckDB file"
+        ?instance,
+        "DuckLake attached — catalog: SQLite"
     );
     Ok(())
 }
@@ -235,21 +268,32 @@ pub fn tenant_data_dir(data_dir: &Utf8Path, tenant_id: &str) -> Result<camino::U
     Ok(data_dir.join("tenants").join(tenant_id.as_ref()))
 }
 
-pub fn project_attach_sql(
+pub(crate) fn project_attach_sql(
     data: &DataLocation,
     project_dir: &Utf8Path,
     project_id: &str,
+    instance: Instance,
 ) -> Result<ProjectAttachSql> {
     let project_id = sanitize_tenant_id(project_id)?;
-    let catalog = escape_sql_string(project_dir.join("catalog.ducklake").as_str());
+    let catalog = escape_sql_string(project_dir.join(CATALOG_FILE).as_str());
+    let access = match instance {
+        Instance::Ingest => "AUTOMATIC_MIGRATION true",
+        Instance::Queries => "READ_ONLY",
+    };
+    let attach = |data_path: &str| {
+        format!(
+            "ATTACH 'ducklake:sqlite:{catalog}' AS lake (DATA_PATH '{}', {access}, \
+             META_JOURNAL_MODE 'WAL', META_BUSY_TIMEOUT {CATALOG_BUSY_TIMEOUT_MS})",
+            escape_sql_string(data_path)
+        )
+    };
     let (data_path, secret_sql) = match data {
         DataLocation::LocalFilesystem => {
+            let data_path = format!("{project_dir}/{CATALOG_FILE}.files/");
             return Ok(ProjectAttachSql {
-                data_path: format!("{project_dir}/catalog.ducklake.files/"),
+                attach_sql: attach(&data_path),
+                data_path,
                 secret_sql: None,
-                attach_sql: format!(
-                    "ATTACH 'ducklake:{catalog}' AS lake (AUTOMATIC_MIGRATION true)"
-                ),
             });
         }
         DataLocation::S3(s3) => {
@@ -269,16 +313,18 @@ pub fn project_attach_sql(
             (data_path, secret_sql)
         }
     };
-    let attach_sql = format!(
-        "ATTACH 'ducklake:{catalog}' AS lake (DATA_PATH '{}', AUTOMATIC_MIGRATION true)",
-        escape_sql_string(&data_path)
-    );
     Ok(ProjectAttachSql {
+        attach_sql: attach(&data_path),
         data_path,
         secret_sql: Some(secret_sql),
-        attach_sql,
     })
 }
+
+/// How long a catalog statement waits for the other instance's lock. WAL lets
+/// readers and one writer run together; only two writers (a commit and a
+/// maintenance step) wait, and DuckLake retries a commit that still finds the
+/// catalog locked.
+const CATALOG_BUSY_TIMEOUT_MS: u32 = 10_000;
 
 /// Read the `SIGIRO_S3_*` env vars. No bucket means local Parquet; a partial
 /// S3 config is an error rather than silently ignored.
@@ -348,7 +394,7 @@ pub(crate) const TABLE_PREFIX: &str = "lake.";
 /// in a way an existing catalog cannot satisfy. A catalog with another
 /// version, or with telemetry but no version, is refused before sigiro
 /// accepts traffic.
-pub const STORAGE_FORMAT_VERSION: i32 = 3;
+pub const STORAGE_FORMAT_VERSION: i32 = 4;
 
 /// One-row table holding the catalog's storage-format version. Its name does
 /// not start with `sigiro_`, so the query surface cannot read it.
@@ -531,6 +577,22 @@ mod storage_format_tests {
             .query_row("SELECT version FROM lake.storage_format", [], |r| r.get(0))
             .unwrap();
         assert_eq!(version, STORAGE_FORMAT_VERSION);
+    }
+
+    /// A directory with a format-3 DuckDB-file catalog is refused rather than
+    /// given a new, empty SQLite catalog next to the old data.
+    #[test]
+    fn a_duckdb_file_catalog_is_refused_with_reset_instructions() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("p")).unwrap();
+        std::fs::write(dir.path().join("p").join(LEGACY_CATALOG_FILE), b"").unwrap();
+        let error = open_error(&dir).expect("a DuckDB-file catalog is refused");
+        assert!(error.contains("format 3 or older"), "{error}");
+        assert!(error.contains("move"), "{error}");
+        assert!(
+            !dir.path().join("p").join(CATALOG_FILE).exists(),
+            "no SQLite catalog is created next to it"
+        );
     }
 
     #[test]
