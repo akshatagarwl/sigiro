@@ -12,6 +12,16 @@
 #                           and send the rest. Acknowledged data must survive.
 #   REPLAY_RESEND=1         after each restart, send the last acknowledged request
 #                           again, as a client that never saw the reply would.
+#   REPLAY_FAILPOINTS=...   FAILPOINTS for a binary built with `--features
+#                           failpoints` (src/failpoint.rs), to fail inside a
+#                           commit, for example
+#                           'ingest.after_commit=3*off->return(kill)'. A request
+#                           that fails is sent again, after a restart if the
+#                           server died, as an OTLP client retries.
+#   REPLAY_RETRY_REENCODE=1 send those retries as the same JSON with different
+#                           whitespace. sigiro recognises a retry by its bytes,
+#                           so this is expected to store rows twice; it shows
+#                           the diff catches a lost or duplicated request.
 # Exit 0 when every table is identical, 1 when any differs. Dumps stay in out-dir.
 set -euo pipefail
 cassette=${1:?usage: replay-diff.sh <cassette.jsonl> <sigiro-a> <sigiro-b> [out-dir] [base-port]}
@@ -39,6 +49,7 @@ trap '[ -z "$pid" ] || kill -9 "$pid" 2>/dev/null || true' EXIT
 # Start the binary on the side's data dir and wait until it is healthy.
 start() {
   local label=$1 bin=$2 dir="$out/$1"
+  FAILPOINTS=$([ "$label" = b ] && echo "${REPLAY_FAILPOINTS:-}") \
   SIGIRO_DATA_DIR="$dir/data" SIGIRO_HTTP_PORT=$base SIGIRO_GRPC_PORT=$((base + 1)) \
     SIGIRO_OTLP_HTTP_PORT=$((base + 2)) SIGIRO_AGENT_LOGS=off NO_COLOR=1 \
     "$bin" serve >> "$dir/serve.log" 2>&1 &
@@ -51,11 +62,24 @@ start() {
   echo "FAIL: $label did not become healthy"; exit 2
 }
 
+restarts=0
+retries=0
 send() {
-  local label=$1 line=$2 dir="$out/$1" code
-  code=$(jq -c .body <<< "$line" | curl -s -o "$dir/last-response" -w '%{http_code}' \
-    "localhost:$((base + 2))$(jq -r .path <<< "$line")" -H 'content-type: application/json' --data-binary @-)
-  [ "$code" = 200 ] || { echo "FAIL: $label ingest returned $code: $(cat "$dir/last-response")"; exit 2; }
+  local label=$1 bin=$2 line=$3 dir="$out/$1" code compact=-c
+  for _ in $(seq 20); do
+    code=$(jq $compact .body <<< "$line" | curl -s -o "$dir/last-response" -w '%{http_code}' \
+      "localhost:$((base + 2))$(jq -r .path <<< "$line")" -H 'content-type: application/json' --data-binary @- || true)
+    [ "$code" = 200 ] && return
+    [ -n "${REPLAY_FAILPOINTS:-}" ] && [ "$label" = b ] || break
+    retries=$((retries + 1))
+    [ -z "${REPLAY_RETRY_REENCODE:-}" ] || compact=--tab
+    if ! kill -0 $pid 2>/dev/null; then
+      wait $pid 2>/dev/null || true
+      restarts=$((restarts + 1))
+      start "$label" "$bin"
+    fi
+  done
+  echo "FAIL: $label ingest returned $code: $(cat "$dir/last-response" 2>/dev/null)"; exit 2
 }
 
 # Start one binary, send the cassette in order (with the side's faults), wait
@@ -67,11 +91,11 @@ run() {
   start "$label" "$bin"
   while IFS= read -r line; do
     n=$((n + 1))
-    send "$label" "$line"
+    send "$label" "$bin" "$line"
     case "$kills" in *" $n "*)
       kill -9 $pid && { wait $pid 2>/dev/null || true; }
       start "$label" "$bin"
-      [ -z "${REPLAY_RESEND:-}" ] || send "$label" "$line"
+      [ -z "${REPLAY_RESEND:-}" ] || send "$label" "$bin" "$line"
       echo "$label: killed after request $n and restarted${REPLAY_RESEND:+, request resent}" ;;
     esac
   done < "$cassette"
@@ -89,7 +113,7 @@ run() {
   wait $pid 2>/dev/null || true
   pid=
   ! grep -qi panic "$dir/serve.log" || { echo "FAIL: $label logged a panic"; exit 2; }
-  echo "$label: $("$bin" --version) stored $now rows"
+  echo "$label: $("$bin" --version) stored $now rows, $retries requests resent, $restarts restarts after a crash"
 }
 
 run a "$bin_a" ""
