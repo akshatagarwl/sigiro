@@ -25,7 +25,7 @@ out=${3:-$(mktemp -d /tmp/sigiro-pressure.XXXXXX)}
 base=${PRESSURE_PORT_BASE:-39920}
 http=$base otlp=$((base + 1)) grpc=$((base + 2))
 api=http://127.0.0.1:$http
-rm -rf "$out/ingest" "$out/queries" "$out/rss.kb"
+rm -rf "$out/ingest" "$out/queries" "$out/rss.kb" "$out/stop"
 mkdir -p "$out/home" "$out/data" "$out/ingest" "$out/queries"
 
 # shellcheck disable=SC2086
@@ -68,7 +68,7 @@ echo "seeded: $(cat "$out/seed.count")"
 # One Pi-like turn per request: a 3-span trace. Each line: phase code seconds.
 worker() {
   local w=$1 i=0 now tid line
-  while :; do
+  while [ ! -e "$out/stop" ]; do
     i=$((i + 1))
     now=$(date +%s%N)
     tid=$(printf '%08x%08x%016x' "$w" "$i" "$now")
@@ -109,7 +109,8 @@ query_loop() {
 }
 
 echo baseline > "$out/phase"
-for w in $(seq 1 "${PRESSURE_WORKERS:-4}"); do worker "$w" & done
+wpids=()
+for w in $(seq 1 "${PRESSURE_WORKERS:-4}"); do worker "$w" & wpids+=($!); done
 sleep "$phase"
 echo pressure > "$out/phase"
 qpids=()
@@ -118,6 +119,10 @@ sleep "$phase"
 kill "${qpids[@]}" 2> /dev/null || true
 echo recovery > "$out/phase"
 sleep "$phase"
+# Let each worker finish its request, so stored and accepted cover the same ones.
+touch "$out/stop"
+wait "${wpids[@]}" 2> /dev/null || true
+sleep 3
 
 echo "ingest by phase (requests, non-2xx, p50 s, p99 s, max s):"
 cat "$out"/ingest/* | sort -k1,1 -k3,3n | awk '
@@ -129,9 +134,9 @@ echo "heavy queries (shape code count, max s):"
 cat "$out"/queries/[0-9]* 2> /dev/null | awk '{k = $1 " " $2; c[k]++; if ($3 > m[k]) m[k] = $3}
   END { for (k in c) printf "  %s %d %.1f\n", k, c[k], m[k] }' | sort
 echo "query errors seen:"
-cat "$out"/queries/last.* 2> /dev/null | jq -r '.error // .message // empty' 2> /dev/null | cut -c1-160 | sort | uniq -c
+cat "$out"/queries/last.* 2> /dev/null | jq -r 'objects | .error // .message // empty' 2> /dev/null | cut -c1-160 | sort | uniq -c
 echo "peak rss MB: $(sort -n "$out/rss.kb" | tail -1 | awk '{printf "%d", $1 / 1024}')"
 query "SELECT count(*) AS spans FROM sigiro_spans WHERE service_name = 'pi-pressure'" "$out/final.count" > /dev/null
 echo "pi-pressure spans stored: $(cat "$out/final.count") (accepted x3: $(($(cat "$out"/ingest/* | awk '$2 ~ /^2/' | wc -l) * 3)))"
-echo "server errors:"; sed 's/\x1b\[[0-9;]*m//g' "$out/server.log" | rg -i "error|out of memory|failed" | sed -E 's/^[^ ]+ +//' | cut -c1-200 | sort | uniq -c | sort -rn | head -10
+echo "server errors:"; sed 's/\x1b\[[0-9;]*m//g' "$out/server.log" | { rg -i "error|out of memory|failed" || true; } | sed -E 's/^[^ ]+ +//' | cut -c1-200 | sort | uniq -c | sort -rn | head -10
 echo "evidence: $out"
