@@ -49,6 +49,7 @@ use tracing_attributes::instrument;
         alerts_handler,
         alerts_replay_handler,
         trace_detail_handler,
+        crate::trace_stream::trace_stream_handler,
         list_ingest_keys,
         create_ingest_key,
         revoke_ingest_key,
@@ -519,6 +520,7 @@ pub fn build_http_router(app_state: Arc<AppState>) -> Router {
         .typed_get(alerts_handler)
         .typed_post(alerts_replay_handler)
         .typed_get(trace_detail_handler)
+        .typed_get(crate::trace_stream::trace_stream_handler)
         .layer(axum_mw::map_response(retry_after_on_busy));
 
     let v1 = if rate_limit_v1 {

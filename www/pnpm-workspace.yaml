@@ -3,3 +3,6 @@ patchedDependencies:
 onlyBuiltDependencies:
   - sharp
   - unrs-resolver
+allowBuilds:
+  esbuild: true
+  workerd: true

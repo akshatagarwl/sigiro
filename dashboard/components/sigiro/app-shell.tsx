@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Menu, MenuTrigger, MenuContent, MenuItem } from "@ui-sdk/react/menu";
 import { OverlayHost } from "@ui-sdk/react/overlays";
 import Link from "next/link";
+import { Activity, Network, ScrollText, Flame, Database } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import * as React from "react";
@@ -20,11 +21,11 @@ import { ControlsProvider, useControls } from "@/lib/sigiro/controls";
 import { auth } from "@/lib/sigiro/query";
 
 const pages = [
-  ["/", "Overview"],
-  ["/traces/", "Traces"],
-  ["/logs/", "Logs"],
-  ["/profiles/", "Profiles"],
-  ["/sql/", "SQL"],
+  ["/", "Overview", Activity],
+  ["/traces/", "Traces", Network],
+  ["/logs/", "Logs", ScrollText],
+  ["/profiles/", "Profiles", Flame],
+  ["/sql/", "SQL", Database],
 ] as const;
 
 function Navigation() {
@@ -33,15 +34,15 @@ function Navigation() {
   const local = useLocalMode();
   const [authError, setAuthError] = React.useState<string>();
   return (
-    <div className="flex flex-wrap items-center gap-x-8 gap-y-2 border-b px-4 py-3 lg:px-6">
+    <aside className="sigiro-navigation" aria-label="Workspace">
       <Link href="/" className="font-semibold tracking-tight no-underline">
         sigiro
       </Link>
       <nav
         aria-label="Main navigation"
-        className="order-last flex w-full min-w-0 gap-1 overflow-x-auto text-sm sm:order-none sm:w-auto"
+        className="sigiro-pages"
       >
-        {pages.map(([href, label]) => (
+        {pages.map(([href, label, Icon]) => (
           <Link
             key={href}
             href={href}
@@ -50,8 +51,9 @@ function Navigation() {
                 ? "page"
                 : undefined
             }
-            className="text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground rounded-md px-3 py-1.5 no-underline"
+            className="sigiro-page-link"
           >
+            <Icon size={16} aria-hidden="true" />
             {label}
           </Link>
         ))}
@@ -59,7 +61,7 @@ function Navigation() {
       <Menu>
         <MenuTrigger
           aria-label={`${workspace ? `${workspace} ` : ""}Workspace menu`}
-          className="ml-auto"
+          className="sigiro-workspace-menu"
         >
           {workspace ?? "Workspace"}
         </MenuTrigger>
@@ -101,7 +103,7 @@ function Navigation() {
           {authError}
         </p>
       )}
-    </div>
+    </aside>
   );
 }
 
@@ -126,7 +128,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <React.Suspense>
           <AuthGate>
             <ControlsProvider>
-              <div className="flex h-svh min-w-0 flex-col">
+              <div className="sigiro-app-shell flex h-svh min-w-0">
+                <Navigation />
+                <div className="sigiro-app-frame flex min-w-0 flex-1 flex-col">
                 <header className="shrink-0">
                   <a
                     href="#main-content"
@@ -134,7 +138,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   >
                     Skip to content
                   </a>
-                  <Navigation />
                   <SiteHeader />
                 </header>
                 <AlertDeliveryNotice />
@@ -145,6 +148,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   <WindowGuard>{children}</WindowGuard>
                 </main>
+                </div>
               </div>
               <OverlayHost />
               <AgentBridge />

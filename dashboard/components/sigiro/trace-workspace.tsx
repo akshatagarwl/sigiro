@@ -1,33 +1,40 @@
 "use client";
 
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, ChevronRight, Minus, Plus, Search } from "lucide-react";
-import { useQueryState, parseAsString } from "nuqs";
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+} from "@ui-sdk/react/popover";
+import { CircleAlert, Sparkles, X } from "lucide-react";
+import { parseAsString, useQueryState } from "nuqs";
 import { useMemo, useRef, useState } from "react";
 
-import { MAX_ZOOM, useWheelZoom } from "@/components/laminar/use-wheel-zoom";
-import { Badge } from "@/components/ui/badge";
+import { TraceWaterfall } from "@/components/sigiro/trace-waterfall";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { type Row } from "@/lib/sigiro/query";
+import type { Row } from "@/lib/sigiro/query";
+import {
+  costLabel,
+  spanMetadata,
+  tokenLabel,
+  traceStatus,
+  traceSummary,
+} from "@/lib/sigiro/span-metadata";
 import {
   durationLabel,
   parsePayload,
-  traceModel,
   type Span,
+  traceModel,
 } from "@/lib/sigiro/trace";
+import type { TraceConnection } from "@/lib/sigiro/trace-stream";
 
 function Payload({ value }: { value: unknown }) {
   const parsed = parsePayload(value);
   return (
-    <pre className="bg-muted/40 overflow-auto rounded-md p-3 font-mono text-xs leading-6 break-words whitespace-pre-wrap">
+    <pre className="trace-payload">
       {typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2)}
     </pre>
   );
@@ -36,95 +43,111 @@ function Payload({ value }: { value: unknown }) {
 function SpanInspector({
   span,
   traceId,
-  traceWindow,
+  start,
+  duration,
+  connection,
 }: {
+  connection: TraceConnection;
   span: Span;
   traceId: string;
-  traceWindow: { from: number; to: number };
+  start: number;
+  duration: number;
 }) {
+  const metadata = spanMetadata(span);
+  const state = span.error
+    ? "Failed"
+    : metadata.state
+      ? traceStatus(span, connection)
+      : "Recorded";
+  const stateStyles: Record<string, string> = { Failed: "error", Live: "live" };
   const attributes = parsePayload(span.row.span_attributes);
   const entries =
     attributes && typeof attributes === "object" && !Array.isArray(attributes)
       ? Object.entries(attributes)
       : [];
-  const isOutput = (key: string) => /(?:output|completion|response)/i.test(key);
-  const input = entries.filter(
-    ([key]) => !isOutput(key) && /(?:input|prompt|request|messages)/i.test(key)
-  );
-  const output = entries.filter(([key]) => isOutput(key));
+  const output = (key: string) =>
+    /(?:output|completion|response)/i.test(key) &&
+    !/(?:tokens|model|cost)/i.test(key);
   const payloads = [
-    { title: "Input", entries: input },
-    { title: "Output", entries: output },
+    {
+      title: "Input",
+      entries: entries.filter(
+        ([key]) =>
+          /(?:input|prompt|request|messages)/i.test(key) &&
+          !/(?:tokens|model|cost)/i.test(key)
+      ),
+    },
+    { title: "Output", entries: entries.filter(([key]) => output(key)) },
   ];
-  const from = Math.floor(span.start / 1000) - 60_000;
-  const to = Math.ceil((span.start + span.duration) / 1000) + 60_000;
+  const metrics = [
+    ["Duration", durationLabel(span.duration)],
+    ["Started", `+${durationLabel(span.start - start)}`],
+    ["Recorded cost (USD)", costLabel(metadata.cost)],
+    ["Tokens in", tokenLabel(metadata.inputTokens)],
+    ["Tokens out", tokenLabel(metadata.outputTokens)],
+  ];
   return (
-    <aside
-      className="bg-background h-full min-w-0 overflow-auto p-4"
-      aria-label="Span inspector"
-    >
-      <div className="mb-4 space-y-2">
-        <div className="flex items-center gap-2">
-          <Badge variant={span.error ? "destructive" : "secondary"}>
-            {span.error
-              ? "Error"
-              : Number(span.row.status_code) === 1
-                ? "OK"
-                : "Unset"}
-          </Badge>
-          <span className="text-muted-foreground text-xs">{span.service}</span>
+    <>
+      <div className="trace-inspector-heading">
+        <div>
+          <PopoverTitle>{span.name}</PopoverTitle>
+          <PopoverDescription>
+            {metadata.kind === "llm"
+              ? "LLM call"
+              : metadata.kind === "tool"
+                ? "Tool call"
+                : "Span"}{" "}
+            · {metadata.provider ? `${metadata.provider} · ` : ""}
+            {metadata.model ?? span.service}
+          </PopoverDescription>
         </div>
-        <h3 className="text-base font-semibold break-words">{span.name}</h3>
-        <div className="text-muted-foreground font-mono text-xs">{span.id}</div>
-        <div className="text-sm tabular-nums">
-          {durationLabel(span.duration)}
-        </div>
-        {span.row.status_message ? (
-          <p
-            role={span.error ? "alert" : undefined}
-            className="border-destructive/30 text-destructive rounded border p-2 text-sm break-words"
-          >
-            {String(span.row.status_message)}
-          </p>
-        ) : null}
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm">
-            <a
-              href={`/dashboard/logs/?trace_id=${traceId}&timestamp=${traceWindow.from}-${traceWindow.to}`}
-            >
-              Trace logs
-            </a>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <a
-              href={`/dashboard/profiles/?service=${encodeURIComponent(span.service)}&ptype=cpu&trace=${traceId}&span=${span.id}&from=${from}&to=${to}`}
-            >
-              Span profile
-            </a>
-          </Button>
-        </div>
+        <span
+          className="trace-state"
+          data-state={stateStyles[state] ?? "stored"}
+        >
+          {state}
+        </span>
+        <PopoverClose aria-label="Close span inspector">
+          <X aria-hidden="true" />
+        </PopoverClose>
       </div>
+      <dl className="trace-inspector-metrics">
+        {metrics.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {span.error && (
+        <div className="trace-failure" role="alert">
+          <CircleAlert aria-hidden="true" />
+          <p>
+            {span.row.status_message
+              ? String(span.row.status_message)
+              : "This span reported an error without a status message."}
+          </p>
+        </div>
+      )}
       <Tabs defaultValue="io" key={span.id}>
-        <TabsList className="w-full">
+        <TabsList>
           <TabsTrigger value="io">Input / output</TabsTrigger>
           <TabsTrigger value="events">Events</TabsTrigger>
           <TabsTrigger value="attributes">Attributes</TabsTrigger>
         </TabsList>
-        <TabsContent value="io" className="space-y-3">
-          {payloads.map(({ title, entries }) => (
-            <section key={title}>
-              <h4 className="my-2 text-sm font-medium">{title}</h4>
-              {entries.length ? (
-                entries.map(([key, value]) => (
-                  <div className="mb-3" key={key}>
-                    <div className="text-muted-foreground mb-1 text-xs break-all">
-                      {key}
-                    </div>
+        <TabsContent value="io">
+          {payloads.map(({ title, entries: values }) => (
+            <section key={title} className="trace-payload-section">
+              <h3>{title}</h3>
+              {values.length ? (
+                values.map(([key, value]) => (
+                  <div key={key}>
+                    <p className="trace-attribute-key">{key}</p>
                     <Payload value={value} />
                   </div>
                 ))
               ) : (
-                <p className="text-muted-foreground text-sm">
+                <p className="trace-secondary">
                   No {title.toLowerCase()} attributes recorded.
                 </p>
               )}
@@ -134,16 +157,33 @@ function SpanInspector({
         <TabsContent value="events">
           <Payload value={span.row.events_json} />
         </TabsContent>
-        <TabsContent value="attributes" className="space-y-3">
-          <h4 className="text-sm font-medium">Span</h4>
+        <TabsContent value="attributes">
+          <h3>Span</h3>
           <Payload value={attributes} />
-          <h4 className="text-sm font-medium">Resource</h4>
+          <h3>Resource</h3>
           <Payload value={span.row.resource_attributes} />
-          <h4 className="text-sm font-medium">Links</h4>
+          <h3>Links</h3>
           <Payload value={span.row.links_json} />
         </TabsContent>
       </Tabs>
-    </aside>
+      <div className="trace-inspector-links">
+        <Button asChild variant="outline" size="sm">
+          <a
+            href={`/dashboard/logs/?trace_id=${traceId}&timestamp=${Math.floor(start / 1000) - 60_000}-${Math.ceil((start + duration) / 1000) + 60_000}`}
+          >
+            Trace logs
+          </a>
+        </Button>
+        <Button asChild variant="outline" size="sm">
+          <a
+            href={`/dashboard/profiles/?service=${encodeURIComponent(span.service)}&ptype=cpu&trace=${traceId}&span=${span.id}&from=${Math.floor(span.start / 1000) - 60_000}&to=${Math.ceil((span.start + span.duration) / 1000) + 60_000}`}
+          >
+            Span profile
+          </a>
+        </Button>
+        <span className="trace-span-id">{span.id}</span>
+      </div>
+    </>
   );
 }
 
@@ -151,301 +191,134 @@ export function TraceWorkspace({
   rows,
   traceId,
   truncated,
+  connection,
 }: {
   rows: Row[];
   traceId: string;
   truncated: boolean;
+  connection: TraceConnection;
 }) {
   const model = useMemo(() => traceModel(rows), [rows]);
+  const summary = traceSummary(model.spans);
   const [selectedId, setSelectedId] = useQueryState(
     "span",
     parseAsString.withOptions({ history: "replace", shallow: true })
   );
-  const [search, setSearch] = useState("");
-  const [errorsOnly, setErrorsOnly] = useState(false);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [zoom, setZoom] = useState(1);
-  const isMobile = useIsMobile();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useWheelZoom(scrollRef, zoom, setZoom);
-  const selected = model.byId.get(selectedId ?? "") ?? model.spans[0];
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    let hiddenDepth = Infinity;
-    return model.ordered.filter(({ span, depth }) => {
-      if (needle || errorsOnly)
-        return (
-          (!errorsOnly || span.error) &&
-          (!needle ||
-            `${span.name} ${span.service} ${span.id}`
-              .toLowerCase()
-              .includes(needle))
-        );
-      if (depth <= hiddenDepth) hiddenDepth = Infinity;
-      if (depth > hiddenDepth) return false;
-      if (collapsed.has(span.id)) hiddenDepth = depth;
-      return true;
-    });
-  }, [model, search, errorsOnly, collapsed]);
-  const virtualizer = useVirtualizer({
-    count: filtered.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => 36,
-    overscan: 12,
-    paddingStart: 28,
-  });
-  const select = (span: Span) => {
+  const [open, setOpen] = useState(Boolean(selectedId));
+  const anchor = useRef<HTMLElement | null>(null);
+  const mobile = useIsMobile();
+  const selected = model.byId.get(selectedId ?? "");
+  const root =
+    model.spans.find((span) => !model.byId.has(span.parent)) ?? model.spans[0];
+  const state = traceStatus(root, connection);
+  const live = state === "Live";
+  const hasCalls = summary.llmCalls > 0 || summary.toolCalls > 0;
+  const metrics = [
+    ["Duration", durationLabel(model.duration)],
+    ...(!hasCalls
+      ? [
+          ["Spans", model.spans.length],
+          ["Services", new Set(model.spans.map((span) => span.service)).size],
+        ]
+      : []),
+    ["Errors", summary.errors],
+    ...(hasCalls
+      ? [
+          ["Recorded cost (USD)", costLabel(summary.cost)],
+          ["Recorded tokens", tokenLabel(summary.tokens)],
+          ["LLM calls", summary.llmCalls],
+          ["Tool calls", summary.toolCalls],
+        ]
+      : []),
+  ];
+  const select = (span: Span, element: HTMLElement | null) => {
+    anchor.current = element;
     void setSelectedId(span.id);
+    setOpen(true);
   };
-  const toggle = (id: string) =>
-    setCollapsed((old) => {
-      const next = new Set(old);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border"
-      data-trace-workspace={rows.length}
-    >
-      <div className="bg-muted/20 flex flex-wrap items-center gap-3 border-b px-4 py-3">
-        <Badge variant="outline">
-          {rows.length}
-          {truncated ? "+" : ""} spans
-        </Badge>
-        <span className="text-sm font-medium">
-          {durationLabel(model.duration)}
+    <section className="trace-workspace" data-trace-workspace={rows.length}>
+      <header className="trace-heading">
+        <Sparkles aria-hidden="true" />
+        <div className="trace-heading-copy">
+          <p className="trace-eyebrow">{hasCalls ? "Agent trace" : "Distributed trace"}</p>
+          <h2>{root?.name ?? traceId}</h2>
+        </div>
+        <span
+          className="trace-state"
+          data-state={state.toLowerCase()}
+          title={
+            live
+              ? "Connected stream; producer last reported running."
+              : undefined
+          }
+          role="status"
+        >
+          {state}
         </span>
-        <span className="text-muted-foreground text-xs">
-          {new Set(model.spans.map((span) => span.service)).size} services
-        </span>
-        <span className="text-destructive text-xs">
-          {model.spans.filter((span) => span.error).length} errors
-        </span>
-        <span className="text-muted-foreground ml-auto text-xs">
-          Drag the divider to resize
-        </span>
-      </div>
-      {selectedId && !model.byId.has(selectedId) && (
-        <p className="border-b bg-amber-500/10 px-4 py-2 text-sm" role="status">
-          The linked span is not in the loaded spans. Showing the first
-          available span.
-        </p>
-      )}
+      </header>
+      <dl className="trace-summary" aria-label="Loaded trace summary" data-agent={hasCalls || undefined}>
+        {metrics.map(([label, value]) => (
+          <div
+            key={label}
+            data-error={(label === "Errors" && summary.errors > 0) || undefined}
+          >
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
       {truncated && (
-        <p className="border-b bg-amber-500/10 px-4 py-2 text-sm" role="status">
+        <p className="trace-warning" role="status">
           Showing the first 2,000 spans. Timeline and totals describe this
           subset, not the complete trace.
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2 border-b p-2">
-        <div className="relative min-w-40 flex-1">
-          <Search className="text-muted-foreground absolute top-2.5 left-2 size-4" />
-          <Input
-            aria-label="Find spans"
-            placeholder="Find spans by name, service or ID…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="pl-8"
-          />
-        </div>
-        <Button
-          variant={errorsOnly ? "secondary" : "outline"}
-          size="sm"
-          aria-pressed={errorsOnly}
-          onClick={() => setErrorsOnly(!errorsOnly)}
-        >
-          Errors only
-        </Button>
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label="Zoom out"
-          disabled={zoom <= 1}
-          onClick={() => setZoom(Math.max(1, zoom - 0.5))}
-        >
-          <Minus className="size-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setZoom(1);
-            if (scrollRef.current) scrollRef.current.scrollLeft = 0;
-          }}
-          aria-label="Reset zoom"
-        >
-          {zoom.toFixed(1)}×
-        </Button>
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label="Zoom in"
-          disabled={zoom >= MAX_ZOOM}
-          onClick={() => setZoom(Math.min(MAX_ZOOM, zoom + 0.5))}
-        >
-          <Plus className="size-4" />
-        </Button>
-      </div>
-      <ResizablePanelGroup
-        orientation={isMobile ? "vertical" : "horizontal"}
-        className="h-[65vh]! min-h-96"
+      {selectedId && !selected && (
+        <p className="trace-warning" role="status">
+          The linked span is not in the loaded spans.
+        </p>
+      )}
+      <TraceWaterfall
+        rows={rows}
+        selectedId={selectedId}
+        onSelect={select}
+        live={live}
+      />
+      <Popover
+        open={open && Boolean(selected)}
+        onOpenChange={setOpen}
+        presentation={mobile ? "sheet" : "popover"}
       >
-        <ResizablePanel
-          defaultSize="65%"
-          minSize="30%"
-          className="flex min-w-0 flex-col"
-        >
-          <div
-            ref={scrollRef}
-            tabIndex={0}
-            className="focus-visible:outline-ring relative min-h-0 flex-1 overflow-auto focus-visible:outline"
-            aria-label="Span tree and timeline. Use arrow keys to select spans."
-            onKeyDown={(event) => {
-              if (
-                event.target !== event.currentTarget ||
-                !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+        <PopoverContent
+          className="trace-inspector"
+          anchor={anchor.current}
+          side="bottom"
+          align="end"
+          collisionPadding={16}
+          finalFocus={() => {
+            if (anchor.current?.isConnected) return anchor.current;
+            return (
+              document.querySelector<HTMLElement>(
+                `[data-span-row="${CSS.escape(selectedId ?? "")}"]`
+              ) ??
+              document.querySelector<HTMLElement>(
+                "[data-slot='waterfall-row'][tabindex='0']"
               )
-                return;
-              event.preventDefault();
-              const current = filtered.findIndex(
-                ({ span }) => span.id === selected.id
-              );
-              const index =
-                event.key === "Home"
-                  ? 0
-                  : event.key === "End"
-                    ? filtered.length - 1
-                    : Math.max(
-                        0,
-                        Math.min(
-                          filtered.length - 1,
-                          current + (event.key === "ArrowDown" ? 1 : -1)
-                        )
-                      );
-              if (filtered[index]) {
-                select(filtered[index].span);
-                virtualizer.scrollToIndex(index);
-              }
-            }}
-          >
-            <div
-              style={{
-                width: `${zoom * 100}%`,
-                minWidth: 560,
-                height: Math.max(virtualizer.getTotalSize(), 100),
-              }}
-              className="relative"
-            >
-              <div className="bg-background text-muted-foreground sticky top-0 z-20 flex h-7 border-b text-[10px]">
-                <div className="bg-background sticky left-0 z-20 w-64 shrink-0 border-r px-3 py-1">
-                  Span · service
-                </div>
-                <div className="flex flex-1 justify-between px-2 py-1">
-                  {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
-                    <span key={fraction}>
-                      {durationLabel(model.duration * fraction)}
-                    </span>
-                  ))}
-                </div>
-              </div>
-              {virtualizer.getVirtualItems().map((item) => {
-                const { span, depth, children } = filtered[item.index];
-                return (
-                  <div
-                    key={span.id}
-                    className={`absolute flex h-9 w-full border-b text-xs ${selected.id === span.id ? "bg-accent" : "hover:bg-muted/50"}`}
-                    style={{ top: item.start }}
-                    data-span-row={span.id}
-                  >
-                    <div
-                      className={`sticky left-0 z-10 flex w-64 shrink-0 items-center border-r ${selected.id === span.id ? "bg-accent" : "bg-background"}`}
-                      style={{ paddingLeft: Math.min(depth, 10) * 12 + 4 }}
-                    >
-                      {children ? (
-                        <button
-                          className="hover:bg-muted shrink-0 rounded p-1"
-                          aria-label={`${collapsed.has(span.id) ? "Expand" : "Collapse"} ${span.name}`}
-                          aria-expanded={!collapsed.has(span.id)}
-                          onClick={() => toggle(span.id)}
-                        >
-                          {collapsed.has(span.id) ? (
-                            <ChevronRight className="size-3" />
-                          ) : (
-                            <ChevronDown className="size-3" />
-                          )}
-                        </button>
-                      ) : (
-                        <span className="w-5 shrink-0" />
-                      )}
-                      <button
-                        className="min-w-0 flex-1 truncate py-2 text-left"
-                        title={`${span.name} · ${span.service}`}
-                        aria-pressed={selected.id === span.id}
-                        onClick={() => select(span)}
-                      >
-                        <span className={span.error ? "text-destructive" : ""}>
-                          {span.name}
-                        </span>
-                        <span className="text-muted-foreground ml-2">
-                          {span.service}
-                        </span>
-                      </button>
-                    </div>
-                    <button
-                      className="relative min-w-0 flex-1 text-left"
-                      aria-label={`Inspect ${span.name}, ${durationLabel(span.duration)}`}
-                      onClick={() => select(span)}
-                    >
-                      {[0.25, 0.5, 0.75].map((fraction) => (
-                        <span
-                          key={fraction}
-                          className="absolute inset-y-0 border-l border-dashed"
-                          style={{ left: `${fraction * 100}%` }}
-                        />
-                      ))}
-                      <span
-                        className={`absolute top-2 h-5 min-w-0.5 rounded-sm ${span.error ? "bg-destructive/75" : "bg-primary/60"}`}
-                        style={{
-                          left: `${((span.start - model.start) / model.duration) * 100}%`,
-                          width: `${(span.duration / model.duration) * 100}%`,
-                        }}
-                      />
-                      <span className="bg-background/80 absolute top-2 right-1 rounded px-1 text-[10px] tabular-nums">
-                        {durationLabel(span.duration)}
-                      </span>
-                    </button>
-                  </div>
-                );
-              })}
-              {filtered.length === 0 && (
-                <p className="text-muted-foreground p-8 text-sm">
-                  No spans match these filters.
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="text-muted-foreground border-t px-3 py-2 text-xs">
-            {filtered.length} matching spans · Ctrl/⌘ + scroll to zoom
-          </div>
-        </ResizablePanel>
-        <ResizableHandle
-          withHandle
-          aria-label="Resize timeline and inspector"
-        />
-        <ResizablePanel minSize="25%">
-          <SpanInspector
-            key={selected.id}
-            span={selected}
-            traceId={traceId}
-            traceWindow={{
-              from: Math.floor(model.start / 1000) - 60_000,
-              to: Math.ceil((model.start + model.duration) / 1000) + 60_000,
-            }}
-          />
-        </ResizablePanel>
-      </ResizablePanelGroup>
-    </div>
+            );
+          }}
+        >
+          {selected && (
+            <SpanInspector
+              connection={connection}
+              span={selected}
+              traceId={traceId}
+              start={model.start}
+              duration={model.duration}
+            />
+          )}
+        </PopoverContent>
+      </Popover>
+    </section>
   );
 }

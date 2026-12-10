@@ -40,7 +40,10 @@ export default function config(phase: string): NextConfig {
     );
   return {
     ...nextConfig,
+    distDir: process.env.SIGIRO_DEV_DIST_DIR ?? ".next",
     output: undefined,
+    // The backend handles compression; Next's gzip buffers proxied SSE frames.
+    compress: false,
     skipTrailingSlashRedirect: true,
     async rewrites() {
       return [

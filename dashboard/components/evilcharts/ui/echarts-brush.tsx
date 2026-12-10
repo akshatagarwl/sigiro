@@ -171,7 +171,7 @@ export function syncBrushOverlay(
       backgroundColor: tokens.foreground,
       padding: [2, 5],
       borderRadius: 4,
-      font: "500 9px system-ui, sans-serif",
+      font: `500 ${getComputedStyle(document.documentElement).getPropertyValue("--sigiro-type-caption").trim()} ${getComputedStyle(document.documentElement).getPropertyValue("--sigiro-font").trim()}`,
     });
     el.attr("invisible", !showLabels || !text);
   };

@@ -809,6 +809,7 @@ function buildMainAxes(ctx: OptionBuildContext): { xAxis: XAxisOption; yAxis: YA
   const xTickFormatter = xAxisSlot.tickFormatter;
   const yTickFormatter = yAxisSlot.tickFormatter;
 
+  const fontSize = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sigiro-type-caption"));
   const xAxis: XAxisOption = {
     type: "category",
     boundaryGap: false,
@@ -818,7 +819,7 @@ function buildMainAxes(ctx: OptionBuildContext): { xAxis: XAxisOption; yAxis: YA
     name: isLoading ? undefined : xAxisSlot.label,
     nameLocation: "middle",
     nameGap: 30,
-    nameTextStyle: { color: axisLabelColor, fontSize: 10 },
+    nameTextStyle: { color: axisLabelColor, fontSize },
     axisLine: { show: false },
     // Tick DOTS: a near-zero-length tick whose round caps form a true circle,
     // in the gridline gray (flattened opaque so the caps don't stack).
@@ -835,7 +836,7 @@ function buildMainAxes(ctx: OptionBuildContext): { xAxis: XAxisOption; yAxis: YA
     axisLabel: {
       show: !isLoading && xAxisSlot.present,
       color: axisLabelColor,
-      fontSize: 10,
+      fontSize,
       margin: 8,
       formatter: xTickFormatter
         ? (value: string, index: number) => xTickFormatter(value, index)
@@ -854,7 +855,7 @@ function buildMainAxes(ctx: OptionBuildContext): { xAxis: XAxisOption; yAxis: YA
     name: isLoading ? undefined : yAxisSlot.label,
     nameLocation: "middle",
     nameGap: 38,
-    nameTextStyle: { color: axisLabelColor, fontSize: 10 },
+    nameTextStyle: { color: axisLabelColor, fontSize },
     axisLine: { show: false },
     // Same tick dots as the x-axis, beside each value label. No alignWithLabel
     // here: ECharts types it on the CATEGORY axis only, and a value axis already
@@ -874,7 +875,7 @@ function buildMainAxes(ctx: OptionBuildContext): { xAxis: XAxisOption; yAxis: YA
       // Recharts YAxis unmounts during loading too.
       show: yAxisSlot.present && !isLoading,
       color: axisLabelColor,
-      fontSize: 10,
+      fontSize,
       margin: 8,
       formatter: isExpanded
         ? (value: number) => `${Math.round(value * 100)}%`
@@ -1823,6 +1824,7 @@ export function EChartsAreaChart<TData extends Record<string, unknown>>({
     live.companionIdsByKey = companionIdsByKey;
 
     return {
+      textStyle: { fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--sigiro-font").trim() },
       animation: false,
       grid: brush ? [grid, brush.miniGrid] : grid,
       xAxis: brush ? [xAxis, brush.miniXAxis] : xAxis,
@@ -1873,6 +1875,12 @@ export function EChartsAreaChart<TData extends Record<string, unknown>>({
 
     const chart = echarts.init(mount, null, { renderer });
     echartsRef.current = chart;
+    // Canvas glyphs do not repaint automatically when a web font finishes loading.
+    void document.fonts.ready.then(() => {
+      if (!chart.isDisposed()) {
+        chart.setOption({ textStyle: { fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--sigiro-font").trim() } });
+      }
+    });
 
     const resizeObserver = new ResizeObserver(() => {
       // Observers always fire once right after observe(). Repushing on that

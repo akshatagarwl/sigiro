@@ -178,6 +178,13 @@ export function ProfilesExplorer() {
   const activeService = service || serviceNames[0] || "";
   const serviceAvailable =
     services.isSuccess && serviceNames.includes(activeService);
+  const serviceItems = serviceNames.map((name) => ({ value: name, label: name, disabled: false }));
+  if (service && !serviceNames.includes(service))
+    serviceItems.push({
+      value: service,
+      label: services.isSuccess ? `${service} (not in window)` : service,
+      disabled: true,
+    });
 
   const types = useSqlQuery(
     "profile-types",
@@ -195,6 +202,17 @@ export function ProfilesExplorer() {
   const typeAvailable =
     types.isSuccess && typeRows.some((row) => row.type === activeType);
   const unit = typeRows.find((row) => row.type === activeType)?.unit ?? "";
+  const typeItems = typeRows.map((row) => ({
+    value: row.type,
+    label: TYPE_LABELS[row.type] ?? row.type,
+    disabled: false,
+  }));
+  if (type && !typeRows.some((row) => row.type === type))
+    typeItems.push({
+      value: type,
+      label: types.isSuccess ? `${type} (not in window)` : type,
+      disabled: true,
+    });
 
   const q: ProfileQuery | undefined =
     !invalidRange && !invalidCorrelation && serviceAvailable && typeAvailable
@@ -368,7 +386,7 @@ export function ProfilesExplorer() {
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={activeService} onValueChange={(v) => void setService(v)}>
+        <Select items={serviceItems} value={activeService} onValueChange={(v) => void setService(v)}>
           <SelectTrigger
             className="w-48"
             size="sm"
@@ -379,7 +397,7 @@ export function ProfilesExplorer() {
             <SelectValue placeholder="Service" />
           </SelectTrigger>
           <SelectContent className="rounded-xl">
-            {service && !serviceNames.includes(service) && (
+            {service && services.isSuccess && !serviceNames.includes(service) && (
               <SelectItem value={service} disabled>
                 {service} (not in window)
               </SelectItem>
@@ -391,7 +409,7 @@ export function ProfilesExplorer() {
             ))}
           </SelectContent>
         </Select>
-        <Select value={activeType} onValueChange={(v) => void setType(v)}>
+        <Select items={typeItems} value={activeType} onValueChange={(v) => void setType(v)}>
           <SelectTrigger
             className="w-52"
             size="sm"
@@ -402,7 +420,7 @@ export function ProfilesExplorer() {
             <SelectValue placeholder="Profile type" />
           </SelectTrigger>
           <SelectContent className="rounded-xl">
-            {type && !typeRows.some((row) => row.type === type) && (
+            {type && types.isSuccess && !typeRows.some((row) => row.type === type) && (
               <SelectItem value={type} disabled>
                 {type} (not in window)
               </SelectItem>

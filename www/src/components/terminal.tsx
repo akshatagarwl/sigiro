@@ -359,7 +359,7 @@ export function SteppedTerminal({
                           type="button"
                           aria-pressed={on}
                           onClick={() => writePref(choice.id)}
-                          className={`rounded-md px-2 py-[5px] font-mono text-xs tabular-nums transition-colors ${
+                          className={`rounded-md px-2 py-[5px] text-sm transition-colors ${
                             on
                               ? "bg-foreground text-card"
                               : "text-muted-foreground hover:text-foreground"
@@ -373,7 +373,7 @@ export function SteppedTerminal({
                 ) : null}
 
                 <span
-                  className={`text-muted-foreground shrink-0 font-mono text-xs tabular-nums ${step.choices ? "pl-2.5" : "ml-auto"}`}
+                  className={`text-muted-foreground shrink-0 text-xs tabular-nums ${step.choices ? "pl-2.5" : "ml-auto"}`}
                 >
                   {shown + 1} of {steps.length}
                 </span>

@@ -65,10 +65,10 @@ export function EChartsLatencyAreaChart({
             </div>
             <span className="text-muted-foreground text-xs sm:hidden">–</span>
             <div className="leading-none">
-              <span className="text-primary text-sm font-medium tracking-tight sm:text-xl">
+              <span className="text-primary text-xl font-medium tabular-nums">
                 {formatLatency(latest[key])[0]}
               </span>
-              <span className="text-muted-foreground ml-0.5 text-xs font-light sm:ml-1 sm:text-sm">
+              <span className="text-muted-foreground ml-1 text-sm font-normal">
                 {formatLatency(latest[key])[1]}
               </span>
             </div>

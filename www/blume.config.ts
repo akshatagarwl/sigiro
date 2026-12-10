@@ -127,13 +127,14 @@ const geistFace = (dir: string, file: string, style: "normal" | "italic") => ({
   weight: "100..900",
   style,
 });
-const GEIST_SANS = {
-  name: "Geist",
+const INTER = {
+  name: "Inter",
   fallback: "sans" as const,
-  variants: [
-    geistFace("geist-sans", "Geist-Variable.woff2", "normal"),
-    geistFace("geist-sans", "Geist-Italic[wght].woff2", "italic"),
-  ],
+  variants: [400, 500, 600, 700].map((weight) => ({
+    src: `../styles/fonts/inter-${weight}.woff2`,
+    weight: String(weight),
+    style: "normal" as const,
+  })),
 };
 const GEIST_MONO = {
   name: "Geist Mono",
@@ -513,7 +514,7 @@ export default defineConfig({
   theme: {
     accent: { light: "#171717", dark: "#E5E5E5" },
     background: { light: "#FFFFFF", dark: "#0A0A0A" },
-    fonts: { display: GEIST_SANS, body: GEIST_SANS, mono: GEIST_MONO },
+    fonts: { display: INTER, body: INTER, mono: GEIST_MONO },
     mode: "system",
   },
 

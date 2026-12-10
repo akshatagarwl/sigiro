@@ -11,7 +11,7 @@ export function DataTableCellBadge({
   return (
     <span
       className={cn(
-        "border px-1.5 py-0.5 font-mono text-xs",
+        "border px-1.5 py-0.5 text-xs",
         boxRadiusClassName,
       )}
       style={

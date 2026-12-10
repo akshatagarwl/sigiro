@@ -170,7 +170,7 @@ export function StageList({
                     }`}
                   >
                     <span className="sr-only">, </span>
-                    <span className="text-muted-foreground font-mono text-xs tabular-nums">
+                    <span className="text-muted-foreground text-xs tabular-nums">
                       {row.meta}
                     </span>
                   </span>

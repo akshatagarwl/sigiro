@@ -116,15 +116,15 @@ function TerminalBlock({
 
   return (
     <figure className="bg-card rounded-xl border p-[5px] shadow-sm">
-      <figcaption className="flex min-h-8 items-center gap-3 pr-[3px] pl-2.5 font-mono text-[11.5px]">
-        <span className="text-muted-foreground min-w-0 flex-1 font-mono text-xs tabular-nums">
+      <figcaption className="flex min-h-8 items-center gap-3 pr-[3px] pl-2.5 text-sm">
+        <span className="text-muted-foreground min-w-0 flex-1 text-sm">
           factory loop · five stages
         </span>
         <AnimatePresence initial={false} mode="wait">
           <motion.span
             animate={{ opacity: 1, y: 0 }}
             aria-hidden="true"
-            className="text-muted-foreground flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums"
+            className="text-muted-foreground flex shrink-0 items-center gap-1.5 text-sm tabular-nums"
             exit={reduced ? { opacity: 0 } : { opacity: 0, y: -2 }}
             initial={reduced ? false : { opacity: 0, y: 2 }}
             key={statusKey}
@@ -181,7 +181,7 @@ function TerminalBlock({
                 >
                   {entry.lineIndex === 0 && (
                     <p
-                      className={`text-muted-foreground mb-1 font-mono text-xs tabular-nums ${entry.stageIndex === 0 ? "" : "mt-2"}`}
+                      className={`text-muted-foreground mb-1 text-sm ${entry.stageIndex === 0 ? "" : "mt-2"}`}
                     >
                       {entry.stage.title} · {entry.stage.owner}
                     </p>

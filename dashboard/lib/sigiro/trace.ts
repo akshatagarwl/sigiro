@@ -13,7 +13,14 @@ export type Span = {
 export type SpanNode = { span: Span; depth: number; children: boolean };
 
 export function traceModel(rows: Row[]) {
-  const spans: Span[] = rows.map((row) => ({
+  const latest = new Map<string, Row>();
+  for (const row of rows) {
+    const id = String(row.span_id);
+    const previous = latest.get(id);
+    if (!previous || num(row.duration) >= num(previous.duration))
+      latest.set(id, row);
+  }
+  const spans: Span[] = [...latest.values()].map((row) => ({
     id: String(row.span_id),
     parent: String(row.parent_span_id ?? ""),
     name: String(row.span_name ?? ""),
@@ -48,8 +55,10 @@ export function traceModel(rows: Row[]) {
   };
   for (const span of children.get("") ?? []) walk(span);
   for (const span of spans) if (!seen.has(span.id)) walk(span);
-  const start = Math.min(...spans.map((span) => span.start));
-  const end = Math.max(...spans.map((span) => span.start + span.duration));
+  const start = spans.length ? Math.min(...spans.map((span) => span.start)) : 0;
+  const end = spans.length
+    ? Math.max(...spans.map((span) => span.start + span.duration))
+    : 0;
   return { spans, ordered, byId, start, duration: Math.max(1, end - start) };
 }
 

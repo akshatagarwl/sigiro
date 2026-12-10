@@ -53,7 +53,9 @@ export function TimeRangePicker({
   start,
   end,
   onChange,
+  displayLabel,
 }: {
+  displayLabel?: string;
   start: DateTimeRangeValue;
   end: DateTimeRangeValue;
   onChange: (start: DateTimeRangeValue, end: DateTimeRangeValue) => void;
@@ -99,7 +101,7 @@ export function TimeRangePicker({
       >
         <CalendarClock aria-hidden="true" size={15} />
         <span className="truncate">
-          {label ?? `${display(start)} → ${display(end)}`}
+          {label ?? displayLabel ?? `${display(start)} → ${display(end)}`}
         </span>
       </PopoverTrigger>
       <PopoverContent

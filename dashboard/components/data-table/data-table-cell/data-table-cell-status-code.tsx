@@ -10,7 +10,7 @@ export function DataTableCellStatusCode({
   const colors = getStatusColor(value);
   return (
     <span
-      className={`font-mono ${color ? "" : colors.text}`}
+      className={`font-sans tabular-nums ${color ? "" : colors.text}`}
       style={color ? { color } : undefined}
     >
       {value}

@@ -44,13 +44,13 @@ export default function TracesPage() {
           Trace explorer
         </h2>
         <p className="text-muted-foreground mt-1 text-sm">
-          Find a run, follow its spans, and inspect the signals behind it.
+          Find slow requests and failed runs. Open a trace to follow its spans.
         </p>
       </div>
       <TracesTable />
       <Sheet open={Boolean(trace)} onOpenChange={(open) => !open && close()}>
         <SheetContent
-          className="w-full overflow-y-auto sm:max-w-[96vw]"
+          className="trace-detail-dialog w-full max-w-full overflow-y-auto p-0 sm:max-w-[96vw]"
           finalFocus={() => {
             const row = returnId.current
               ? document.getElementById(returnId.current)
@@ -58,11 +58,11 @@ export default function TracesPage() {
             return row ?? heading.current;
           }}
         >
-          <SheetHeader>
+          <SheetHeader className="trace-detail-header">
             <SheetTitle>Trace detail</SheetTitle>
             <SheetDescription className="font-mono">{trace}</SheetDescription>
           </SheetHeader>
-          <div className="min-h-0 px-4 pb-4">
+          <div className="trace-detail-body min-h-0">
             {trace && <TraceView traceId={trace} />}
           </div>
         </SheetContent>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
 import { RequestState } from "@/components/observability/request-state";
 import { TraceWorkspace } from "@/components/sigiro/trace-workspace";
@@ -8,25 +9,65 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatValue } from "@/lib/sigiro/profiles";
 import { num, query, sqlString, type Row } from "@/lib/sigiro/query";
+import type { TraceSnapshot } from "@/lib/sigiro/trace-stream";
+import { useTraceStream } from "@/lib/sigiro/use-trace-stream";
 
 export function TraceView({ traceId }: { traceId: string }) {
   const valid = /^[0-9a-f]{32}$/i.test(traceId);
+  const [following, setFollowing] = useState(false);
+  const [snapshot, setSnapshot] = useState<
+    (TraceSnapshot & { traceId: string }) | null
+  >(null);
+  const onSnapshot = useCallback(
+    (next: TraceSnapshot) => setSnapshot({ ...next, traceId }),
+    [traceId]
+  );
+  const { connection, error: streamError } = useTraceStream(
+    traceId.toLowerCase(),
+    valid && following,
+    onSnapshot
+  );
+  const current = snapshot?.traceId === traceId ? snapshot : null;
+  const streamControl = (
+    <div data-trace-stream-controls className="flex flex-wrap items-center gap-3">
+      <Button
+        variant="outline"
+        aria-pressed={following}
+        onClick={() => setFollowing(!following)}
+      >
+        {following ? "Pause stream" : "Follow trace"}
+      </Button>
+      <span className="text-muted-foreground text-xs" role="status">
+        {streamError ??
+          (following
+            ? `${connection} · following stored span arrivals`
+            : "Stream paused · recorded spans remain available")}
+      </span>
+    </div>
+  );
   const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["trace", traceId],
     enabled: valid,
     retry: false,
     queryFn: ({ signal }) =>
       query(
-        `SELECT epoch_us(timestamp) AS start_us, duration, service_name, span_name, span_id, parent_span_id, status_code, status_message, span_attributes, resource_attributes, events_json, links_json FROM sigiro_spans WHERE trace_id = ${sqlString(traceId.toLowerCase())} ORDER BY timestamp, span_id LIMIT 2001`,
+        `SELECT * FROM (
+          SELECT DISTINCT ON (span_id) epoch_us(timestamp) AS start_us, duration,
+            service_name, span_name, span_id, parent_span_id, status_code,
+            status_message, span_attributes, resource_attributes, events_json, links_json
+          FROM sigiro_spans WHERE trace_id = ${sqlString(traceId.toLowerCase())}
+          ORDER BY span_id, duration DESC
+        ) latest ORDER BY start_us, span_id LIMIT 2001`,
         signal
       ),
   });
 
   if (!valid)
     return <p className="text-destructive text-sm">Not a trace id.</p>;
-  if (error)
+  if (error && !current)
     return (
       <div className="grid gap-3 rounded-lg border p-4">
+        {streamControl}
         <p className="text-destructive text-sm" role="alert">
           {error.message}
         </p>
@@ -40,28 +81,34 @@ export function TraceView({ traceId }: { traceId: string }) {
         </Button>
       </div>
     );
-  if (isLoading || !data)
+  if (!current && (isLoading || !data))
     return (
       <div className="grid gap-3">
         <RequestState kind="loading" title="Loading trace spans" />
         <Skeleton className="h-40 w-full" />
       </div>
     );
-  if (data.length === 0)
+  const loaded = current?.spans ?? data ?? [];
+  if (loaded.length === 0)
     return (
-      <p className="text-muted-foreground text-sm">
-        No spans stored for this trace.
-      </p>
+      <div className="grid gap-3">
+        {streamControl}
+        <p className="text-muted-foreground text-sm">
+          No spans stored for this trace yet.
+        </p>
+      </div>
     );
 
-  const spans = data.slice(0, 2000);
+  const spans = loaded.slice(0, 2000);
   return (
     <div className="grid min-h-0 gap-4">
+      {streamControl}
       <TraceWorkspace
         key={traceId}
         rows={spans}
         traceId={traceId.toLowerCase()}
-        truncated={data.length > 2000}
+        truncated={current?.truncated ?? loaded.length > 2000}
+        connection={connection}
       />
       <TraceProfiles traceId={traceId.toLowerCase()} spans={spans} />
     </div>

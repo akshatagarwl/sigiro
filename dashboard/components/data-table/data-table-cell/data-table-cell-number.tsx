@@ -12,7 +12,7 @@ export function DataTableCellNumber({
   }).format(value);
 
   return (
-    <span className="font-mono" style={color ? { color } : undefined}>
+    <span className="font-sans tabular-nums" style={color ? { color } : undefined}>
       {formatted}
       {unit && <span className="text-muted-foreground">{unit}</span>}
     </span>

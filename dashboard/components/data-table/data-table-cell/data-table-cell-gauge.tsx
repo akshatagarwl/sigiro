@@ -69,7 +69,7 @@ export function DataTableCellGauge({
           cy={viewBox / 2}
         />
       </svg>
-      <span className="font-mono">
+      <span className="tabular-nums">
         {formatted}
         {unit && <span className="text-muted-foreground">{unit}</span>}
       </span>

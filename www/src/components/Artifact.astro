@@ -36,7 +36,7 @@ const caption = [title, meta].filter(Boolean).join(' · ') || lang;
 
 <figure class="border bg-card shadow-sm my-6 rounded-xl p-[5px]">
   <figcaption class="flex h-8 items-center gap-2.5 pr-[3px] pl-2.5">
-    <span class="font-mono text-xs tabular-nums min-w-0 flex-1 truncate text-muted-foreground">{caption}</span>
+    <span class="text-sm min-w-0 flex-1 truncate text-muted-foreground">{caption}</span>
     <CopySource code={code} label={title} client:visible />
   </figcaption>
 

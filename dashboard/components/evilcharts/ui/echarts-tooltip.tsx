@@ -66,7 +66,7 @@ export function tooltipRow({
           ${indicatorHtml}
           <div class="flex flex-1 items-center justify-between gap-4 leading-none">
             <span class="text-muted-foreground">${escapeTooltipHtml(labelText)}</span>
-            <span class="text-foreground font-mono font-medium tabular-nums">${escapeTooltipHtml(valueText)}</span>
+            <span class="text-foreground font-sans font-medium tabular-nums">${escapeTooltipHtml(valueText)}</span>
           </div>
         </div>`;
 }

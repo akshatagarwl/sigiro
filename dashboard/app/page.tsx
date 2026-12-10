@@ -5,6 +5,9 @@ import { EvilBarChart } from "@/components/evilcharts/charts/recharts-bar-chart"
 import type { ChartConfig } from "@/components/evilcharts/ui/recharts-chart";
 import { RequestState } from "@/components/observability/request-state";
 import { SectionCards } from "@/components/section-cards";
+import { SiteHeader } from "@/components/site-header";
+import { EChartsAreaChart } from "@/components/evilcharts/charts/echarts-area-chart";
+import "./overview.css";
 import { SetupEmpty } from "@/components/sigiro/setup-empty";
 import {
   Card,
@@ -102,7 +105,7 @@ function ChartCard({
         <CardTitle>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
       </CardHeader>
-      <CardContent className="h-72 px-2 sm:px-6">
+      <CardContent className="h-52 px-2 sm:px-6">
         {error ? (
           <p className="text-muted-foreground text-sm" data-panel-error>
             {title} unavailable. Retry from the error notice above.
@@ -205,7 +208,7 @@ export default function OverviewPage() {
 
   return (
     <div
-      className="flex flex-col gap-4 py-4 md:gap-6 md:py-6"
+      className="overview-module"
       data-page="overview"
       data-state={
         error
@@ -219,6 +222,7 @@ export default function OverviewPage() {
                 : "ready"
       }
     >
+      <SiteHeader embedded />
       {error && (
         <div className="px-4 lg:px-6">
           <RequestState
@@ -304,18 +308,32 @@ export default function OverviewPage() {
         </div>
       )}
       <div className="grid gap-4 px-4 lg:grid-cols-2 lg:px-6">
+        <div className="lg:col-span-2">
         <ChartCard
-          title="Requests"
+          title="Span volume"
           error={requests.error}
-          description="Spans over time, succeeded and failed"
+          description="Counts per bucket · succeeded and failed"
         >
-          <StackedBars
-            name="requests"
-            data={axis(requests.data, win, ["ok", "error"] as const)}
-            config={STATUS_CHART}
-            isLoading={requests.isLoading}
-          />
+          <div className="h-full w-full" data-chart-name="requests">
+            <EChartsAreaChart
+              data={axis(requests.data, win, ["ok", "error"] as const)}
+              config={{ ...STATUS_CHART, ok: { label: "Succeeded", colors: { light: ["#0ea5e9"], dark: ["#38bdf8"] } } }}
+              xDataKey="time"
+              curveType="linear"
+              className="h-full w-full"
+              isLoading={requests.isLoading}
+            >
+              <EChartsAreaChart.Grid />
+              <EChartsAreaChart.XAxis dataKey="time" hideDots tickFormatter={(value: string, index: number) => index % 5 === 0 ? (value.split(", ")[1] ?? value) : ""} />
+              <EChartsAreaChart.YAxis hideDots tickFormatter={(value: number) => Number.isInteger(value) ? String(value) : ""} />
+              <EChartsAreaChart.Tooltip />
+              <EChartsAreaChart.Legend />
+              <EChartsAreaChart.Area dataKey="ok" variant="gradient" strokeVariant="solid" />
+              <EChartsAreaChart.Area dataKey="error" variant="gradient" strokeVariant="solid" />
+            </EChartsAreaChart>
+          </div>
         </ChartCard>
+        </div>
         <ChartCard
           title="Latency"
           error={latency.error}
@@ -341,7 +359,7 @@ export default function OverviewPage() {
             />
           </div>
         </ChartCard>
-        <div className="lg:col-span-2">
+        <div>
           <ChartCard
             title="Log volume"
             error={logs.error}

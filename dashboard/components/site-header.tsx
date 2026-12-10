@@ -59,24 +59,29 @@ const TITLES: Record<string, string> = {
   "/sql/": "SQL",
 }
 
-export function SiteHeader() {
+export function SiteHeader({ embedded = false }: { embedded?: boolean }) {
   const pathname = usePathname()
-  const { start, end, setWindow, live, setLive, refresh } = useControls()
+  const { start, end, from, to, setWindow, live, setLive, refresh } = useControls()
   const isSql = pathname.replace(/\/$/, "") === "/sql"
   const { resolvedTheme, setTheme } = useTheme()
+  if (pathname === "/" && !embedded) return null
 
   return (
-    <div className="flex min-h-14 shrink-0 items-center gap-2 border-b">
+    <div className={embedded ? "overview-module-header" : "flex min-h-14 shrink-0 items-center gap-2 border-b"}>
       {/* Wraps on a phone: the filters drop under the title instead of pushing the page sideways. */}
       <div className="flex w-full flex-wrap items-center gap-1 px-4 py-2 lg:gap-2 lg:px-6">
-        <h1 className="text-base font-medium">{TITLES[pathname] ?? "Sigiro"}</h1>
+        <div>
+          <h1 className={embedded ? "text-lg font-medium" : "text-base font-medium"}>{TITLES[pathname] ?? "Sigiro"}</h1>
+          {embedded && <p className="text-muted-foreground text-xs">Recorded spans and logs · selected time window</p>}
+        </div>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
           {isSql ? (
             <span className="text-muted-foreground text-xs">Time is controlled by SQL</span>
           ) : (
             <>
               {pathname === "/" && <ServiceSelect />}
-              <TimeRangePicker start={start} end={end} onChange={setWindow} />
+              <TimeRangePicker start={start} end={end} onChange={setWindow}
+                displayLabel={embedded ? new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).formatRange(from, to) : undefined} />
               <Toggle
                 variant="outline"
                 size="sm"

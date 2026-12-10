@@ -1,0 +1,84 @@
+/* Overview exemplar only: do not propagate until visually approved. */
+.overview-module {
+  width: min(960px, calc(100% - 48px));
+  margin: 48px auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: light-dark(#f4f4f5, #202022);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.overview-module > .grid {
+  padding-inline: 0;
+  gap: 8px;
+}
+.overview-module-header > div {
+  padding: 0 0 4px;
+  gap: 12px;
+}
+.overview-module-header h1 {
+  font-size: 15px;
+  line-height: 22px;
+}
+.overview-module-header [role="combobox"],
+.overview-module-header [data-slot="button"],
+.overview-module-header > div > div:last-child > button {
+  border-color: var(--border);
+  background: var(--sigiro-panel);
+  height: 28px;
+}
+.overview-module [data-kpi] {
+  padding-block: 12px;
+}
+.overview-module [data-kpi] [data-slot="card-title"] {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+}
+.overview-module [data-kpi]:first-child {
+  border-color: color-mix(in srgb, #38bdf8 32%, var(--border));
+}
+.overview-module [data-kpi]:first-child [data-slot="card-title"] {
+  color: var(--foreground);
+  font-size: 24px;
+}
+.overview-module [data-kpi] [data-slot="card-header"] {
+  padding-inline: 14px;
+}
+.overview-module > .grid:last-child [data-slot="card"] {
+  gap: 8px;
+  padding-block: 12px;
+}
+.overview-module > .grid:last-child [data-slot="card-header"] {
+  padding-inline: 14px;
+  gap: 2px;
+}
+.overview-module > .grid:last-child [data-slot="card-content"] {
+  height: 175px;
+  padding-inline: 12px;
+}
+.overview-module > .grid:last-child > :first-child [data-slot="card-content"] {
+  height: 210px;
+}
+.overview-module [data-chart-name="latency"] > div {
+  padding: 0;
+}
+@media (max-width: 760px) {
+  .overview-module {
+    width: calc(100% - 24px);
+    margin: 16px auto;
+    padding: 12px;
+  }
+  .overview-module-header > div {
+    align-items: flex-start;
+  }
+  .overview-module-header > div > div:last-child {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+  .overview-module [data-kpi] [data-slot="card-title"] {
+    font-size: 20px;
+  }
+}

@@ -79,14 +79,14 @@ const localize = (href: string) =>
   >
     {
       navItems.map((item) => (
-        <a href={localize(item.href)} class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">
+        <a href={localize(item.href)} class="text-sm text-muted-foreground hover:text-foreground">
           {item.label.toLowerCase()}
         </a>
       ))
     }
     {
       SOCIAL.map((item) => (
-        <a href={item.href} rel="me noopener" class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">
+        <a href={item.href} rel="me noopener" class="text-sm text-muted-foreground hover:text-foreground">
           {item.label.toLowerCase()}
         </a>
       ))
@@ -97,16 +97,16 @@ const localize = (href: string) =>
       landing page has the hero action, but a reader who installed sigiro and
       formed an opinion is in `/docs/*`, where Blume's shell has no such link.
     */}
-    <a href={CALL.href} class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">
+    <a href={CALL.href} class="text-sm text-muted-foreground hover:text-foreground">
       {CALL.label.toLowerCase()}
     </a>
-    <a href={copy.signup.href} class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">{copy.signup.label}</a>
-    <a href={copy.install.href} class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">{copy.install.label}</a>
+    <a href={copy.signup.href} class="text-sm text-muted-foreground hover:text-foreground">{copy.signup.label}</a>
+    <a href={copy.install.href} class="text-sm text-muted-foreground hover:text-foreground">{copy.install.label}</a>
     {/*
       Blume generates `/llms.txt` from the same content it renders, and it is at
       the site root now rather than behind a redirect to another hostname — which
       is where the convention says it belongs.
     */}
-    <a href="/llms.txt" class="font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground">llms.txt</a>
+    <a href="/llms.txt" class="text-sm text-muted-foreground hover:text-foreground">llms.txt</a>
   </nav>
 </footer>

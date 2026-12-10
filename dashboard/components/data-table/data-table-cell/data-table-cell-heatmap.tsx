@@ -34,7 +34,7 @@ export function DataTableCellHeatmap({
           opacity: color ? undefined : opacity,
         }}
       />
-      <span className="relative font-mono">
+      <span className="relative tabular-nums">
         {formatted}
         {unit && <span>{unit}</span>}
       </span>

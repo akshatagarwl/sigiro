@@ -70,6 +70,7 @@ arrow = "60"
 duckdb = { version = "=1.20000.1", default-features = false, features = ["appender-arrow", "vscalar"] }
 opentelemetry-proto = { version = "0.33", features = ["gen-tonic-messages", "logs", "trace", "metrics", "profiles", "with-serde"] }
 axum = "0.8"
+async-stream = "0.3"
 axum-server = { version = "0.9", features = ["tls-rustls"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 tower-http = { version = "0.7", features = ["compression-full", "decompression-full", "cors", "trace"] }

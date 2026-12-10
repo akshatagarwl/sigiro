@@ -248,7 +248,7 @@ export function EventExplorer({
                   checked={wrap}
                   onCheckedChange={setWrap}
                 >
-                  <Menu.CheckboxItemIndicator>✓ </Menu.CheckboxItemIndicator>
+                  <Menu.CheckboxItemIndicator />
                   Wrap messages
                 </Menu.CheckboxItem>
                 <Menu.CheckboxItem
@@ -257,7 +257,7 @@ export function EventExplorer({
                   checked={comfortable}
                   onCheckedChange={setComfortable}
                 >
-                  <Menu.CheckboxItemIndicator>✓ </Menu.CheckboxItemIndicator>
+                  <Menu.CheckboxItemIndicator />
                   Comfortable rows
                 </Menu.CheckboxItem>
               </Menu.Group>
@@ -280,7 +280,7 @@ export function EventExplorer({
                       )
                     }
                   >
-                    <Menu.CheckboxItemIndicator>✓ </Menu.CheckboxItemIndicator>
+                    <Menu.CheckboxItemIndicator />
                     {COLUMN_LABELS[column]}
                   </Menu.CheckboxItem>
                 ))}

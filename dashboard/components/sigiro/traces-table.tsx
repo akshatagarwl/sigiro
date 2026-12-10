@@ -62,8 +62,9 @@ export const TracesTable = createExplorer<TraceRow>({
   filterOverrides: { service: field.array(field.string()) },
   chart: STATUS_CHART,
   source: {
-    from: "sigiro_spans",
-    base: "coalesce(parent_span_id, '') IN ('', '0000000000000000')",
+    from: `(SELECT DISTINCT ON (timestamp, trace_id, span_id) * FROM sigiro_spans
+      WHERE coalesce(parent_span_id, '') IN ('', '0000000000000000')
+      ORDER BY timestamp, trace_id, span_id, duration DESC) root_spans`,
     select: `timestamp, ${STATUS_SQL} AS status, service_name, span_name, round(duration / 1000, 1) AS duration_ms, status_message, trace_id`,
     key: "coalesce(span_id, '')",
     series: { key: "status", sql: STATUS_SQL, values: STATUSES },

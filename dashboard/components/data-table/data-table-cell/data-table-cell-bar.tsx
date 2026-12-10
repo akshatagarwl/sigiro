@@ -37,7 +37,7 @@ export function DataTableCellBar({
           borderRight: `1px solid ${color ? `rgba(${hexToRgb(color)}, ${BORDER_OPACITY})` : `var(--border)`}`,
         }}
       />
-      <span className="relative font-mono">
+      <span className="relative tabular-nums">
         {formatted}
         {unit && <span className="text-muted-foreground">{unit}</span>}
       </span>

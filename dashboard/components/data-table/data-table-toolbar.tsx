@@ -142,12 +142,12 @@ export function DataTableToolbar({
         </div>
         <div>
           <p className="text-muted-foreground hidden text-sm sm:block">
-            <span className="font-mono font-medium">{formatCompactNumber(rows.filtered)}</span> of{" "}
-            <span className="font-mono font-medium">{formatCompactNumber(rows.total)}</span> row(s){" "}
+            <span className="font-medium tabular-nums">{formatCompactNumber(rows.filtered)}</span> of{" "}
+            <span className="font-medium tabular-nums">{formatCompactNumber(rows.total)}</span> row(s){" "}
             <span className="sr-only sm:not-sr-only">filtered</span>
           </p>
           <p className="text-muted-foreground block text-sm sm:hidden">
-            <span className="font-mono font-medium">{formatCompactNumber(rows.filtered)}</span>{" "}
+            <span className="font-medium tabular-nums">{formatCompactNumber(rows.filtered)}</span>{" "}
             row(s)
           </p>
         </div>

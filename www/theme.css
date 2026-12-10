@@ -3,9 +3,9 @@
    `@import "tailwindcss"` and no dark variant here: Blume declares both, and its
    dark mode is `[data-theme="dark"]` on <html>, not shadcn's `.dark`.
 
-   The look is stock shadcn/ui (neutral base color). The tokens below are
-   shadcn's, copied unchanged, so the components in src/components/ui read them
-   with no edits.
+   One affectUI Clean-inspired neutral palette and 7px/10px control/panel
+   geometry, matching dashboard/app/globals.css. Marketing keeps its larger
+   editorial type scale; stock component sources stay unchanged.
 
    One clash: Blume's docs chrome uses `accent` for its brand colour (the active
    link, primary buttons), and shadcn uses `accent` for a light hover surface. The
@@ -13,26 +13,37 @@
    src/layouts/Base.astro) get shadcn's.
    ───────────────────────────────────────────────────────────── */
 
+/* Blume inlines this into www/.blume/src/generated/app.css. */
+@import "../../../../styles/sigiro-theme.css";
+
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  color-scheme: light;
+  --radius: var(--sigiro-radius-panel);
+  --font-sans: var(--sigiro-font);
+  --text-xs: var(--sigiro-type-caption);
+  --text-xs--line-height: 16px;
+  --text-sm: var(--sigiro-type-body);
+  --text-sm--line-height: var(--sigiro-type-leading);
+  --text-base: var(--sigiro-type-body);
+  --text-base--line-height: var(--sigiro-type-leading);
+  --background: var(--sigiro-surface);
+  --foreground: var(--sigiro-ink);
+  --card: var(--sigiro-surface);
+  --card-foreground: var(--sigiro-ink);
+  --popover: var(--sigiro-surface);
+  --popover-foreground: var(--sigiro-ink);
+  --primary: var(--sigiro-primary);
+  --primary-foreground: var(--sigiro-primary-ink);
+  --secondary: var(--sigiro-muted);
+  --secondary-foreground: var(--sigiro-ink);
+  --muted: var(--sigiro-muted);
+  --muted-foreground: var(--sigiro-muted-ink);
   --accent: var(--blume-accent);
   --accent-foreground: var(--blume-accent-foreground, oklch(0.985 0 0));
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --destructive: var(--sigiro-danger);
+  --border: var(--sigiro-border);
+  --input: var(--sigiro-control-border);
+  --ring: var(--sigiro-focus);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -41,22 +52,7 @@
 }
 
 :root[data-theme="dark"] {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  color-scheme: dark;
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -65,14 +61,14 @@
 }
 
 :root[data-home] {
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
   color-scheme: light;
 }
 
 :root[data-home][data-theme="dark"] {
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
   color-scheme: dark;
 }
 
@@ -89,8 +85,8 @@
 }
 
 @theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: 5px;
+  --radius-md: var(--sigiro-radius-control);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --color-background: var(--background);
@@ -124,6 +120,9 @@
   }
   :root[data-home] body {
     @apply bg-background text-foreground antialiased;
+    font-family: var(--sigiro-font);
+    font-size: var(--sigiro-type-body);
+    line-height: var(--sigiro-type-leading);
   }
 }
 
