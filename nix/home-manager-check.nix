@@ -73,10 +73,12 @@ let
       ];
       assert expect "StandardErrorPath" config.launchd.agents.sigiro.config.StandardErrorPath
         "/home/alice/Library/Logs/sigiro/sigiro.err.log";
+      assert expect "Umask" config.launchd.agents.sigiro.config.Umask 63;
       config.launchd.agents.sigiro
     else
       assert expect "launchd agents on Linux" (builtins.attrNames config.launchd.agents) [ ];
       assert expect "WantedBy" config.systemd.user.services.sigiro.Install.WantedBy [ "default.target" ];
+      assert expect "UMask" config.systemd.user.services.sigiro.Service.UMask "0077";
       config.systemd.user.services.sigiro;
 in
 assert expect "SIGIRO_HTTP_PORT" env.SIGIRO_HTTP_PORT "19999";

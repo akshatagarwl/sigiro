@@ -157,10 +157,17 @@ in
         # other port. mkDefault, so a user can point them elsewhere.
         home.sessionVariables.SIGIRO_ENDPOINT = lib.mkDefault endpoint;
 
-        # Neither launchd nor a user unit creates these directories.
-        home.activation.sigiroDirs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run mkdir -p ${lib.escapeShellArgs ([ cfg.dataDir ] ++ lib.optional isDarwin cfg.logDir)}
-        '';
+        # Neither launchd nor a user unit creates these directories. They hold
+        # telemetry, agent runs and logs, so only the user may read them, as
+        # the NixOS module's UMask does; chmod also closes ones made earlier.
+        home.activation.sigiroDirs =
+          let
+            dirs = lib.escapeShellArgs ([ cfg.dataDir ] ++ lib.optional isDarwin cfg.logDir);
+          in
+          lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            run mkdir -p -m 700 ${dirs}
+            run chmod 700 ${dirs}
+          '';
       }
 
       (lib.mkIf isDarwin {
@@ -178,6 +185,9 @@ in
             # Back off after a crash instead of restarting in a tight loop.
             ThrottleInterval = 30;
             ProcessType = "Background";
+            # 0077 in decimal: plists have no octal. Files sigiro creates are
+            # the user's alone.
+            Umask = 63;
             StandardOutPath = "${cfg.logDir}/sigiro.log";
             StandardErrorPath = "${cfg.logDir}/sigiro.err.log";
           };
@@ -194,6 +204,7 @@ in
             WorkingDirectory = cfg.dataDir;
             Restart = "on-failure";
             RestartSec = 5;
+            UMask = "0077";
             LimitNOFILE = 65536;
           };
           Install.WantedBy = [ "default.target" ];
