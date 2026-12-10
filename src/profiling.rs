@@ -509,9 +509,27 @@ mod tests {
     }
 
     /// The real samplers, end to end: CPU burned in this test shows up in the
-    /// next window's samples, as nanoseconds at the sampling period.
+    /// next window's samples, as nanoseconds at the sampling period. The
+    /// sampler sees the whole process, so the windows are compared on stacks
+    /// in this test only: other tests burn CPU on every core meanwhile, and
+    /// macOS samples carry no thread name to tell them apart. The work done by
+    /// collect itself, which runs in this test too, is left out.
     #[test]
     fn cpu_samples_cover_the_work_done_in_the_window() {
+        let this_test = "cpu_samples_cover_the_work_done_in_the_window";
+        let in_this_test = |samples: &[ExportSample]| -> i64 {
+            samples
+                .iter()
+                .filter(|s| s.frames.iter().any(|f| f.function.contains(this_test)))
+                .filter(|s| {
+                    !s.frames.iter().any(|f| {
+                        f.function.contains("CpuSampler>::collect")
+                            || f.function.contains("CpuSampler::collect")
+                    })
+                })
+                .map(|s| s.value)
+                .sum()
+        };
         let mut sampler = CpuSampler::new().unwrap();
         let started = std::time::Instant::now();
         let mut x = 1u64;
@@ -520,12 +538,12 @@ mod tests {
         }
         std::hint::black_box(x);
         let samples = sampler.collect().unwrap();
-        let total: i64 = samples.iter().map(|s| s.value).sum();
-        assert!(total > 0, "no CPU samples");
+        let total = in_this_test(&samples);
+        assert!(total > 0, "no CPU samples in {this_test}");
         assert!(samples.iter().all(|s| s.value % CPU_PERIOD_NANOS == 0));
         assert!(samples.iter().all(|s| !s.frames.is_empty()));
 
-        let again: i64 = sampler.collect().unwrap().iter().map(|s| s.value).sum();
+        let again = in_this_test(&sampler.collect().unwrap());
         assert!(
             again < total,
             "second window repeated the first: {again} >= {total}"
