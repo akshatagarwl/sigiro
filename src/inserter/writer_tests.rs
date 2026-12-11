@@ -588,3 +588,40 @@ async fn the_checkpoint_schedule_survives_writers_that_go_idle() {
     );
     router.shutdown_and_wait().await.unwrap();
 }
+
+/// A writer thread that panics drops the project's writer connection with it.
+/// The next request must open the project again, instead of failing with
+/// "writer already owned by a writer thread" until a restart. The test stands
+/// in a writer that had stopped taking requests and then panicked, which
+/// `/health` does not count as dead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_writer_that_panicked_while_exiting_does_not_stop_the_project_ingesting() {
+    let (_dir, pool) = local_pool();
+    let router = router(&pool, Duration::from_millis(200));
+    router.send(logs("p", &["before"]), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!router.writers.contains_key("p"), "idle writer exited");
+
+    let conn = pool.take_writer("p").unwrap();
+    let interrupt = conn.interrupt_handle();
+    let (tx, _rx) = std_mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let _conn = conn;
+        panic!("a bug in the writer's exit");
+    });
+    router.writers.insert(
+        "p".to_string(),
+        Arc::new(WriterHandle {
+            id: u64::MAX,
+            tx,
+            open: parking_lot::Mutex::new(false),
+            project_budget: Arc::new(Semaphore::new(1)),
+            interrupt,
+            thread: parking_lot::Mutex::new(Some(thread)),
+        }),
+    );
+
+    router.send(logs("p", &["after"]), None).await.unwrap();
+    assert_eq!(stored_logs(&pool, "p"), 2, "both commits are stored");
+    router.shutdown_and_wait().await.unwrap();
+}
