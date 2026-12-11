@@ -93,7 +93,7 @@ time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 regex = "1"
 hex = "0.4.3"
 libc = "0.2.184"
-fail = "0.5"
+fail = { version = "0.5", optional = true }
 flate2 = "1"
 parking_lot = "0.13"
 thiserror = "2"
@@ -132,7 +132,7 @@ tikv-jemallocator = { version = "0.7", features = ["profiling", "unprefixed_mall
 
 [features]
 # Named failure points for crash tests (src/failpoint.rs). Never in a release.
-failpoints = ["fail/failpoints"]
+failpoints = ["dep:fail", "fail/failpoints"]
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
