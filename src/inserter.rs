@@ -530,6 +530,9 @@ impl MsgRouter {
     /// slow final checkpoint) then leaves the next request to wait in its
     /// place, instead of opening a second writer while this one still holds
     /// the project's connection.
+    ///
+    /// A thread that panicked dropped that connection, so the project's
+    /// instance is dropped too and the caller opens the project again.
     async fn join_writer(&self, project_id: &str, handle: &Arc<WriterHandle>) {
         while handle
             .thread
@@ -543,6 +546,7 @@ impl MsgRouter {
             && thread.join().is_err()
         {
             tracing::error!(project_id, "writer thread panicked");
+            self.pool.discard_lost_writer(project_id);
         }
         self.writers
             .remove_if(project_id, |_, current| current.id == handle.id);

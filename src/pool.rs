@@ -749,6 +749,24 @@ impl ProjectPool {
         }
     }
 
+    /// Drop the project instance whose writer connection was lost with a
+    /// writer thread that panicked, so the next request opens the project
+    /// again. An instance that still has its writer connection is kept. No
+    /// `CHECKPOINT`: there is no writer connection to run it on, and every
+    /// committed row is already durable.
+    pub(crate) fn discard_lost_writer(&self, project_id: &str) {
+        if self
+            .connections
+            .remove_if(project_id, |_, entry| entry.writer.lock().is_none())
+            .is_some()
+        {
+            tracing::error!(
+                project_id,
+                "the project's writer connection was lost; it reopens on the next request"
+            );
+        }
+    }
+
     /// Remove a project's connection (for account deletion).
     #[tracing::instrument(skip(self), fields(project_id = %project_id))]
     pub fn remove(&self, project_id: &str) {
