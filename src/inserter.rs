@@ -699,10 +699,15 @@ struct MaintenanceSchedule {
 impl MaintenanceSchedule {
     fn from_config() -> Result<Self> {
         let fd_limit = crate::storage_health::open_files_limit();
-        Ok(Self::new(
+        let schedule = Self::new(
             Duration::from_secs(crate::config::checkpoint_interval_secs()?),
             fd_limit,
-        ))
+        );
+        Ok(Self {
+            idle: crate::failpoint::value("writer.idle_ms")
+                .map_or(schedule.idle, Duration::from_millis),
+            ..schedule
+        })
     }
 
     fn new(interval: Duration, fd_limit: Option<u64>) -> Self {
@@ -750,6 +755,7 @@ impl Writer {
         let mut exit = self.serve(&mut tables, &mut maintenance, rx);
 
         self.handle.close();
+        crate::failpoint::reach("writer.exit.closed");
         while exit != WriterExit::Invalidated
             && let Ok(command) = rx.try_recv()
         {
@@ -783,8 +789,10 @@ impl Writer {
             tracing::error!(project_id, ?exit, "writer stopped");
             return;
         }
+        crate::failpoint::reach("writer.exit.before_return");
         self.pool
             .return_writer(&project_id, tables.into_connection());
+        crate::failpoint::reach("writer.exit.after_return");
 
         if exit == WriterExit::Idle {
             self.writers
@@ -1103,11 +1111,14 @@ const IDLE_MERGE_BUDGET: Duration = Duration::from_secs(10);
 /// `merge_files` files, so a lake that already holds more files than the
 /// process may open still converges, one batch per attempt (#228).
 fn run_checkpoint(conn: &Connection, merge_files: u64) -> CheckpointOutcome {
-    let full = with_threads(conn, CHECKPOINT_THREADS, || {
-        conn.execute_batch("CHECKPOINT lake;")
-            .context("DuckLake CHECKPOINT failed")
+    let full = crate::failpoint::hit("checkpoint.before").and_then(|()| {
+        with_threads(conn, CHECKPOINT_THREADS, || {
+            conn.execute_batch("CHECKPOINT lake;")
+                .context("DuckLake CHECKPOINT failed")
+        })
     });
     let Err(error) = full else {
+        crate::failpoint::reach("checkpoint.after");
         return CheckpointOutcome::Done;
     };
     let fallback = with_threads(conn, CHECKPOINT_THREADS, || {
@@ -1131,6 +1142,7 @@ fn bounded_maintenance(conn: &Connection, merge_files: u64, budget: Duration) ->
             .with_context(|| format!("{sql} failed"))
     };
     step("CALL ducklake_flush_inlined_data('lake')")?;
+    crate::failpoint::hit("maintenance.after_flush")?;
     let merge =
         format!("CALL ducklake_merge_adjacent_files('lake', max_compacted_files => {merge_files})");
     let deadline = Instant::now() + budget;
@@ -1143,6 +1155,7 @@ fn bounded_maintenance(conn: &Connection, merge_files: u64, budget: Duration) ->
         }
         files = after;
     }
+    crate::failpoint::hit("maintenance.after_merge")?;
     step("CALL ducklake_cleanup_old_files('lake')")
 }
 
@@ -1352,6 +1365,7 @@ impl Tables {
         if new_keys.is_empty() && batches.values().flatten().all(|b| b.num_rows() == 0) {
             return Ok(Written::default());
         }
+        crate::failpoint::hit("ingest.before_begin")?;
         self.conn
             .execute_batch("BEGIN TRANSACTION;")
             .context("failed to begin the commit")?;
@@ -1384,9 +1398,11 @@ impl Tables {
             Ok(written)
         })();
         let committed = appended.and_then(|written| {
+            crate::failpoint::hit("ingest.before_commit")?;
             self.conn
                 .execute_batch("COMMIT;")
                 .context("failed to commit")?;
+            crate::failpoint::hit("ingest.after_commit")?;
             Ok(written)
         });
         if committed.is_err()

@@ -194,6 +194,9 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
+    #[cfg(feature = "failpoints")]
+    let _failpoints = sigiro::failpoint::setup();
+
     let serves = matches!(cli.command, None | Some(Command::Serve { .. }));
 
     #[cfg(unix)]
