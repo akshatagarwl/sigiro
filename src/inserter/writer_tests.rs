@@ -59,6 +59,20 @@ fn stored_logs(pool: &ProjectPool, project: &str) -> i64 {
         .unwrap()
 }
 
+/// Wait for the project's idle writer to exit. It returns its connection to
+/// the pool before it leaves `router.writers`. A fixed 1.5 s sleep was not
+/// enough on a loaded CI runner, where the idle maintenance can take longer.
+async fn wait_for_idle_exit(router: &MsgRouter, project: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while router.writers.contains_key(project) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "idle writer did not exit within 30 s"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_is_acknowledged_once_its_rows_are_committed() {
     let (_dir, pool) = local_pool();
@@ -130,8 +144,7 @@ async fn an_idle_writer_returns_its_connection_and_restarts_on_the_next_request(
         .unwrap();
     assert!(router.writers.contains_key("p"));
 
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!router.writers.contains_key("p"), "idle writer exited");
+    wait_for_idle_exit(&router, "p").await;
 
     pool.return_writer("p", pool.take_writer("p").expect("writer returned"));
 
@@ -155,8 +168,7 @@ async fn an_invalidated_database_reopens_on_the_next_request() {
     );
     let router = router(&pool, Duration::from_millis(200));
     router.send(logs("p", &["before"]), None).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!router.writers.contains_key("p"), "idle writer exited");
+    wait_for_idle_exit(&router, "p").await;
 
     let conn = pool.take_writer("p").unwrap();
     let doomed = dir.path().join("invalidated.duckdb");
@@ -538,8 +550,7 @@ async fn an_idle_writer_flushes_inlined_rows_without_a_full_checkpoint() {
     let router = router(&pool, Duration::from_millis(200));
     router.send(logs("p", &["one", "two"]), None).await.unwrap();
 
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!router.writers.contains_key("p"), "idle writer exited");
+    wait_for_idle_exit(&router, "p").await;
 
     let conn = pool.take_writer("p").expect("writer returned");
     let (files, inlined) = crate::storage_health::catalog_counts(&conn).unwrap();
@@ -599,8 +610,7 @@ async fn a_writer_that_panicked_while_exiting_does_not_stop_the_project_ingestin
     let (_dir, pool) = local_pool();
     let router = router(&pool, Duration::from_millis(200));
     router.send(logs("p", &["before"]), None).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!router.writers.contains_key("p"), "idle writer exited");
+    wait_for_idle_exit(&router, "p").await;
 
     let conn = pool.take_writer("p").unwrap();
     let interrupt = conn.interrupt_handle();
