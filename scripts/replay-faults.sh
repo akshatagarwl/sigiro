@@ -6,10 +6,6 @@
 # Usage: scripts/replay-faults.sh <cassette.jsonl> <sigiro> [out-dir] [scenario-name-regex]
 # Exit 0 when every scenario matches. Each scenario's dumps and server log stay
 # in out-dir/<name>.
-#
-# panic-at-writer-exit fails today: a writer thread that panics after it
-# stopped taking requests drops the project's writer connection, every later
-# request gets a 500 and /health still answers ready.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 cassette=${1:?usage: replay-faults.sh <cassette.jsonl> <sigiro> [out-dir] [scenario-name-regex]}
@@ -36,6 +32,7 @@ kill-at-writer-exit     |4|REPLAY_FAILPOINTS=writer.idle_ms=return(1);writer.exi
 kill-before-conn-return |4|REPLAY_FAILPOINTS=writer.idle_ms=return(1);writer.exit.before_return=2*off->return(kill)
 kill-after-conn-return  |4|REPLAY_FAILPOINTS=writer.idle_ms=return(1);writer.exit.after_return=2*off->return(kill)
 panic-at-writer-exit    |4|REPLAY_FAILPOINTS=writer.idle_ms=return(1);writer.exit.before_return=2*off->1*panic->off
+panic-in-commit         |4|REPLAY_FAILPOINTS=ingest.before_commit=5*off->1*panic->off
 '
 
 status=0
