@@ -255,6 +255,31 @@ What Kani proves in about a second, and what it does not finish:
 * The check stops any harness after a minute. One that needs longer has the
   wrong shape: split the input range or weaken the property.
 
+## Replay and fault tests
+
+A replay test sends one recorded OTLP request stream (a cassette) to two
+servers and compares every stored row, so it needs no assertions about what
+ingest should store, only that two runs agree.
+
+* `scripts/replay-cassette.sh <out.jsonl>` writes a deterministic cassette of
+  traces, logs and metrics.
+* `scripts/replay-diff.sh <cassette> <sigiro-a> <sigiro-b>` replays it into
+  both binaries and diffs the tables. Pass two builds to see every row a
+  change altered, or one build twice with faults on the second side:
+  concurrent clients, kills, pauses and failure points.
+* `scripts/replay-faults.sh <cassette> <sigiro>` runs every fault scenario
+  and prints one line each. It needs a binary built with
+  `cargo build --features failpoints`.
+
+A failure point is a named place where a test ends the process, fails the
+operation, sleeps or panics (`src/failpoint.rs`). Without the `failpoints`
+feature the points do nothing, and no release is built with it. When a bug
+depends on where a crash or an error lands, add a point there with
+`failpoint::hit` or `failpoint::reach` and a scenario for it.
+
+These scripts are not part of `nix flake check`; run them by hand after a
+change to ingest, checkpointing or the writer's lifecycle.
+
 ## Changesets
 
 The changelog comes from
