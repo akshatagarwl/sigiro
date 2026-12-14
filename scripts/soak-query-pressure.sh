@@ -29,7 +29,7 @@ rm -rf "$out/ingest" "$out/queries" "$out/rss.kb" "$out/stop"
 mkdir -p "$out/home" "$out/data" "$out/ingest" "$out/queries"
 
 # shellcheck disable=SC2086
-env -i PATH="$PATH" HOME="$out/home" SIGIRO_BIND=127.0.0.1 SIGIRO_AGENT_LOGS=off \
+env -i PATH="$PATH" HOME="$out/home" SIGIRO_BIND=127.0.0.1 SIGIRO_AGENT_LOGS=off SIGIRO_HOST_METRICS=off \
   SIGIRO_DUCKDB_MEMORY_LIMIT="${PRESSURE_MEMORY_LIMIT:-512MB}" \
   SIGIRO_DUCKDB_THREADS="${PRESSURE_THREADS:-4}" RUST_LOG=info ${PRESSURE_EXTRA_ENV:-} \
   "$binary" serve --data-dir "$out/data" --http-port "$http" \

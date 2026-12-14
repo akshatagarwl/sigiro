@@ -785,6 +785,62 @@ pub(crate) async fn ingest_trace_json(
     Ok(rows)
 }
 
+/// Store one OTLP protobuf metrics export that sigiro produced itself (host
+/// metrics, `crate::host_metrics`), on the same path as an OTLP/HTTP request.
+pub(crate) async fn ingest_metrics_proto(
+    router: &MsgRouter,
+    project_id: &str,
+    body: Bytes,
+) -> anyhow::Result<()> {
+    let request_key = RequestKey::of("metrics", &body);
+    let batches = transform_metrics(router.workloads(), body, InputFormat::Protobuf)
+        .await
+        .map_err(|status| anyhow::anyhow!("invalid metrics export: {}", status.message()))?;
+    if let Some(skipped) = metric_partial_success(project_id, &batches.skipped) {
+        anyhow::bail!("metrics export rejected points: {}", skipped.error_message);
+    }
+    if !metric_batches_have_data(&batches) {
+        return Ok(());
+    }
+    router
+        .send(
+            IngestMsg::Metrics {
+                project_id: project_id.to_string(),
+                batches,
+            },
+            Some(request_key),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("failed to store metrics: {error}"))
+}
+
+/// Store one OTLP protobuf logs export that sigiro produced itself (launchd
+/// job changes, `crate::host_metrics`), on the same path as an OTLP/HTTP
+/// request.
+pub(crate) async fn ingest_logs_proto(
+    router: &MsgRouter,
+    project_id: &str,
+    body: Bytes,
+) -> anyhow::Result<()> {
+    let request_key = RequestKey::of("logs", &body);
+    let (batch, _rejected) = transform_logs(router.workloads(), body, InputFormat::Protobuf)
+        .await
+        .map_err(|status| anyhow::anyhow!("invalid logs export: {}", status.message()))?;
+    if batch.num_rows() == 0 {
+        return Ok(());
+    }
+    router
+        .send(
+            IngestMsg::Logs {
+                project_id: project_id.to_string(),
+                batch,
+            },
+            Some(request_key),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("failed to store logs: {error}"))
+}
+
 #[instrument(skip_all, fields(endpoint = "/v1/logs"))]
 async fn otlp_http_logs(
     State(state): State<Arc<OtlpHttpState>>,

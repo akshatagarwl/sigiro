@@ -115,6 +115,16 @@ each span names the log file and record to find the text in. A log too large
 to read in 1 GB of memory is skipped with a warning.
 `SIGIRO_AGENT_LOGS=off` turns this off.
 
+It also samples the machine it runs on once a minute into the `default`
+project, as `service.name` `sigiro.host`: the semantic conventions' `system.*`
+metrics for CPU utilization and load, memory, swap, each disk, each network
+interface, the process count and the uptime. On macOS it adds
+`launchd.job.count` for the user's `gui/<uid>` and `user/<uid>` domains, and a
+log record (`event.name` `launchd.job.change`) for each job that starts, stops
+or restarts, with its label, pid, previous pid and last exit status. Only
+counters and job labels are stored, never command lines or environments.
+`SIGIRO_HOST_METRICS=off` turns this off.
+
 These settings are environment variables only, read once at start:
 
 | Variable                            | Default                    | Meaning                                                                     |
@@ -131,6 +141,7 @@ These settings are environment variables only, read once at start:
 | `SIGIRO_MAX_INGEST_BODY_BYTES`      | `8388608` (8 MiB)          | Largest request body, after decompression                                   |
 | `SIGIRO_SHUTDOWN_TIMEOUT_SECS`      | `5`                        | One deadline for all writers to stop at shutdown                            |
 | `SIGIRO_AGENT_LOGS`                 | `on`                       | Read coding-agent session logs into traces. `off` turns it off              |
+| `SIGIRO_HOST_METRICS`               | `on`                       | Sample this machine's metrics and launchd jobs. `off` turns it off          |
 
 The data directory records a storage format version. Before 1.0, sigiro does
 not migrate stored telemetry: a release with a new format refuses to start on

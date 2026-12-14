@@ -634,6 +634,12 @@ pub async fn run_servers(
             Arc::clone(&init_complete),
         ));
     }
+    if crate::host_metrics::enabled()? {
+        tokio::spawn(crate::host_metrics::run(
+            Arc::clone(&router),
+            Arc::clone(&init_complete),
+        ));
+    }
 
     let edge_bind = if query_surface == crate::config::QuerySurface::Quack {
         let raw_bind = crate::config::QUACK_BIND

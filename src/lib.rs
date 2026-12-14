@@ -10,6 +10,7 @@ pub mod disk_gate;
 pub(crate) mod docs;
 pub mod docs_mcp;
 pub mod federate;
+pub mod host_metrics;
 
 pub mod ingest;
 pub mod ingest_keys;

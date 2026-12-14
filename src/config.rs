@@ -487,6 +487,14 @@ pub(crate) static RETENTION_DAYS: Envar<u32> =
 pub(crate) static AGENT_LOGS: Envar<String> =
     Envar::on_startup("SIGIRO_AGENT_LOGS", || EnvarDef::Default("on".to_string()));
 
+/// Host metrics. "on" (default): `sigiro serve` samples the machine it runs on
+/// every minute (CPU, memory, swap, disks, network, processes, uptime, and on
+/// macOS the launchd jobs of the user's gui and user domains) and stores them
+/// in the `default` project (`crate::host_metrics`). "off": it does not.
+pub(crate) static HOST_METRICS: Envar<String> = Envar::on_startup("SIGIRO_HOST_METRICS", || {
+    EnvarDef::Default("on".to_string())
+});
+
 /// Which cross-project query surface (if any) this node exposes.
 /// - "none" (default): no cross-project query surface.
 /// - "quack": the DuckDB `quack` extension serves this node's DuckLake data
