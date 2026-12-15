@@ -38,6 +38,7 @@ use duckdb::Connection;
 use crate::inserter::MsgRouter;
 
 mod content;
+pub mod search;
 
 const READ_SQL: &str = include_str!("agent_logs/read.sql");
 const DERIVE_SQL: &str = include_str!("agent_logs/derive.sql");

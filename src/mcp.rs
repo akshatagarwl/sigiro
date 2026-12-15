@@ -62,6 +62,17 @@ pub struct DescribeServiceArgs {
     pub(crate) hours: Option<u32>,
 }
 
+#[derive(Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct SearchAgentLogsArgs {
+    /// Up to 16 terms; a field matches when it holds any of them.
+    pub(crate) terms: Vec<String>,
+    /// Hours to search, ending now. Default 168 (a week), at most 2160.
+    pub(crate) hours: Option<u32>,
+    /// Hits to return, best first. Default 20, at most 100.
+    pub(crate) limit: Option<u32>,
+}
+
 /// The MCP tool surface over a running sigiro server.
 #[derive(Clone)]
 pub struct SigiroMcp {
@@ -286,6 +297,33 @@ An unknown name fails with the closest known names."
     }
 
     #[tool(
+        description = "Search what coding agents (pi, Claude Code) did in past sessions on \
+this server: their prompts, replies, and each tool call's input and output, as stored \
+(redacted). Pass several terms: the words you expect the text to hold, not a description of \
+it, plus likely identifiers, error codes and messages, file names, commands and tool names \
+(for example [\"memory limit\", \"code: 241\", \"MEMORY_LIMIT_EXCEEDED\", \"clickhouse\"]). \
+A term matches case-insensitively, as a whole word when it starts and ends with a letter, \
+digit or `_`. Hits rank by how many terms they match and how rare those are, then by \
+recency. Each hit has `field` (prompt, reply, tool_input or tool_output), the `matched` \
+terms, `snippets` of text around them, its `span_name`, the run's `session_id` and `cwd`, \
+and `trace_id` and `span_id` for reading the whole run with `run_query`. `timestamp` is in \
+microseconds. Search again with the words the snippets show to narrow down."
+    )]
+    async fn search_agent_logs(
+        &self,
+        Parameters(args): Parameters<SearchAgentLogsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let search = crate::agent_logs::search::Search::new(args.terms, args.hours, args.limit)
+            .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
+        let hits = self
+            .client
+            .search_agent_logs(&search)
+            .await
+            .map_err(|e| upstream_error("search_agent_logs failed", &e))?;
+        json_result(&hits)
+    }
+
+    #[tool(
         description = "Execute read-only SQL against allowlisted telemetry tables: one \
 SELECT, WITH, DESCRIBE or SUMMARIZE statement. On a self-hosted server, `DESCRIBE sigiro_spans` \
 lists a table's columns (information_schema is not readable). Read attributes with \
@@ -316,7 +354,8 @@ impl ServerHandler for SigiroMcp {
         info.instructions = Some(
             "Observability tools over a sigiro server. Use `list_services` to find a \
 service, `describe_service` to learn its attribute keys and metric shapes, then `run_query` \
-to inspect its raw telemetry. Bound every query by \
+to inspect its raw telemetry. `search_agent_logs` finds past coding-agent work by its words. \
+Bound every query by \
 `timestamp` with TIMESTAMPTZ values (`now() - INTERVAL '1 hour'`, or `make_timestamptz(<µs>)`); \
 comparing it to a bare integer fails. Query results render timestamps, `duration` and \
 intervals in MICROSECONDS."

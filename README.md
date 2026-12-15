@@ -201,7 +201,7 @@ curl -s localhost:9999/v1/query --data-binary \
 ```
 
 Give your agent the MCP server (`list_services`, `describe_service`, `run_query`,
-plus docs search) and the `debug-with-sigiro` skill:
+`search_agent_logs`, plus docs search) and the `debug-with-sigiro` skill:
 
 ```bash
 claude mcp add sigiro -- sigiro mcp   # or: codex mcp add …, pi mcp add …
