@@ -50,6 +50,7 @@ use crate::types::{IngestMsg, SignalTable};
 use sigiro_core::drain::DrainTree;
 
 pub use crate::disk_gate::DiskCapacityState;
+use crate::storage_health::HealthRefresher;
 pub use crate::storage_health::StorageHealth;
 
 /// Errors from the ingest router.
@@ -99,8 +100,9 @@ const WRITER_IDLE: Duration = Duration::from_secs(60);
 /// when the request is dropped.
 const WRITER_EXIT_POLL: Duration = Duration::from_millis(20);
 
-/// How often a busy writer re-reads its data-file and inlined-row counts for
-/// `/health` and metrics. Each read is a few catalog queries.
+/// How often a busy writer asks for its data-file and inlined-row counts for
+/// `/health` and metrics to be read again, on the project's
+/// [`HealthRefresher`] thread.
 const HEALTH_REFRESH: Duration = Duration::from_secs(10);
 
 /// Bytes per semaphore permit. Permits are counted in KiB so a budget of
@@ -746,8 +748,14 @@ impl Writer {
             .remove(&project_id)
             .map_or_else(|| Maintenance::new(self.schedule), |(_, state)| state);
         let readers = self.pool.get_project(&project_id).ok();
-        self.health.refresh(&project_id, &tables.conn);
-        let mut exit = self.serve(&mut tables, &mut maintenance, rx);
+        let refresher = HealthRefresher::start(&project_id, &tables.conn, Arc::clone(&self.health));
+        let refresh_health = || {
+            if let Some(refresher) = &refresher {
+                refresher.request();
+            }
+        };
+        refresh_health();
+        let mut exit = self.serve(&mut tables, &mut maintenance, rx, &refresh_health);
 
         self.handle.close();
         while exit != WriterExit::Invalidated
@@ -762,6 +770,7 @@ impl Writer {
         if exit == WriterExit::Idle && maintenance.dirty() {
             maintenance.before_idle_exit(&project_id, &tables.conn, &self.health);
         }
+        drop(refresher);
         self.maintenance_state
             .insert(project_id.clone(), maintenance);
         if let Err(error) = tables.end_failed_transaction() {
@@ -798,6 +807,7 @@ impl Writer {
         tables: &mut Tables,
         maintenance: &mut Maintenance,
         rx: &std_mpsc::Receiver<WriterCommand>,
+        refresh_health: &dyn Fn(),
     ) -> WriterExit {
         let mut last_activity = Instant::now();
         let mut last_refresh = Instant::now();
@@ -818,11 +828,12 @@ impl Writer {
             let now = Instant::now();
             if maintenance.is_due(now) {
                 maintenance.checkpoint(&self.project_id, &tables.conn, &self.health);
+                refresh_health();
                 last_refresh = Instant::now();
             } else if now >= last_activity + self.schedule.idle {
                 return WriterExit::Idle;
             } else if now >= last_refresh + HEALTH_REFRESH {
-                self.health.refresh(&self.project_id, &tables.conn);
+                refresh_health();
                 last_refresh = now;
             }
         }
@@ -1030,7 +1041,6 @@ impl Maintenance {
                 );
             }
         }
-        health.refresh(project_id, conn);
     }
 
     fn checkpoint(&mut self, project_id: &str, conn: &Connection, health: &StorageHealth) {
@@ -1068,7 +1078,6 @@ impl Maintenance {
                 );
             }
         }
-        health.refresh(project_id, conn);
     }
 }
 
