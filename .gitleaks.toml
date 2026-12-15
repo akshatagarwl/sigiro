@@ -26,5 +26,11 @@ regexes = [
 description = "Atuin's redaction tests, vendored: fake credentials the redactor must catch"
 paths = [
   '''^src/secrets\.rs$''',
-  '''^src/secrets/[a-z]+\.rs$''',
+  '''^src/secrets/(files|structural|vendors)\.rs$''',
+]
+
+[[allowlists]]
+description = "Kingfisher's rule catalog, vendored: credential patterns and the placeholders their filters keep"
+paths = [
+  '''^src/secrets/kingfisher/rules\.json$''',
 ]
