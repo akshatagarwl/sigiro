@@ -140,17 +140,7 @@ impl Sampler {
         let mut metrics = self.system_metrics(now);
         let logs = self.launchd(now, &mut metrics);
         (
-            ExportMetricsServiceRequest {
-                resource_metrics: vec![ResourceMetrics {
-                    resource: Some(self.resource.clone()),
-                    scope_metrics: vec![ScopeMetrics {
-                        scope: Some(scope()),
-                        metrics,
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }],
-            },
+            self.metrics_export(metrics),
             logs.map(|records| ExportLogsServiceRequest {
                 resource_logs: vec![ResourceLogs {
                     resource: Some(self.resource.clone()),
@@ -163,6 +153,20 @@ impl Sampler {
                 }],
             }),
         )
+    }
+
+    fn metrics_export(&self, metrics: Vec<Metric>) -> ExportMetricsServiceRequest {
+        ExportMetricsServiceRequest {
+            resource_metrics: vec![ResourceMetrics {
+                resource: Some(self.resource.clone()),
+                scope_metrics: vec![ScopeMetrics {
+                    scope: Some(scope()),
+                    metrics,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        }
     }
 
     fn system_metrics(&mut self, now: u64) -> Vec<Metric> {
@@ -348,17 +352,9 @@ impl Sampler {
         let mut counts = Vec::new();
         let mut records = Vec::new();
         for domain in [format!("gui/{uid}"), format!("user/{uid}")] {
-            let output = std::process::Command::new("/bin/launchctl")
-                .args(["print", &domain])
-                .output();
-            let text = match output {
-                Ok(output) if output.status.success() => {
-                    String::from_utf8_lossy(&output.stdout).into_owned()
-                }
-                Ok(_) | Err(_) => {
-                    tracing::debug!(domain, "host metrics: launchd domain not readable");
-                    continue;
-                }
+            let Some(text) = launchctl_print(&domain) else {
+                tracing::debug!(domain, "host metrics: launchd domain not readable");
+                continue;
             };
             let jobs = parse_services(&text);
             let running = jobs.values().filter(|job| job.pid.is_some()).count();
@@ -388,6 +384,54 @@ impl Sampler {
     fn launchd(&mut self, _now: u64, _metrics: &mut [Metric]) -> Option<Vec<LogRecord>> {
         None
     }
+}
+
+/// How long `launchctl print` may take before the domain is skipped for this
+/// sample: launchd can stall it, and a stuck call would stop every later sample.
+#[cfg(target_os = "macos")]
+const LAUNCHCTL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// `launchctl print <domain>`, or `None` if it fails or takes longer than
+/// [`LAUNCHCTL_TIMEOUT`] (it is then killed).
+#[cfg(target_os = "macos")]
+fn launchctl_print(domain: &str) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("/bin/launchctl")
+        .args(["print", domain])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).map(|_| text)
+    });
+    let deadline = std::time::Instant::now() + LAUNCHCTL_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) | Err(_) => {
+                if let Err(error) = child.kill() {
+                    tracing::debug!(domain, "host metrics: could not stop launchctl: {error}");
+                }
+                if let Err(error) = child.wait() {
+                    tracing::debug!(domain, "host metrics: could not reap launchctl: {error}");
+                }
+                break None;
+            }
+        }
+    };
+    let text = reader.join().ok()?.ok()?;
+    status
+        .filter(std::process::ExitStatus::success)
+        .map(|_| text)
 }
 
 /// One launchd job as `launchctl print <domain>` lists it under `services`.
@@ -779,7 +823,8 @@ mod tests {
     #[test]
     fn a_host_sample_is_a_metrics_export_sigiro_stores() {
         let mut sampler = Sampler::new();
-        let (metrics, _) = sampler.sample(unix_nanos(SystemTime::now()));
+        let sampled = sampler.system_metrics(unix_nanos(SystemTime::now()));
+        let metrics = sampler.metrics_export(sampled);
         let names: Vec<&str> = metrics.resource_metrics[0].scope_metrics[0]
             .metrics
             .iter()
