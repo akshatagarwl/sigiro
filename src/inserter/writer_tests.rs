@@ -51,7 +51,7 @@ fn router(pool: &Arc<ProjectPool>, idle: Duration) -> MsgRouter {
 
 fn stored_logs(pool: &ProjectPool, project: &str) -> i64 {
     let readers = pool.create_project(project).unwrap();
-    let reader = readers.get();
+    let reader = readers.get().unwrap();
     reader
         .query_row("SELECT count(*) FROM lake.sigiro_logs", [], |row| {
             row.get(0)

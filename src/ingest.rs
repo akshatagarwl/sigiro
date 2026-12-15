@@ -568,6 +568,7 @@ fn router_error_http_status(error: &RouterError) -> StatusCode {
         RouterError::DiskCapacityExceeded => StatusCode::INSUFFICIENT_STORAGE,
         RouterError::QueueFull { .. }
         | RouterError::CommitFailed { .. }
+        | RouterError::CommitTimedOut { .. }
         | RouterError::WriterStopped { .. } => StatusCode::SERVICE_UNAVAILABLE,
         RouterError::Admission(_) => StatusCode::TOO_MANY_REQUESTS,
         RouterError::ConnectionFailed { .. } => StatusCode::INTERNAL_SERVER_ERROR,
@@ -581,6 +582,7 @@ fn router_error_grpc_status(error: &RouterError) -> Status {
         RouterError::DiskCapacityExceeded => Status::resource_exhausted("disk capacity exceeded"),
         RouterError::QueueFull { .. }
         | RouterError::CommitFailed { .. }
+        | RouterError::CommitTimedOut { .. }
         | RouterError::WriterStopped { .. } => Status::unavailable(error.to_string()),
         RouterError::Admission(_) => Status::resource_exhausted(error.to_string()),
         RouterError::ConnectionFailed { .. } => Status::internal("ingest failed"),

@@ -7,7 +7,18 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// The longest a caller waits for a free reader or for the query validator.
+/// Every wait in sigiro has a bound: a caller that
+/// waited forever here held its query admission permit forever, so one stuck
+/// statement could use up every query slot.
+pub(crate) const READER_WAIT: Duration = Duration::from_secs(30);
+
+/// The longest a caller waits for another caller to finish opening the same
+/// project. Opening attaches the catalog and may migrate it, which is slower
+/// than a query but still finite.
+pub(crate) const PROJECT_OPEN_WAIT: Duration = Duration::from_secs(120);
 
 /// Per-project DuckDB connection pool.
 /// Each project gets its own DuckLake catalog + Parquet directory for data isolation.
@@ -129,20 +140,46 @@ impl ReaderPool {
     }
 
     /// Check `sql` against the `/v1/query` policy without running it.
-    pub fn check(&self, sql: &str) -> Result<(), crate::query_policy::QueryRejected> {
-        crate::query_policy::check(&self.inner.validator.lock(), sql)
+    /// A refusal is a [`crate::query_policy::QueryRejected`] inside the error.
+    pub fn check(&self, sql: &str) -> Result<()> {
+        let validator = self
+            .inner
+            .validator
+            .try_lock_for(READER_WAIT)
+            .with_context(|| {
+                format!(
+                    "the query validator was busy for {}s; retry",
+                    READER_WAIT.as_secs()
+                )
+            })?;
+        crate::query_policy::check(&validator, sql)?;
+        Ok(())
     }
 
-    pub fn get(&self) -> ReaderConnection {
+    /// A free reader, waiting up to [`READER_WAIT`] for one.
+    pub fn get(&self) -> Result<ReaderConnection> {
+        self.get_within(READER_WAIT)
+    }
+
+    fn get_within(&self, wait: Duration) -> Result<ReaderConnection> {
+        let deadline = Instant::now() + wait;
         let mut available = self.inner.available.lock();
         loop {
             if let Some(conn) = available.pop() {
-                return ReaderConnection {
+                return Ok(ReaderConnection {
                     conn: Some(conn),
                     pool: Arc::clone(&self.inner),
-                };
+                });
             }
-            self.inner.ready.wait(&mut available);
+            if self
+                .inner
+                .ready
+                .wait_until(&mut available, deadline)
+                .timed_out()
+                && available.is_empty()
+            {
+                anyhow::bail!("every reader was busy for {}ms; retry", wait.as_millis());
+            }
         }
     }
 
@@ -303,6 +340,7 @@ impl ProjectPool {
             return Ok(opened);
         }
 
+        let open_deadline = Instant::now() + PROJECT_OPEN_WAIT;
         let mut initializing = self.initializing.lock();
         loop {
             if let Some(opened) = self.existing_project(project_id, take_writer)? {
@@ -311,7 +349,16 @@ impl ProjectPool {
             if initializing.insert(project_id.to_string()) {
                 break;
             }
-            self.initialized.wait(&mut initializing);
+            if self
+                .initialized
+                .wait_until(&mut initializing, open_deadline)
+                .timed_out()
+            {
+                anyhow::bail!(
+                    "project {project_id} was still opening after {}s; retry",
+                    PROJECT_OPEN_WAIT.as_secs()
+                );
+            }
         }
         drop(initializing);
         let _initialization = ProjectInitialization {
@@ -432,7 +479,7 @@ impl ProjectPool {
     /// one long-lived dedicated connection for the life of the process —
     /// not one borrowed from, and competing with, the bounded reader pool.
     pub(crate) fn clone_connection(&self, project_id: &str) -> Result<Connection> {
-        let reader = self.get_project(project_id)?.get();
+        let reader = self.get_project(project_id)?.get()?;
         let conn = reader
             .try_clone()
             .context("failed to clone DuckDB connection for the quack query surface")?;
@@ -842,4 +889,54 @@ pub(crate) fn set_ducklake_catalog_policy(conn: &Connection, retention_days: u32
          CALL lake.set_option('data_inlining_row_limit', 0, table_name => 'sigiro_profiles');"
     ))
     .context("failed to set DuckLake catalog policy")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A local project's readers, all but one held by the returned guards.
+    fn readers_with_one_free() -> (tempfile::TempDir, ReaderPool, Vec<ReaderConnection>) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let pool = ProjectPool::new(data, 8, crate::storage::StorageMode::local());
+        let readers = pool.create_project("p").unwrap();
+        let mut held = Vec::new();
+        while let Ok(reader) = readers.get_within(Duration::ZERO) {
+            held.push(reader);
+        }
+        assert!(!held.is_empty());
+        drop(held.pop());
+        (dir, readers, held)
+    }
+
+    #[test]
+    fn a_caller_waiting_for_a_reader_gives_up_at_its_deadline() {
+        let (_dir, readers, _held_but_one) = readers_with_one_free();
+        let _held = readers.get().unwrap();
+
+        let started = Instant::now();
+        let error = readers
+            .get_within(Duration::from_millis(100))
+            .err()
+            .expect("no reader is free");
+        assert!(
+            error.to_string().contains("every reader was busy"),
+            "{error:#}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_reader_returned_before_the_deadline_is_handed_to_the_waiter() {
+        let (_dir, readers, _held_but_one) = readers_with_one_free();
+        let held = readers.get().unwrap();
+        let waiter = {
+            let readers = readers.clone();
+            std::thread::spawn(move || readers.get_within(Duration::from_secs(5)).map(|_| ()))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        drop(held);
+        waiter.join().unwrap().unwrap();
+    }
 }

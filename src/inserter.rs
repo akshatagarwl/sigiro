@@ -79,6 +79,11 @@ pub enum RouterError {
     /// may retry it. Maps to HTTP 503 / gRPC `unavailable`.
     #[error("commit failed for project {project_id}: {message}")]
     CommitFailed { project_id: String, message: String },
+    /// The writer did not commit this request within [`COMMIT_WAIT`]. It may
+    /// still commit it; a retry is then recognised by its request key and not
+    /// stored twice. Maps to HTTP 503 / gRPC `unavailable`.
+    #[error("project {project_id} did not commit within {}s; retry", COMMIT_WAIT.as_secs())]
+    CommitTimedOut { project_id: String },
     /// Expensive work reached its process-wide concurrency budget.
     #[error(transparent)]
     Admission(#[from] crate::workload::AdmissionError),
@@ -90,6 +95,11 @@ const GROUP_COMMIT_BYTES: usize = 8 * 1024 * 1024;
 
 /// How long a request waits for queued-bytes permits before it is rejected.
 const QUEUE_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a queued request waits for its commit. A writer stuck in one
+/// DuckDB statement used to hold every request's connection open until the
+/// statement finished, eight minutes in the stall this bound came from.
+const COMMIT_WAIT: Duration = Duration::from_secs(60);
 
 /// A writer with no requests and no maintenance due for this long exits and
 /// returns its connection, so the project can be evicted (#190).
@@ -605,7 +615,10 @@ impl MsgRouter {
             _permit: permit,
         });
         self.submit(&project_id, WriterCommand::Ingest(job)).await?;
-        match committed.await {
+        let Ok(committed) = tokio::time::timeout(COMMIT_WAIT, committed).await else {
+            return Err(RouterError::CommitTimedOut { project_id });
+        };
+        match committed {
             Ok(Ok(())) => {}
             Ok(Err(message)) => {
                 return Err(RouterError::CommitFailed {
