@@ -1,0 +1,8 @@
+id: no-unbounded-condvar-wait-rust
+language: rust
+severity: error
+message: "A condition variable wait needs a deadline: use wait_until or wait_for and handle the timeout."
+note: "Every wait in sigiro has a bound (docs/limits.md). A wait without one turned a slow DuckDB statement into a server that stopped answering."
+files: ["src/**", "crates/**", "tests/**"]
+rule:
+  pattern: $CONDVAR.wait(&mut $GUARD)

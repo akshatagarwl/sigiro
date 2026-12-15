@@ -1,0 +1,17 @@
+id: no-unbounded-condvar-wait-rust
+valid:
+  - |
+    fn f() {
+        if ready.wait_until(&mut available, deadline).timed_out() {
+            return;
+        }
+    }
+  - |
+    fn f() { let _ = ready.wait_for(&mut available, WAIT); }
+  - |
+    fn f() { let _ = child.wait(); }
+invalid:
+  - |
+    fn f() { ready.wait(&mut available); }
+  - |
+    fn f() { self.inner.ready.wait(&mut available); }
