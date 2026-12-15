@@ -5,6 +5,7 @@
 //! ingest: a failing checkpoint is retried with backoff and reported, while
 //! the rows keep committing (#228).
 
+use crate::stall::{Step, Watchdog};
 use dashmap::DashMap;
 use duckdb::Connection;
 use opentelemetry::KeyValue;
@@ -164,19 +165,26 @@ pub(crate) struct HealthRefresher {
 }
 
 impl HealthRefresher {
-    /// Start refreshing `project_id`'s counts from a clone of `conn`.
+    /// Start refreshing `project_id`'s counts from a clone of `conn`. The
+    /// thread waits for requests for as long as the refresher lives: its
+    /// channel closes when the refresher is dropped. The watchdog interrupts
+    /// a count that passes its limit.
     pub(crate) fn start(
         project_id: &str,
         conn: &Connection,
         health: Arc<StorageHealth>,
+        watchdog: &Watchdog,
     ) -> Option<Self> {
         let project = project_id.to_string();
-        Self::spawn(project_id, conn, move |conn| health.refresh(&project, conn))
+        Self::spawn(project_id, conn, watchdog, move |conn| {
+            health.refresh(&project, conn);
+        })
     }
 
     fn spawn(
         project_id: &str,
         conn: &Connection,
+        watchdog: &Watchdog,
         refresh: impl Fn(&Connection) + Send + 'static,
     ) -> Option<Self> {
         let conn = match conn.try_clone() {
@@ -187,11 +195,13 @@ impl HealthRefresher {
             }
         };
         let interrupt = conn.interrupt_handle();
+        let activity = watchdog.watch(project_id, Arc::clone(&interrupt));
         let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
         let spawned = std::thread::Builder::new()
             .name(format!("sigiro-health-{project_id}"))
             .spawn(move || {
                 while rx.recv().is_ok() {
+                    let _step = activity.begin(Step::HealthRefresh);
                     refresh(&conn);
                 }
             });
@@ -307,7 +317,8 @@ mod tests {
         let conn = crate::pool::open_duckdb().unwrap();
         let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = Arc::clone(&runs);
-        let refresher = HealthRefresher::spawn("p", &conn, move |_| {
+        let watchdog = Watchdog::start(crate::stall::StepLimits::DEFAULT);
+        let refresher = HealthRefresher::spawn("p", &conn, &watchdog, move |_| {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::sleep(std::time::Duration::from_millis(300));
         })
@@ -333,7 +344,8 @@ mod tests {
     fn the_counts_are_read_on_the_refresher_thread() {
         let conn = crate::pool::open_duckdb().unwrap();
         let (seen_tx, seen_rx) = std::sync::mpsc::channel();
-        let refresher = HealthRefresher::spawn("p", &conn, move |_| {
+        let watchdog = Watchdog::start(crate::stall::StepLimits::DEFAULT);
+        let refresher = HealthRefresher::spawn("p", &conn, &watchdog, move |_| {
             let name = std::thread::current().name().map(str::to_owned);
             let _ignored = seen_tx.send(name).is_ok();
         })
