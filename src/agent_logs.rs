@@ -8,13 +8,17 @@
 //! OpenTelemetry GenAI semantic conventions. `SIGIRO_AGENT_LOGS=off` turns it
 //! off.
 //!
-//! Only names, timings, token counts, ids and the harness's error lines are
-//! stored. Prompts, responses and tool arguments are never read: each span
-//! records the log file and the record id to find the text by.
+//! Names, timings, token counts, ids and the harness's error lines are
+//! stored, and, unless `SIGIRO_AGENT_LOGS_CONTENT=off`, the conversation and
+//! the tool calls, as Atuin Threads keeps them: redacted with Atuin's
+//! patterns, held to 64 KiB each, and less of a call that involves a
+//! credential (see [`content`]). Reasoning and system prompts are never kept.
+//! Each span also records the log file and the record id to find the full
+//! record by.
 //!
 //! `agent_logs/read.sql` reads the logs with the quackie_stack extension
 //! (compiled into sigiro's DuckDB), which knows each agent's log format, and
-//! keeps only the metadata above. Its memory follows the largest file: a log
+//! keeps only what is above. Its memory follows the largest file: a log
 //! that does not fit the reader's memory limit is skipped with a warning.
 //! `agent_logs/derive.sql` shapes finished runs into OTLP/JSON exports. Both run in a DuckDB instance of their own that can read only the
 //! agents' log directories. The exports then take the same ingest path as an
@@ -32,6 +36,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use duckdb::Connection;
 
 use crate::inserter::MsgRouter;
+
+mod content;
 
 const READ_SQL: &str = include_str!("agent_logs/read.sql");
 const DERIVE_SQL: &str = include_str!("agent_logs/derive.sql");
@@ -74,6 +80,18 @@ pub fn enabled() -> Result<bool> {
     }
 }
 
+/// Whether `SIGIRO_AGENT_LOGS_CONTENT` keeps the conversation and tool calls.
+pub fn content_enabled() -> Result<bool> {
+    let value = crate::config::AGENT_LOGS_CONTENT
+        .value()
+        .map_err(anyhow::Error::from)?;
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" | "1" | "true" => Ok(true),
+        "off" | "0" | "false" => Ok(false),
+        other => anyhow::bail!("SIGIRO_AGENT_LOGS_CONTENT must be on or off, not {other:?}"),
+    }
+}
+
 /// The agents' log directories that exist on this machine.
 pub fn log_dirs() -> Vec<LogDir> {
     let Some(home) = dirs::home_dir().and_then(|h| Utf8PathBuf::from_path_buf(h).ok()) else {
@@ -102,11 +120,20 @@ pub async fn run(router: Arc<MsgRouter>, data_dir: Utf8PathBuf, init_complete: A
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     let paths: Vec<&str> = dirs.iter().map(|d| d.path.as_str()).collect();
+    let content = match content_enabled() {
+        Ok(content) => content,
+        Err(error) => {
+            tracing::error!("agent logs: {error:#}");
+            return;
+        }
+    };
     tracing::info!(
         dirs = ?paths,
-        "agent logs: reading coding-agent sessions (SIGIRO_AGENT_LOGS=off turns this off)"
+        content,
+        "agent logs: reading coding-agent sessions (SIGIRO_AGENT_LOGS=off turns this off; \
+         SIGIRO_AGENT_LOGS_CONTENT=off keeps no conversation or tool call text)"
     );
-    let mut reader = match Reader::open(&data_dir.join("agent-logs")) {
+    let mut reader = match Reader::open(&data_dir.join("agent-logs"), content) {
         Ok(reader) => reader,
         Err(error) => {
             tracing::error!("agent logs: {error:#}");
@@ -134,6 +161,8 @@ struct Reader {
     /// Logs that could not be read, and their size then. A log only grows,
     /// so it is not read again unless it shrinks (was rewritten).
     unreadable: HashMap<Utf8PathBuf, u64>,
+    /// Whether the conversation and tool calls are kept.
+    content: bool,
 }
 
 /// One sync's output: exports in order, the runs each one carries, and the
@@ -145,7 +174,7 @@ struct Derived {
 }
 
 impl Reader {
-    fn open(state_dir: &Utf8Path) -> Result<Self> {
+    fn open(state_dir: &Utf8Path, content: bool) -> Result<Self> {
         std::fs::create_dir_all(state_dir)
             .with_context(|| format!("failed to create {state_dir}"))?;
         let state_file = state_dir.join("sent-runs.tsv");
@@ -168,6 +197,7 @@ impl Reader {
             sent,
             last_sync: None,
             unreadable: HashMap::new(),
+            content,
         })
     }
 
@@ -194,10 +224,17 @@ impl Reader {
         let dirs = dirs.to_vec();
         let spill_dir = self.spill_dir.clone();
         let file_count = files.len();
-        let derived =
-            tokio::task::spawn_blocking(move || derive(&dirs, &files, &sent, oldest, &spill_dir))
-                .await
-                .context("agent log reader panicked")??;
+        let content = self.content;
+        let derived = tokio::task::spawn_blocking(move || {
+            let reader = ReaderSetup {
+                dirs: &dirs,
+                spill_dir: &spill_dir,
+                content,
+            };
+            derive(&reader, &files, &sent, oldest)
+        })
+        .await
+        .context("agent log reader panicked")??;
         for file in derived.unreadable {
             self.unreadable.insert(file.path, file.bytes);
         }
@@ -336,13 +373,12 @@ fn read_sql() -> Result<(&'static str, BTreeMap<&'static str, &'static str>)> {
 /// chunk of logs fails, its logs are read one by one, so a log that cannot be
 /// read within the reader's memory is skipped and cannot hold back the rest.
 fn derive(
-    dirs: &[LogDir],
+    reader: &ReaderSetup<'_>,
     files: &[LogFile],
     sent: &[(String, i64)],
     oldest_unix_secs: i64,
-    spill_dir: &Utf8Path,
 ) -> Result<Derived> {
-    let conn = open_reader(dirs, spill_dir)?;
+    let conn = open_reader(reader)?;
     conn.execute_batch(&format!(
         "SET VARIABLE idle_minutes = {IDLE_MINUTES};
          SET VARIABLE spans_per_request = {SPANS_PER_REQUEST};
@@ -417,12 +453,23 @@ fn read_chunk(conn: &Connection, sql: &str, files: &[&LogFile]) -> Result<()> {
     }
 }
 
+/// How the reader's DuckDB is set up.
+struct ReaderSetup<'a> {
+    /// The only directories it can read.
+    dirs: &'a [LogDir],
+    /// Where it spills, which keeps a large log within its memory limit:
+    /// without it, a 40 MB log needs more than 1 GB.
+    spill_dir: &'a Utf8Path,
+    /// Whether it keeps the conversation and tool calls (`read.sql`'s `content`).
+    content: bool,
+}
+
 /// A DuckDB of its own that can read the agents' log directories and nothing
-/// else. It spills to `spill_dir`, which keeps a large log within its memory
-/// limit: without it, a 40 MB log needs more than 1 GB.
-fn open_reader(dirs: &[LogDir], spill_dir: &Utf8Path) -> Result<Connection> {
+/// else, with the redaction functions `read.sql` keeps text through.
+fn open_reader(reader: &ReaderSetup<'_>) -> Result<Connection> {
     let conn = crate::pool::open_duckdb()?;
-    let allowed = dirs
+    let allowed = reader
+        .dirs
         .iter()
         .map(|d| sql_string(d.path.as_str()))
         .collect::<Vec<_>>()
@@ -431,10 +478,13 @@ fn open_reader(dirs: &[LogDir], spill_dir: &Utf8Path) -> Result<Connection> {
         "LOAD json; LOAD icu; LOAD quackie_stack;
          SET threads = 2; SET memory_limit = '1GB'; SET preserve_insertion_order = false;
          SET temp_directory = {spill}; SET max_temp_directory_size = '4GB';
-         SET allowed_directories = [{allowed}]; SET enable_external_access = false;",
-        spill = sql_string(spill_dir.as_str()),
+         SET allowed_directories = [{allowed}]; SET enable_external_access = false;
+         SET VARIABLE content = {content};",
+        spill = sql_string(reader.spill_dir.as_str()),
+        content = reader.content,
     ))
     .context("failed to set up the agent log reader")?;
+    content::register(&conn).context("failed to register the agent log redaction functions")?;
     Ok(conn)
 }
 
@@ -452,6 +502,14 @@ mod tests {
         (dirs, files)
     }
 
+    fn setup<'a>(dirs: &'a [LogDir], spill_dir: &'a Utf8Path, content: bool) -> ReaderSetup<'a> {
+        ReaderSetup {
+            dirs,
+            spill_dir,
+            content,
+        }
+    }
+
     fn spill_dir() -> (tempfile::TempDir, Utf8PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let path = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
@@ -459,12 +517,20 @@ mod tests {
     }
 
     fn spans(derived: &Derived) -> Vec<serde_json::Value> {
-        assert_eq!(derived.requests.len(), 1);
-        let body = &derived.requests[0].1;
+        let body = body(derived);
         assert!(
             !body.contains("SECRET"),
             "message text reached the export: {body}"
         );
+        export_spans(body)
+    }
+
+    fn body(derived: &Derived) -> &str {
+        assert_eq!(derived.requests.len(), 1);
+        &derived.requests[0].1
+    }
+
+    fn export_spans(body: &str) -> Vec<serde_json::Value> {
         let export: serde_json::Value = serde_json::from_str(body).unwrap();
         export["resourceSpans"][0]["scopeSpans"][0]["spans"]
             .as_array()
@@ -486,11 +552,71 @@ mod tests {
         ns("endTimeUnixNano") - ns("startTimeUnixNano")
     }
 
+    fn attr(span: &serde_json::Value, key: &str) -> Option<String> {
+        span["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == key)
+            .map(|a| a["value"]["stringValue"].as_str().unwrap().to_string())
+    }
+
+    #[test]
+    fn the_conversation_and_tool_calls_are_kept_and_reasoning_is_not() {
+        for runtime in ["pi", "claude_code"] {
+            let (dirs, files) = fixture(runtime);
+            let (_spill, spill) = spill_dir();
+            let derived = derive(&setup(&dirs, &spill, true), &files, &[], 0).unwrap();
+            let body = body(&derived);
+            assert!(
+                !body.contains("SECRET-THOUGHT"),
+                "reasoning was kept: {body}"
+            );
+            let spans = export_spans(body);
+            let by_name = |prefix: &str| -> Vec<&serde_json::Value> {
+                spans
+                    .iter()
+                    .filter(|s| s["name"].as_str().unwrap().starts_with(prefix))
+                    .collect()
+            };
+            let prompts: Vec<String> = by_name(runtime)
+                .iter()
+                .filter_map(|s| attr(s, "gen_ai.input.messages"))
+                .collect();
+            assert!(
+                prompts
+                    .iter()
+                    .any(|p| p.contains("SECRET-PROMPT") && p.contains(r#""role":"user""#)),
+                "{runtime}: {prompts:?}"
+            );
+            let replies: Vec<String> = by_name("chat ")
+                .iter()
+                .filter_map(|s| attr(s, "gen_ai.output.messages"))
+                .collect();
+            assert!(
+                replies.iter().any(|r| r.contains("SECRET-ANSWER")),
+                "{runtime}: {replies:?}"
+            );
+            let tool = by_name("execute_tool ")[0];
+            assert!(
+                attr(tool, "gen_ai.tool.call.arguments")
+                    .unwrap()
+                    .contains("SECRET-ARG"),
+                "{runtime}"
+            );
+            assert_eq!(
+                attr(tool, "gen_ai.tool.call.result").as_deref(),
+                Some("SECRET-OUTPUT"),
+                "{runtime}"
+            );
+        }
+    }
+
     #[test]
     fn a_pi_session_becomes_one_trace_per_run_without_its_text() {
         let (dirs, files) = fixture("pi");
         let (_spill, spill) = spill_dir();
-        let derived = derive(&dirs, &files, &[], 0, &spill).unwrap();
+        let derived = derive(&setup(&dirs, &spill, false), &files, &[], 0).unwrap();
         let spans = spans(&derived);
         assert_eq!(
             names(&spans),
@@ -522,7 +648,7 @@ mod tests {
 
         let runs: Vec<(String, i64)> = derived.runs.values().flatten().cloned().collect();
         assert_eq!(runs.len(), 2);
-        let again = derive(&dirs, &files, &runs, 0, &spill).unwrap();
+        let again = derive(&setup(&dirs, &spill, false), &files, &runs, 0).unwrap();
         assert!(again.requests.is_empty(), "sent runs are not sent again");
     }
 
@@ -530,7 +656,7 @@ mod tests {
     fn a_claude_code_response_split_over_lines_counts_its_tokens_once() {
         let (dirs, files) = fixture("claude_code");
         let (_spill, spill) = spill_dir();
-        let derived = derive(&dirs, &files, &[], 0, &spill).unwrap();
+        let derived = derive(&setup(&dirs, &spill, false), &files, &[], 0).unwrap();
         let spans = spans(&derived);
         assert_eq!(
             names(&spans),
@@ -571,7 +697,7 @@ mod tests {
     fn the_reader_cannot_open_files_outside_the_log_directories() {
         let (dirs, _) = fixture("pi");
         let (_spill, spill) = spill_dir();
-        let conn = open_reader(&dirs, &spill).unwrap();
+        let conn = open_reader(&setup(&dirs, &spill, false)).unwrap();
         let outside = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
         let error = conn
             .execute_batch(&format!(

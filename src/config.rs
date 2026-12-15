@@ -487,6 +487,15 @@ pub(crate) static RETENTION_DAYS: Envar<u32> =
 pub(crate) static AGENT_LOGS: Envar<String> =
     Envar::on_startup("SIGIRO_AGENT_LOGS", || EnvarDef::Default("on".to_string()));
 
+/// What of a coding-agent session is kept. "on" (default): the user's prompts,
+/// the model's replies and each tool call's input and output, redacted with
+/// Atuin's credential patterns and held to 64 KiB each, as Atuin Threads keeps
+/// them (`crate::agent_logs`). "off": names, timings, token counts and ids only.
+pub(crate) static AGENT_LOGS_CONTENT: Envar<String> =
+    Envar::on_startup("SIGIRO_AGENT_LOGS_CONTENT", || {
+        EnvarDef::Default("on".to_string())
+    });
+
 /// Host metrics. "on" (default): `sigiro serve` samples the machine it runs on
 /// every minute (CPU, memory, swap, disks, network, processes, uptime, and on
 /// macOS the launchd jobs of the user's gui and user domains) and stores them

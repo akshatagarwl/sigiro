@@ -12,8 +12,12 @@
 -- spent idle waiting for the user or a background job is not counted. Under
 -- the run's root span sit one `chat` span per model response and one
 -- `execute_tool` span per tool call, named after the OpenTelemetry GenAI
--- semantic conventions. No prompt, response or tool argument text leaves the
--- log file: spans carry the log file and record id to find it by instead.
+-- semantic conventions. The text read.sql kept, already redacted, goes on
+-- them as the conventions name it: the prompt as the root's
+-- gen_ai.input.messages, a reply as its chat span's gen_ai.output.messages,
+-- a tool call's input and output as gen_ai.tool.call.arguments and
+-- gen_ai.tool.call.result (its output only when its verdict is `keep`).
+-- Spans also carry the log file and record id to find the full record by.
 
 -- A session can appear in more than one file (a copied or forked log holds
 -- the same records). Read each session from its largest file only.
@@ -45,7 +49,9 @@ WITH r AS (
         sum(tokens_output) AS tokens_output,
         sum(tokens_cache_read) AS tokens_cache_read,
         sum(tokens_cache_write) AS tokens_cache_write,
-        count(*) FILTER (WHERE kind = 'tool_call') AS tool_calls
+        count(*) FILTER (WHERE kind = 'tool_call') AS tool_calls,
+        string_agg(text, chr(10)) FILTER (WHERE kind = 'message' AND actor = 'user') AS user_text,
+        string_agg(text, chr(10)) FILTER (WHERE kind = 'message' AND actor = 'agent') AS agent_text
     FROM ev
     WHERE turn IS NOT NULL AND actor <> 'system'
     GROUP BY ALL
@@ -74,7 +80,8 @@ WITH t AS (
            count(*) FILTER (WHERE actor = 'agent') AS model_calls,
            sum(tool_calls) AS tool_calls,
            bool_or(has_error) AS has_error,
-           any_value(error_text) FILTER (WHERE error_text IS NOT NULL) AS error_text
+           any_value(error_text) FILTER (WHERE error_text IS NOT NULL) AS error_text,
+           any_value(user_text) FILTER (WHERE wakes AND user_text IS NOT NULL) AS prompt
     FROM rec WHERE run > 0 GROUP BY ALL
 )
 SELECT t.*,
@@ -97,6 +104,11 @@ CREATE OR REPLACE MACRO s_opt(k, v) AS CASE WHEN coalesce(v, '') <> '' THEN s(k,
 CREATE OR REPLACE MACRO attrs(l) AS to_json(list_filter(l, lambda x: x IS NOT NULL));
 CREATE OR REPLACE MACRO i(k, v) AS json_object('key', k, 'value', json_object('intValue', v::VARCHAR));
 CREATE OR REPLACE MACRO ns(t) AS epoch_ns(t)::VARCHAR;
+-- A message as the GenAI conventions' gen_ai.input/output.messages hold it.
+CREATE OR REPLACE MACRO messages(k, role, text) AS
+    CASE WHEN text IS NOT NULL
+         THEN s(k, json_array(json_object('role', role, 'parts',
+                  json_array(json_object('type', 'text', 'content', text))))) END;
 
 CREATE OR REPLACE TEMP TABLE spans AS
 -- Root: the whole run.
@@ -127,7 +139,8 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
            s_opt('vcs.ref.head.name', u.git_branch),
            s_opt('agent.parent_session_id', u.parent_session_id),
            s('agent.log.file', u.filename),
-           s('agent.log.record_id', u.record_id)]),
+           s('agent.log.record_id', u.record_id),
+           messages('gen_ai.input.messages', 'user', u.prompt)]),
          'status', CASE WHEN u.has_error
                         THEN json_object('code', 2, 'message', coalesce(u.error_text, ''))
                         ELSE json_object('code', 0) END) AS span
@@ -151,7 +164,8 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
            i('agent.tool_calls', r.tool_calls),
            s_opt('error.type', r.error_text),
            s('agent.log.file', r.filename),
-           s('agent.log.record_id', r.record_id)]),
+           s('agent.log.record_id', r.record_id),
+           messages('gen_ai.output.messages', 'assistant', r.agent_text)]),
          'status', CASE WHEN r.has_error
                         THEN json_object('code', 2, 'message', coalesce(r.error_text, ''))
                         ELSE json_object('code', 0) END) AS span
@@ -166,18 +180,21 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
          'parentSpanId', u.root_id,
          'name', 'execute_tool ' || c.tool, 'kind', 1,
          'startTimeUnixNano', ns(c.ts::TIMESTAMPTZ), 'endTimeUnixNano', ns(r.ts::TIMESTAMPTZ),
-         'attributes', json_array(
+         'attributes', attrs([
            s('gen_ai.operation.name', 'execute_tool'),
            s('gen_ai.tool.name', c.tool),
            s('gen_ai.tool.call.id', c.call_id),
            s('agent.log.file', c.filename),
-           s('agent.log.record_id', c.record_id)),
+           s('agent.log.record_id', c.record_id),
+           s_opt('gen_ai.tool.call.arguments', c.tool_input),
+           CASE WHEN c.verdict = 'keep' THEN s_opt('gen_ai.tool.call.result', r.result) END]),
          'status', json_object('code', CASE WHEN r.is_error THEN 2 ELSE 0 END)) AS span
 FROM ev c
 JOIN rec cr ON cr.session_id = c.session_id AND cr.source_seq = c.source_seq
 JOIN (
     -- A result can span several events; take the first and any error.
-    SELECT session_id, call_id, min(ts) AS ts, bool_or(is_error) AS is_error
+    SELECT session_id, call_id, min(ts) AS ts, bool_or(is_error) AS is_error,
+           string_agg(text, chr(10) ORDER BY source_seq) AS result
     FROM ev WHERE kind = 'tool_result' GROUP BY ALL
 ) r ON r.session_id = c.session_id AND r.call_id = c.call_id
 JOIN runs u ON u.session_id = c.session_id AND u.run = cr.run
