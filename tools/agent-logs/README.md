@@ -83,14 +83,24 @@ is written, and an `execute_tool` span on the sync after its result is, so a
 running session is searchable within about a minute. These spans carry
 `gen_ai.conversation.id` and `process.working_directory` themselves. The root
 span covers the whole run, so it goes out once the run is finished: a later
-run exists in the session, or the session has been idle for 10 minutes. A log that needs more than the reader's
-memory is skipped with a warning, and not read again unless it shrinks.
+run exists in the session, or the session has been idle for 10 minutes.
+
+quackie_stack holds a whole log in memory at about 50 times its size, so a
+log over 8 MiB is read in pieces of whole lines, written one at a time to
+`<data dir>/agent-logs/pieces/` and removed after. Each piece's events get
+back the log's file name, line numbers and turn numbers, so the traces are
+the ones a whole read gives. A pi piece repeats the session header; a Claude
+Code piece starts at a `user` record, so no response is split. A pi line too
+large for a piece drops `message.details` (what pi's interface shows of a
+tool call, which read.sql never reads). A log that still needs more than the
+reader's memory is skipped with a warning, and not read again unless it
+shrinks.
 
 | Measured on 159 sessions, 1 GB | |
 |---|---|
 | First sync | 5,020 runs, 77,720 spans in about 30 s, peak RSS 1.4 GB |
 | Between syncs | about 60 MB RSS; only changed logs are read again |
-| Skipped | 2 logs with multi-megabyte lines (40 MB needing 1.5 GB, 181 MB needing 3 to 4 GB) |
+| Large logs | read in pieces: 36 pi logs of 8 to 181 MB (60 days), none skipped, peak RSS 484 MB with text off |
 
 Most of the reader's memory is DuckDB's JSON functions keeping each vector's
 parsed documents. Fixes are proposed upstream in

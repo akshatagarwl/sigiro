@@ -20,8 +20,11 @@
 //!
 //! `agent_logs/read.sql` reads the logs with the quackie_stack extension
 //! (compiled into sigiro's DuckDB), which knows each agent's log format, and
-//! keeps only what is above. Its memory follows the largest file: a log
-//! that does not fit the reader's memory limit is skipped with a warning.
+//! keeps only what is above. quackie_stack holds a whole file in memory at
+//! about 50 times its size, so a log larger than [`PIECE_BYTES`] is read in
+//! pieces of whole lines and stitched back together (see [`read_in_pieces`]).
+//! A log that still does not fit the reader's memory is skipped with a
+//! warning.
 //! `agent_logs/derive.sql` shapes finished runs into OTLP/JSON exports. Both run in a DuckDB instance of their own that can read only the
 //! agents' log directories. The exports then take the same ingest path as an
 //! OTLP/HTTP request, so a resent export is stored once.
@@ -51,9 +54,12 @@ const INTERVAL: Duration = Duration::from_secs(60);
 const IDLE_MINUTES: u64 = 10;
 /// About this many spans go into one export.
 const SPANS_PER_REQUEST: u64 = 2000;
-/// About this many bytes of logs are read per query; a bigger file is read
-/// alone.
-const CHUNK_BYTES: u64 = 64 << 20;
+/// About this many bytes of logs are read per query. quackie_stack needs
+/// about 50 times the bytes it reads: 8 MiB peaks near 450 MB of the
+/// reader's 1 GB, and 16 MiB does not fit.
+const CHUNK_BYTES: u64 = 8 << 20;
+/// A log larger than this is read in pieces of about this size.
+const PIECE_BYTES: u64 = CHUNK_BYTES;
 /// The project the runs are stored in: open mode's only project.
 const PROJECT: &str = "default";
 
@@ -164,6 +170,8 @@ struct Reader {
     sent_spans: HashSet<(String, i64, String)>,
     /// Where the reader's DuckDB spills what does not fit its memory limit.
     spill_dir: Utf8PathBuf,
+    /// Where a large log's pieces are written, one at a time, to be read.
+    pieces_dir: Utf8PathBuf,
     sent: HashSet<(String, i64)>,
     last_sync: Option<SystemTime>,
     /// Logs that could not be read, and their size then. A log only grows,
@@ -218,6 +226,7 @@ impl Reader {
             spans_file,
             sent_spans,
             spill_dir: state_dir.join("tmp"),
+            pieces_dir: state_dir.join("pieces"),
             sent,
             last_sync: None,
             unreadable: HashMap::new(),
@@ -252,12 +261,15 @@ impl Reader {
         };
         let dirs = dirs.to_vec();
         let spill_dir = self.spill_dir.clone();
+        let pieces_dir = self.pieces_dir.clone();
         let file_count = files.len();
         let content = self.content;
         let derived = tokio::task::spawn_blocking(move || {
             let reader = ReaderSetup {
                 dirs: &dirs,
                 spill_dir: &spill_dir,
+                pieces_dir: &pieces_dir,
+                piece_bytes: PIECE_BYTES,
                 content,
             };
             derive(&reader, &files, &sent, IDLE_MINUTES, oldest)
@@ -421,11 +433,15 @@ fn changed_logs(dirs: &[LogDir], since: Option<SystemTime>) -> Vec<LogFile> {
     files
 }
 
-/// Group one agent's files into chunks of about [`CHUNK_BYTES`].
-fn chunks<'a>(files: &'a [LogFile], runtime: &str) -> Vec<Vec<&'a LogFile>> {
+/// Group one agent's files of at most `piece_bytes` into chunks of about
+/// [`CHUNK_BYTES`].
+fn chunks<'a>(files: &'a [LogFile], runtime: &str, piece_bytes: u64) -> Vec<Vec<&'a LogFile>> {
     let mut chunks: Vec<Vec<&LogFile>> = Vec::new();
     let mut size = 0;
-    for file in files.iter().filter(|f| f.runtime == runtime) {
+    for file in files
+        .iter()
+        .filter(|f| f.runtime == runtime && f.bytes <= piece_bytes)
+    {
         if chunks.is_empty() || size + file.bytes > CHUNK_BYTES {
             chunks.push(Vec::new());
             size = 0;
@@ -490,20 +506,31 @@ fn derive(
     let (schema, by_runtime) = read_sql()?;
     conn.execute_batch(schema)?;
     let mut unreadable = Vec::new();
+    let mut skip = |file: &LogFile, error: anyhow::Error| {
+        tracing::warn!(
+            path = %file.path,
+            bytes = file.bytes,
+            "agent logs: skipping a session log that cannot be read until it shrinks: {error:#}"
+        );
+        unreadable.push(file.clone());
+    };
     for (runtime, sql) in &by_runtime {
-        for chunk in chunks(files, runtime) {
+        for chunk in chunks(files, runtime, reader.piece_bytes) {
             if read_chunk(&conn, sql, &chunk).is_ok() {
                 continue;
             }
             for file in chunk {
                 if let Err(error) = read_chunk(&conn, sql, &[file]) {
-                    tracing::warn!(
-                        path = %file.path,
-                        bytes = file.bytes,
-                        "agent logs: skipping a session log that cannot be read until it shrinks: {error:#}"
-                    );
-                    unreadable.push(file.clone());
+                    skip(file, error);
                 }
+            }
+        }
+        for file in files
+            .iter()
+            .filter(|f| f.runtime == *runtime && f.bytes > reader.piece_bytes)
+        {
+            if let Err(error) = read_in_pieces(&conn, sql, file, reader) {
+                skip(file, error);
             }
         }
     }
@@ -560,13 +587,197 @@ fn read_chunk(conn: &Connection, sql: &str, files: &[&LogFile]) -> Result<()> {
     }
 }
 
+/// Read a log larger than `piece_bytes` in pieces of whole lines, as if it
+/// had been read whole, all or nothing.
+///
+/// Each piece is written to the pieces directory and read like a small log,
+/// then its events are given back what a whole read would have given them:
+///
+/// - its file name;
+/// - its line numbers (`source_seq`), which derive.sql orders a session by;
+/// - its turn. quackie_stack counts turns from each file's start and leaves
+///   the events before a file's first prompt without one, so a piece's turns
+///   go on from the last turn read before it.
+///
+/// A pi piece after the first starts with the session header, which pi's
+/// format needs first and which yields no event. A Claude Code piece starts
+/// at a `user` record, so no model response, which Claude Code writes over
+/// several lines, is split; only the first piece's session row is kept.
+fn read_in_pieces(
+    conn: &Connection,
+    sql: &str,
+    file: &LogFile,
+    reader: &ReaderSetup<'_>,
+) -> Result<()> {
+    use std::io::BufRead as _;
+
+    std::fs::create_dir_all(reader.pieces_dir)
+        .with_context(|| format!("failed to create {}", reader.pieces_dir))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(reader.pieces_dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("failed to restrict {}", reader.pieces_dir))?;
+    }
+    let piece = piece_path(reader.pieces_dir, &file.path);
+    if let Some(parent) = piece.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("failed to create {parent}"))?;
+    }
+    let log =
+        std::fs::File::open(&file.path).with_context(|| format!("failed to open {}", file.path))?;
+    let mut lines = std::io::BufReader::new(log);
+    let pi = file.runtime == "pi";
+    let mut header: Option<Vec<u8>> = None;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut first_line: i64 = 1;
+    let mut line_no: i64 = 0;
+    let mut pieces: u64 = 0;
+    let mut line = Vec::new();
+    conn.execute_batch("BEGIN")?;
+    let result = (|| -> Result<()> {
+        loop {
+            line.clear();
+            let read = lines.read_until(b'\n', &mut line)?;
+            let starts_piece = read > 0
+                && buf.len() as u64 >= reader.piece_bytes
+                && (pi || is_claude_user_record(&line));
+            if read == 0 || starts_piece {
+                if !buf.is_empty() {
+                    pieces += 1;
+                    let start = if pi && pieces > 1 { 2 } else { 1 };
+                    let at = Piece {
+                        path: &piece,
+                        number: pieces,
+                        offset: first_line - start,
+                    };
+                    read_piece(conn, sql, file, &buf, &at)?;
+                }
+                if read == 0 {
+                    return Ok(());
+                }
+                buf.clear();
+                if let (true, Some(header)) = (pi, &header) {
+                    buf.extend_from_slice(header);
+                }
+                first_line = line_no + 1;
+            }
+            line_no += 1;
+            if pi
+                && line.len() as u64 > reader.piece_bytes
+                && let Some(slim) = without_details(&line)
+            {
+                line = slim;
+            }
+            if pi && header.is_none() && !line.trim_ascii().is_empty() {
+                let mut h = line.trim_ascii_end().to_vec();
+                h.push(b'\n');
+                header = Some(h);
+            }
+            buf.extend_from_slice(&line);
+        }
+    })();
+    if let Err(error) = std::fs::remove_dir_all(reader.pieces_dir) {
+        tracing::debug!(dir = %reader.pieces_dir, "agent logs: failed to remove the pieces: {error}");
+    }
+    match result {
+        Ok(()) => Ok(conn.execute_batch("COMMIT")?),
+        Err(error) => {
+            conn.execute_batch("ROLLBACK")?;
+            Err(error)
+        }
+    }
+}
+
+/// Where a piece of `log` is written: under `pieces_dir`, with the log's
+/// file name and its two parent directories, which quackie_stack takes the
+/// session id from (a Claude Code session and its subagents).
+fn piece_path(pieces_dir: &Utf8Path, log: &Utf8Path) -> Utf8PathBuf {
+    let tail: Vec<&str> = log.components().rev().take(3).map(|c| c.as_str()).collect();
+    tail.iter()
+        .rev()
+        .filter(|c| **c != "/")
+        .fold(pieces_dir.to_owned(), |path, c| path.join(c))
+}
+
+/// Where one piece of a large log is written and where it sits in the log.
+struct Piece<'a> {
+    /// The file it is written to.
+    path: &'a Utf8Path,
+    /// Its number, from 1.
+    number: u64,
+    /// What its line numbers are shifted by to be the log's.
+    offset: i64,
+}
+
+/// Read one piece of `file` and give its events the file's name, line
+/// numbers shifted by the piece's offset, and turns that go on from the
+/// pieces before.
+fn read_piece(
+    conn: &Connection,
+    sql: &str,
+    file: &LogFile,
+    text: &[u8],
+    at: &Piece<'_>,
+) -> Result<()> {
+    let (piece, number, offset) = (at.path, at.number, at.offset);
+    std::fs::write(piece, text).with_context(|| format!("failed to write {piece}"))?;
+    conn.execute_batch(&sql.replace("{files}", &format!("[{}]", sql_string(piece.as_str()))))?;
+    let (piece, path) = (sql_string(piece.as_str()), sql_string(file.path.as_str()));
+    let turn = if number == 1 {
+        "turn".to_owned()
+    } else {
+        format!(
+            "nullif((SELECT coalesce(max(turn), 0) FROM ev WHERE filename = {path}) + coalesce(turn, 0), 0)"
+        )
+    };
+    conn.execute_batch(&format!(
+        "UPDATE ev SET filename = {path}, source_seq = source_seq + {offset}, turn = {turn}
+           WHERE filename = {piece};
+         DELETE FROM sess WHERE filename = {piece} AND {later};
+         UPDATE sess SET filename = {path} WHERE filename = {piece};",
+        later = number > 1,
+    ))?;
+    Ok(())
+}
+
+/// A pi record without `message.details`, or None when it has none.
+///
+/// pi keeps there what its interface shows of a tool call, which the model
+/// never sees and `read.sql` never reads: one codemode result carried 27 MB
+/// of it, a line no piece could hold.
+fn without_details(line: &[u8]) -> Option<Vec<u8>> {
+    let mut record: serde_json::Value = serde_json::from_slice(line).ok()?;
+    record
+        .get_mut("message")?
+        .as_object_mut()?
+        .remove("details")?;
+    let mut slim = serde_json::to_vec(&record).ok()?;
+    slim.push(b'\n');
+    Some(slim)
+}
+
+/// Whether `line` is a Claude Code record of type `user`, where a piece can
+/// start without splitting a model response.
+fn is_claude_user_record(line: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Record<'a> {
+        #[serde(rename = "type", borrow)]
+        kind: Option<std::borrow::Cow<'a, str>>,
+    }
+    serde_json::from_slice::<Record<'_>>(line).is_ok_and(|r| r.kind.as_deref() == Some("user"))
+}
+
 /// How the reader's DuckDB is set up.
 struct ReaderSetup<'a> {
-    /// The only directories it can read.
+    /// The only directories it can read, with `pieces_dir`.
     dirs: &'a [LogDir],
     /// Where it spills, which keeps a large log within its memory limit:
     /// without it, a 40 MB log needs more than 1 GB.
     spill_dir: &'a Utf8Path,
+    /// Where a large log's pieces are written to be read.
+    pieces_dir: &'a Utf8Path,
+    /// A log larger than this is read in pieces of about this size.
+    piece_bytes: u64,
     /// Whether it keeps the conversation and tool calls (`read.sql`'s `content`).
     content: bool,
 }
@@ -578,7 +789,9 @@ fn open_reader(reader: &ReaderSetup<'_>) -> Result<Connection> {
     let allowed = reader
         .dirs
         .iter()
-        .map(|d| sql_string(d.path.as_str()))
+        .map(|d| d.path.as_str())
+        .chain([reader.pieces_dir.as_str()])
+        .map(sql_string)
         .collect::<Vec<_>>()
         .join(", ");
     conn.execute_batch(&format!(
@@ -613,6 +826,8 @@ mod tests {
         ReaderSetup {
             dirs,
             spill_dir,
+            pieces_dir: spill_dir,
+            piece_bytes: PIECE_BYTES,
             content,
         }
     }
@@ -880,6 +1095,88 @@ mod tests {
             .unwrap();
         assert_eq!(duration_ns(tool), 2_000_000_000);
         assert_eq!(tool["status"]["code"], 2, "the tool result was an error");
+    }
+
+    /// Every span, as sorted JSON text.
+    fn all_spans(derived: &Derived) -> Vec<String> {
+        let mut spans: Vec<String> = derived
+            .requests
+            .iter()
+            .flat_map(|(_, body)| export_spans(body))
+            .map(|s| s.to_string())
+            .collect();
+        spans.sort_unstable();
+        spans
+    }
+
+    #[test]
+    fn a_log_read_in_pieces_gives_the_traces_of_a_whole_read() {
+        for runtime in ["pi", "claude_code"] {
+            let (dirs, files) = fixture(runtime);
+            let (_spill, spill) = spill_dir();
+            let pieces = spill.join("pieces");
+            let whole = derive(
+                &setup(&dirs, &spill, true),
+                &files,
+                &Sent::default(),
+                IDLE_MINUTES,
+                0,
+            )
+            .unwrap();
+            let cut = ReaderSetup {
+                pieces_dir: &pieces,
+                piece_bytes: 1,
+                ..setup(&dirs, &spill, true)
+            };
+            let pieced = derive(&cut, &files, &Sent::default(), IDLE_MINUTES, 0).unwrap();
+            assert!(pieced.unreadable.is_empty(), "{runtime}");
+            let spans = all_spans(&whole);
+            assert!(spans.len() >= 4, "{runtime}: {spans:?}");
+            assert_eq!(all_spans(&pieced), spans, "{runtime}");
+            assert_eq!(
+                pieced.runs.values().flatten().count(),
+                whole.runs.values().flatten().count(),
+                "{runtime}"
+            );
+            assert!(!pieces.exists(), "the pieces are removed");
+        }
+    }
+
+    #[test]
+    fn a_piece_keeps_the_log_name_and_its_two_parent_directories() {
+        let pieces = Utf8Path::new("/state/pieces");
+        assert_eq!(
+            piece_path(
+                pieces,
+                Utf8Path::new("/home/u/.claude/projects/p/s1/subagents/agent-a.jsonl")
+            ),
+            "/state/pieces/s1/subagents/agent-a.jsonl"
+        );
+        assert_eq!(
+            piece_path(pieces, Utf8Path::new("/s.jsonl")),
+            "/state/pieces/s.jsonl"
+        );
+    }
+
+    #[test]
+    fn a_pi_line_too_large_for_a_piece_drops_its_details() {
+        let line = br#"{"type":"message","message":{"role":"toolResult","content":[],"details":{"calls":[1,2]}}}"#;
+        let slim = without_details(line).unwrap();
+        assert_eq!(
+            slim,
+            b"{\"message\":{\"content\":[],\"role\":\"toolResult\"},\"type\":\"message\"}\n"
+        );
+        assert_eq!(without_details(&slim), None);
+        assert_eq!(without_details(b"not json"), None);
+    }
+
+    #[test]
+    fn a_claude_code_piece_starts_at_a_user_record() {
+        assert!(is_claude_user_record(br#"{"type":"user","message":{}}"#));
+        assert!(!is_claude_user_record(
+            br#"{"type":"assistant","message":{}}"#
+        ));
+        assert!(!is_claude_user_record(b"not json"));
     }
 
     #[test]
