@@ -59,7 +59,7 @@ dashmap = "6"
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 
 # OTLP ingest
-tonic = { version = "0.14", features = ["tls-aws-lc"] }
+tonic = { version = "0.14", features = ["tls-aws-lc", "gzip", "zstd"] }
 tonic-types = "0.14"
 prost = "0.14"
 arrow = "60"

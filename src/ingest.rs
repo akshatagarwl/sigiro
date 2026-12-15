@@ -30,6 +30,7 @@ use opentelemetry_proto::tonic::collector::{
 use prost::Message;
 use sigiro_segments::{InputFormat, MetricBatches, SplitTraces};
 use std::sync::Arc;
+use tonic::codec::CompressionEncoding;
 use tonic::{Request, Response, Status};
 use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder};
 use tracing_attributes::instrument;
@@ -85,20 +86,31 @@ impl OtlpGrpcService {
     }
 
     pub(crate) fn trace_service(&self) -> TraceServiceServer<Self> {
-        TraceServiceServer::new(self.clone_inner()).max_decoding_message_size(self.max_body_bytes)
+        TraceServiceServer::new(self.clone_inner())
+            .max_decoding_message_size(self.max_body_bytes)
+            .accept_compressed(CompressionEncoding::Gzip)
+            .accept_compressed(CompressionEncoding::Zstd)
     }
 
     pub(crate) fn logs_service(&self) -> LogsServiceServer<Self> {
-        LogsServiceServer::new(self.clone_inner()).max_decoding_message_size(self.max_body_bytes)
+        LogsServiceServer::new(self.clone_inner())
+            .max_decoding_message_size(self.max_body_bytes)
+            .accept_compressed(CompressionEncoding::Gzip)
+            .accept_compressed(CompressionEncoding::Zstd)
     }
 
     pub(crate) fn metrics_service(&self) -> MetricsServiceServer<Self> {
-        MetricsServiceServer::new(self.clone_inner()).max_decoding_message_size(self.max_body_bytes)
+        MetricsServiceServer::new(self.clone_inner())
+            .max_decoding_message_size(self.max_body_bytes)
+            .accept_compressed(CompressionEncoding::Gzip)
+            .accept_compressed(CompressionEncoding::Zstd)
     }
 
     pub(crate) fn profiles_service(&self) -> ProfilesServiceServer<Self> {
         ProfilesServiceServer::new(self.clone_inner())
             .max_decoding_message_size(self.max_body_bytes)
+            .accept_compressed(CompressionEncoding::Gzip)
+            .accept_compressed(CompressionEncoding::Zstd)
     }
 }
 
@@ -1167,5 +1179,61 @@ mod metric_partial_success_tests {
     fn a_request_with_nothing_skipped_reports_full_success() {
         let skipped = sigiro_segments::SkippedMetrics::default();
         assert!(metric_partial_success("default", &skipped).is_none());
+    }
+}
+
+#[cfg(test)]
+mod grpc_compression_tests {
+    use super::*;
+    use std::io::Write;
+    use tonic::codegen::Service;
+
+    /// One gRPC message frame of `message`, gzip-compressed as the
+    /// OpenTelemetry Collector's `otlp` exporter sends it by default.
+    fn gzip_frame(message: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(message).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut frame = vec![1];
+        frame.extend_from_slice(&u32::try_from(compressed.len()).unwrap().to_be_bytes());
+        frame.extend_from_slice(&compressed);
+        frame
+    }
+
+    /// A gzip-compressed export is decoded and answered, not refused with
+    /// `Unimplemented`. An empty request stops before storage, so no project
+    /// is written.
+    #[tokio::test]
+    async fn a_gzip_compressed_export_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let pool = Arc::new(crate::pool::ProjectPool::new(
+            data,
+            8,
+            crate::storage::StorageMode::local(),
+        ));
+        let router = Arc::new(
+            MsgRouter::new(pool, crate::disk_gate::DiskCapacityState::disabled()).unwrap(),
+        );
+        let service = OtlpGrpcService::new(router, crate::auth::AuthMode::Open, 1 << 20);
+        let body = gzip_frame(&ExportProfilesServiceRequest::default().encode_to_vec());
+        let request = axum::http::Request::post(
+            "/opentelemetry.proto.collector.profiles.v1development.ProfilesService/Export",
+        )
+        .header("content-type", "application/grpc")
+        .header("grpc-encoding", "gzip")
+        .header("te", "trailers")
+        .body(tonic::body::Body::new(axum::body::Body::from(body)))
+        .unwrap();
+        let response = service.profiles_service().call(request).await.unwrap();
+        let status = response
+            .headers()
+            .get("grpc-status")
+            .map(|v| v.to_str().unwrap().to_string());
+        let message = response
+            .headers()
+            .get("grpc-message")
+            .map(|v| v.to_str().unwrap().to_string());
+        assert_eq!(status, None, "refused: {message:?}");
     }
 }
