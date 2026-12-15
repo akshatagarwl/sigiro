@@ -387,6 +387,14 @@ impl MsgRouter {
         }
     }
 
+    /// Shorter waits and step limits, so a test can stall a writer.
+    #[cfg(test)]
+    fn with_deadlines(mut self, commit_wait: Duration, limits: StepLimits) -> Self {
+        self.commit_wait = commit_wait;
+        self.watchdog = Watchdog::start(limits);
+        self
+    }
+
     /// Shared handle to the disk-capacity gate, so the storage-maintenance task
     /// can sample and trip/clear the same state the ingest gate reads.
     pub(crate) fn disk_state(&self) -> Arc<DiskCapacityState> {
@@ -933,7 +941,8 @@ impl Writer {
         let msgs: Vec<(&IngestMsg, Option<RequestKey>)> =
             group.iter().map(|job| (&job.msg, job.request)).collect();
         let step = self.activity.begin(Step::Commit);
-        let committed = tables.commit(&msgs);
+        let committed =
+            stall_if_asked(&self.project_id, &tables.conn).unwrap_or_else(|| tables.commit(&msgs));
         drop(step);
         match committed {
             Ok(written) => {
@@ -976,6 +985,33 @@ impl Writer {
             }
         }
     }
+}
+
+/// Projects whose next commit runs a DuckDB statement that never ends
+/// instead, for tests that stall a writer the way a slow catalog read did.
+#[cfg(test)]
+static STALL_NEXT_COMMIT: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// Run the stall a test asked for, if it asked for one for `project_id`.
+/// The statement ends only when it is interrupted.
+#[cfg(test)]
+fn stall_if_asked(project_id: &str, conn: &Connection) -> Option<Result<Written>> {
+    let mut stalls = STALL_NEXT_COMMIT.lock();
+    let at = stalls.iter().position(|stalled| stalled == project_id)?;
+    stalls.swap_remove(at);
+    drop(stalls);
+    let stalled = conn
+        .query_row("SELECT count(*) FROM range(10000000000000)", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .context("stalled commit");
+    Some(stalled.map(|_| Written::default()))
+}
+
+/// Outside tests no commit is stalled.
+#[cfg(not(test))]
+fn stall_if_asked(_project_id: &str, _conn: &Connection) -> Option<Result<Written>> {
+    None
 }
 
 /// What one commit wrote, for scheduling maintenance.
