@@ -619,16 +619,13 @@ impl ProjectPool {
         )?;
 
         if instance == Instance::Ingest {
-            let retention_days = crate::config::RETENTION_DAYS
-                .value()
-                .context("invalid SIGIRO_RETENTION_DAYS")?;
             let format = crate::storage::check_storage_format(conn, project_dir)?;
             set_ducklake_inlining(conn, INLINING_ROW_LIMIT)?;
             crate::schema::create_tables(conn, Self::prefix())?;
             if format == crate::storage::StorageFormat::Fresh {
                 crate::storage::stamp_storage_format(conn)?;
             }
-            set_ducklake_catalog_policy(conn, retention_days)?;
+            set_ducklake_catalog_policy(conn)?;
             #[cfg(test)]
             if let Some(sql) = &self.test_settings {
                 conn.execute_batch(sql)
@@ -859,6 +856,17 @@ pub(crate) fn set_ducklake_inlining(conn: &Connection, rows: usize) -> Result<()
     .context("failed to set the DuckLake data inlining limit")
 }
 
+/// How long DuckLake keeps a snapshot after a newer one. Every DuckLake
+/// transaction looks up the latest snapshot with
+/// `WHERE snapshot_id = (SELECT MAX(snapshot_id) FROM ducklake_snapshot)`,
+/// which DuckDB's SQLite scanner runs as a full scan of the snapshot table.
+/// Each commit adds a snapshot (about 23,000 a day under coding agents), so
+/// tying expiry to data retention (7 days) let every query, commit and health
+/// count scan 115,000 rows, and retention 0 let the table grow forever.
+/// sigiro never reads an old snapshot; one hour outlives any query, and the
+/// files a snapshot used stay on disk for `delete_older_than`.
+pub(crate) const SNAPSHOT_EXPIRY: &str = "1 hour";
+
 /// Persist the policy consumed by DuckLake's native `CHECKPOINT` maintenance.
 ///
 /// DuckLake checkpoints already run the full sequence: flush inlined data,
@@ -871,12 +879,9 @@ pub(crate) fn set_ducklake_inlining(conn: &Connection, rows: usize) -> Result<()
 /// one row group. Without it a merge of large string values buffers the whole
 /// table (default 122,880 rows) and runs out of memory under the 400MB default
 /// (#223). DuckLake honours the cap during merges from DuckDB v2.0.1.
-pub(crate) fn set_ducklake_catalog_policy(conn: &Connection, retention_days: u32) -> Result<()> {
-    let expiry = if retention_days == 0 {
-        String::new()
-    } else {
-        format!("{retention_days} days")
-    };
+///
+/// Snapshots expire after [`SNAPSHOT_EXPIRY`], whatever the data retention.
+pub(crate) fn set_ducklake_catalog_policy(conn: &Connection) -> Result<()> {
     conn.execute_batch(&format!(
         "CALL lake.set_option('parquet_compression', 'zstd'); \
          CALL lake.set_option('parquet_version', '2'); \
@@ -884,7 +889,7 @@ pub(crate) fn set_ducklake_catalog_policy(conn: &Connection, retention_days: u32
          CALL lake.set_option('target_file_size', '32MB'); \
          CALL lake.set_option('parquet_row_group_size_bytes', '16MB'); \
          CALL lake.set_option('rewrite_delete_threshold', 0.2); \
-         CALL lake.set_option('expire_older_than', '{expiry}'); \
+         CALL lake.set_option('expire_older_than', '{SNAPSHOT_EXPIRY}'); \
          CALL lake.set_option('delete_older_than', '2 days'); \
          CALL lake.set_option('data_inlining_row_limit', 0, table_name => 'sigiro_profiles');"
     ))
@@ -908,6 +913,29 @@ mod tests {
         assert!(!held.is_empty());
         drop(held.pop());
         (dir, readers, held)
+    }
+
+    /// Snapshots expire within the hour, not with the data, so the snapshot
+    /// table every DuckLake transaction scans stays small.
+    #[test]
+    fn a_project_expires_its_snapshots_within_the_hour() {
+        let (dir, _readers, _held_but_one) = readers_with_one_free();
+        let data = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let catalog = data.join("p").join(crate::storage::CATALOG_FILE);
+        let conn = open_duckdb().unwrap();
+        conn.execute_batch(&format!(
+            "ATTACH '{catalog}' AS meta (TYPE sqlite, READ_ONLY)"
+        ))
+        .unwrap();
+        let expiry: String = conn
+            .query_row(
+                "SELECT value FROM meta.ducklake_metadata \
+                 WHERE key = 'expire_older_than' AND scope IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(expiry, SNAPSHOT_EXPIRY);
     }
 
     #[test]

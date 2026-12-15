@@ -22,7 +22,7 @@ pub(crate) use sigiro_segments::query_policy::GATEKEEPER_VERSION as EXPECTED_GAT
 
 /// The project's DuckLake catalog: a SQLite file, so the ingest and query
 /// DuckDB instances can both attach it (a DuckDB file catalog allows one).
-const CATALOG_FILE: &str = "catalog.sqlite";
+pub(crate) const CATALOG_FILE: &str = "catalog.sqlite";
 
 /// The DuckDB-file catalog of storage format 3 and older.
 const LEGACY_CATALOG_FILE: &str = "catalog.ducklake";

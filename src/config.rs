@@ -475,9 +475,10 @@ pub(crate) static TLS_KEY: Envar<String> = Envar::on_startup("SIGIRO_TLS_KEY", |
 
 /// Data retention days. 0 = disabled (no automatic cleanup). Default 7 —
 /// retention is ON by default so an unattended box reclaims disk instead of
-/// filling up. Each per-table DELETE is followed by a DuckLake snapshot-expiry
-/// and file-cleanup pass (`inserter::reclaim_ducklake_disk`), because a DELETE
-/// writes only delete-files and frees no bytes on its own.
+/// filling up. A DELETE writes only delete-files and frees no bytes on its
+/// own; the hourly DuckLake `CHECKPOINT` rewrites and cleans the files.
+/// Snapshots expire on their own schedule (`pool::SNAPSHOT_EXPIRY`), not
+/// with the data.
 pub(crate) static RETENTION_DAYS: Envar<u32> =
     Envar::on_startup("SIGIRO_RETENTION_DAYS", || EnvarDef::Default(7));
 
