@@ -133,8 +133,8 @@ curl -s https://sigiro.com/v1/query \
 
 ## mcp
 
-`sigiro mcp` 启动一个 stdio 模式的 Model Context Protocol 服务器。它提供 `list_services` 和
-`run_query`，以及文档工具（`search_docs`、`get_page`、`list_pages`、`get_navigation`），
+`sigiro mcp` 启动一个 stdio 模式的 Model Context Protocol 服务器。它提供 `list_services`、
+`run_query` 和 `search_agent_logs`，以及文档工具（`search_docs`、`get_page`、`list_pages`、`get_navigation`），
 这样分析用的智能体无需自己构造 HTTP 请求就能查看 sigiro。它使用按上述方式选出的服务器，所以在
 `sigiro auth login` 之后，它会用已保存的会话读取你的托管工作区，并自行刷新该会话。
 

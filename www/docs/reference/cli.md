@@ -198,6 +198,35 @@ curl -s https://sigiro.com/v1/query \
 `--full-scan` allows a query with no `WHERE` bound on `timestamp`. sigiro refuses
 such a query by default.
 
+## search
+
+`sigiro search <TERM>...` searches what coding agents did in past sessions
+on the server chosen as above: the prompts, replies, and each tool call's input
+and output that sigiro keeps of pi and Claude Code sessions (see
+[`SIGIRO_AGENT_LOGS_CONTENT`](#serve)). It sees the text as stored, so redacted.
+
+| Flag        | Type       | Default        |
+| ----------- | ---------- | -------------- |
+| `<TERM>`    | repeatable | none           |
+| `--hours`   | integer    | `168` (a week) |
+| `--limit`   | integer    | `20`           |
+
+A field matches when it holds any term, case-insensitively; a term that starts
+and ends with a letter, digit or `_` must match a whole word, so `OOM` does not
+match `zoom`. Hits rank by the terms they match, each weighted by how rare it is
+among the matching fields, then by recency. Pass the words you expect the text
+to hold, and add identifiers, error codes and file names:
+
+```bash
+sigiro search "memory limit" "code: 241" MEMORY_LIMIT_EXCEEDED clickhouse
+```
+
+Each hit names its `field` (`prompt`, `reply`, `tool_input` or `tool_output`),
+the `matched` terms, up to three `snippets` of text around them, the span, and
+the run's `session_id` and `cwd`. The search is one read-only query sent to
+`/v1/query`, so it needs no index and no access beyond reading telemetry. The
+MCP tool `search_agent_logs` runs the same search.
+
 ## status
 
 `sigiro status` reads the `/health` endpoint of the server chosen as above and
@@ -214,7 +243,8 @@ image has no shell and no `curl`.
 ## mcp
 
 `sigiro mcp` starts a stdio Model Context Protocol server. It exposes
-`list_services`, `describe_service` and `run_query`, plus the documentation tools (`search_docs`,
+`list_services`, `describe_service`, `run_query` and
+[`search_agent_logs`](#search), plus the documentation tools (`search_docs`,
 `get_page`, `list_pages`, `get_navigation`), so an analysis agent can inspect
 sigiro without constructing HTTP requests itself. It uses the server chosen as
 above, so after `sigiro auth login` it reads your hosted workspace with the

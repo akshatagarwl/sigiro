@@ -145,7 +145,7 @@ sigiro는 그런 쿼리를 거부합니다.
 
 ## mcp
 
-`sigiro mcp`는 stdio Model Context Protocol 서버를 시작합니다. `list_services`와 `run_query`,
+`sigiro mcp`는 stdio Model Context Protocol 서버를 시작합니다. `list_services`, `run_query`, `search_agent_logs`,
 그리고 문서 도구(`search_docs`, `get_page`, `list_pages`, `get_navigation`)를 제공하므로,
 분석 에이전트가 HTTP 요청을 직접 만들지 않고 sigiro를 살펴볼 수 있습니다. 위 방식으로 고른
 서버를 사용하므로 `sigiro auth login` 뒤에는 저장된 세션으로 호스팅 워크스페이스를 읽고,

@@ -152,7 +152,7 @@ curl -s https://sigiro.com/v1/query \
 ## mcp
 
 `sigiro mcp` は stdio の Model Context Protocol サーバーを起動します。`list_services` と
-`run_query` に加えて、ドキュメントツール（`search_docs`、`get_page`、`list_pages`、
+`run_query`、`search_agent_logs` に加えて、ドキュメントツール（`search_docs`、`get_page`、`list_pages`、
 `get_navigation`）を公開するため、分析エージェントは自分で HTTP リクエストを組み立てずに
 sigiro を調べられます。上記の方法で選ばれたサーバーを使うので、`sigiro auth login` の後は
 保存済みのセッションでホスト型ワークスペースを読み取り、そのセッションも自分で更新します。
