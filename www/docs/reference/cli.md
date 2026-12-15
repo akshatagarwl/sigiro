@@ -114,8 +114,9 @@ ids and harness error lines. It keeps the conversation and the tool calls the
 way Atuin Threads does: the prompt (`gen_ai.input.messages` on the root span),
 each reply (`gen_ai.output.messages` on its `chat` span) and each tool call's
 input and output (`gen_ai.tool.call.arguments` and `gen_ai.tool.call.result`).
-All of it is redacted with Atuin's credential patterns, which replace a secret
-with `****`. Each field is held to 64 KiB, keeping its start and end. A tool
+All of it is redacted with Atuin's credential patterns and then
+[Kingfisher](https://github.com/mongodb/kingfisher)'s 524 rules, which replace a
+secret with `****`. Each field is held to 64 KiB, keeping its start and end. A tool
 call that runs a command with a credential in it keeps only the tool's name. A
 call that reads a credential file (`.env`, `~/.aws/credentials`, an SSH key) or
 runs a command that prints one (`gh auth token`, `kubectl get secret`) keeps

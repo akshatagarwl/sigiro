@@ -46,7 +46,7 @@ with Atuin Threads' defaults, the conversation and the tool calls. See #291.
 
 | Text | Kept as |
 |---|---|
-| Your prompts, the model's replies | Redacted: a secret becomes `****` ([Atuin's patterns](../../src/secrets.rs)) |
+| Your prompts, the model's replies | Redacted: a secret becomes `****` ([Atuin's patterns](../../src/secrets.rs), then [Kingfisher's rules](../../src/secrets/kingfisher.rs)) |
 | A tool call's input and output | Redacted, each held to 64 KiB (its start and end) |
 | A call running a command with a credential in it | The tool's name only |
 | A call reading a credential file, or running `gh auth token`, `kubectl get secret` and the like | Its input, no output |
