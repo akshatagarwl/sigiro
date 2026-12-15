@@ -107,9 +107,10 @@ its data files and the rows still waiting for a checkpoint.
 
 `sigiro serve` also reads the session logs of coding agents on this machine
 (pi in `~/.pi/agent/sessions`, Claude Code in `~/.claude/projects`) about once
-a minute, in place, and stores each finished run as a trace in the `default`
-project: a root span per prompt or wake-up, a `chat` span per model response
-and an `execute_tool` span per tool call, with names, timings, token counts,
+a minute, in place, and stores each run as a trace in the `default` project,
+live: a `chat` span per model response and an `execute_tool` span per tool
+call within about a minute, and a root span per prompt or wake-up once its run
+has finished (the next prompt, or 10 minutes idle), with names, timings, token counts,
 ids and harness error lines. It keeps the conversation and the tool calls the
 way Atuin Threads does: the prompt (`gen_ai.input.messages` on the root span),
 each reply (`gen_ai.output.messages` on its `chat` span) and each tool call's

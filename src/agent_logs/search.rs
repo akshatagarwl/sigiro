@@ -196,6 +196,17 @@ mod tests {
                 }),
             ),
             span(
+                "t3",
+                "live",
+                "root3",
+                "execute_tool bash",
+                serde_json::json!({
+                    "gen_ai.conversation.id": "session-3",
+                    "process.working_directory": "/work/live",
+                    "gen_ai.tool.call.result": "still running: segfault in worker",
+                }),
+            ),
+            span(
                 "t2",
                 "root2",
                 "",
@@ -281,6 +292,15 @@ mod tests {
         assert!(!oom.is_empty() && oom.iter().all(|h| h["session_id"] == "session-1"));
         assert_eq!(hits(&readers, &["::"]).len(), 1);
         assert_eq!(hits(&readers, &["'SELECT 1'"]).len(), 1);
+    }
+
+    #[test]
+    fn a_hit_in_a_running_run_names_its_session_from_the_span() {
+        let (_dir, _pool, readers) = project();
+        let hits = hits(&readers, &["segfault"]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["session_id"], "session-3");
+        assert_eq!(hits[0]["cwd"], "/work/live");
     }
 
     #[test]

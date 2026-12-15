@@ -71,14 +71,19 @@ The code is in [`src/agent_logs.rs`](../../src/agent_logs.rs).
    them with the [quackie_stack](https://github.com/teaguesterling/duckdb_quackie_stack)
    extension, compiled into sigiro, using
    [`read.sql`](../../src/agent_logs/read.sql).
-3. [`derive.sql`](../../src/agent_logs/derive.sql) shapes finished runs into
-   OTLP/JSON requests, which go through sigiro's normal ingest. Batching is
-   deterministic, so a resent request is stored once.
-4. Sent runs are recorded in `<data dir>/agent-logs/sent-runs.tsv` once sigiro
-   has committed them.
+3. [`derive.sql`](../../src/agent_logs/derive.sql) shapes the spans not yet
+   sent into OTLP/JSON requests, which go through sigiro's normal ingest.
+   Batching is deterministic, so a resent request is stored once.
+4. Once sigiro has committed them, finished runs are recorded in
+   `<data dir>/agent-logs/sent-runs.tsv`, and the spans sent of runs still
+   going in `sent-spans.tsv`, which keeps only those.
 
-A run is sent once it is finished: a later run exists in the session, or the
-session has been idle for 10 minutes. A log that needs more than the reader's
+Runs are stored live. A `chat` span goes out on the sync after its response
+is written, and an `execute_tool` span on the sync after its result is, so a
+running session is searchable within about a minute. These spans carry
+`gen_ai.conversation.id` and `process.working_directory` themselves. The root
+span covers the whole run, so it goes out once the run is finished: a later
+run exists in the session, or the session has been idle for 10 minutes. A log that needs more than the reader's
 memory is skipped with a warning, and not read again unless it shrinks.
 
 | Measured on 159 sessions, 1 GB | |

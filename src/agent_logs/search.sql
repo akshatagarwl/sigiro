@@ -10,6 +10,8 @@ candidates AS (
 ),
 fields AS (
   SELECT c.timestamp, c.trace_id, c.span_id, c.span_name, f.field,
+         otel_semconv_attr(c.span_attributes, 'gen_ai.conversation.id') AS span_session_id,
+         otel_semconv_attr(c.span_attributes, 'process.working_directory') AS span_cwd,
          coalesce(nullif(array_to_string(CASE
              WHEN f.field = 'tool_output' OR NOT json_valid(f.raw) THEN NULL
              WHEN f.field = 'tool_input' THEN json_extract_string(f.raw, '$.*')
@@ -55,7 +57,10 @@ runs AS (
 SELECT timestamp, trace_id, span_id, span_name, session_id, cwd, field, matched, score,
        [s FOR s, i IN found IF NOT list_contains(found[1:i - 1], s)] AS snippets
 FROM (
-  SELECT ranked.*, runs.session_id, runs.cwd, round(ranked.score, 2) AS score,
+  SELECT ranked.*,
+         coalesce(runs.session_id, ranked.span_session_id) AS session_id,
+         coalesce(runs.cwd, ranked.span_cwd) AS cwd,
+         round(ranked.score, 2) AS score,
          [regexp_extract(ranked.text, map_from_entries([(t.term, t.snippet) FOR t IN p.terms])[m])
           FOR m IN ranked.matched[1:{snippets}]] AS found
   FROM ranked LEFT JOIN runs USING (trace_id), params p

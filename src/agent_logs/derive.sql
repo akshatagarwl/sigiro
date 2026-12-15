@@ -1,10 +1,19 @@
 -- Derive OTLP trace requests from coding-agent session logs, read in place.
 --
--- Input: tables `ev` and `sess` from read.sql, and table `done`
--- (session_id, run) for runs already sent. Variables: idle_minutes,
--- spans_per_request, oldest (runs that ended earlier are skipped: retention
--- would delete them). Leaves table `requests` (req, body: one OTLP/JSON
--- ExportTraceServiceRequest each) and `request_runs` (req, session_id, run).
+-- Input: tables `ev` and `sess` from read.sql, table `done` (session_id,
+-- run) for runs sent whole, and table `sent_spans` (session_id, run,
+-- span_id) for spans of unfinished runs already sent. Variables:
+-- idle_minutes, spans_per_request, oldest (runs that ended earlier are
+-- skipped: retention would delete them). Leaves table `requests` (req, body:
+-- one OTLP/JSON ExportTraceServiceRequest each), `request_runs` (req,
+-- session_id, run) for the finished runs each completes, and `request_spans`
+-- (req, session_id, run, span_id) for the spans each sends of unfinished runs.
+--
+-- Live: a span is sent once, as soon as it can no longer change, because a
+-- resent span is stored again. A `chat` span is final once its record is
+-- written and an `execute_tool` span once its result is, so both go out on
+-- the next sync, while the run is still going. The root span grows with its
+-- run, so it goes out when the run is finished.
 --
 -- Shape: one trace per run. A run starts when something wakes the agent (the
 -- user's prompt, or the harness: a finished background job, a queued message)
@@ -66,8 +75,12 @@ SELECT * REPLACE (
        lag(ts) OVER (PARTITION BY session_id ORDER BY source_seq) AS prev_ts
 FROM r;
 
--- A run is complete once a later run exists or its session has been idle.
+-- Every unsent run; it is finished once a later run exists or its session
+-- has been idle.
 CREATE OR REPLACE TEMP TABLE runs AS
+SELECT *, (run < last_run
+           OR session_end < now() - to_minutes(getvariable('idle_minutes'))) AS finished
+FROM (
 WITH t AS (
     SELECT session_id, runtime, filename, run,
            min(turn) AS turn,
@@ -94,9 +107,8 @@ SELECT t.*,
 FROM t
 LEFT JOIN sess se USING (session_id, filename)
 ANTI JOIN done d ON d.session_id = t.session_id AND d.run = t.run
-QUALIFY (t.run < last_run
-         OR session_end < now() - to_minutes(getvariable('idle_minutes')))
-    AND t.t1 >= getvariable('oldest');
+WHERE t.t1 >= getvariable('oldest')
+);
 
 CREATE OR REPLACE MACRO s(k, v) AS json_object('key', k, 'value', json_object('stringValue', v::VARCHAR));
 -- An attribute that is left out when it has no value; attrs() drops them.
@@ -112,7 +124,7 @@ CREATE OR REPLACE MACRO messages(k, role, text) AS
 
 CREATE OR REPLACE TEMP TABLE spans AS
 -- Root: the whole run.
-SELECT u.session_id, u.run, u.runtime, u.trace_id,
+SELECT u.session_id, u.run, u.runtime, u.trace_id, u.root_id AS span_id,
        json_object(
          'traceId', u.trace_id, 'spanId', u.root_id,
          -- Named so a list of runs reads at a glance: agent, project, and
@@ -149,6 +161,7 @@ UNION ALL
 -- One `chat` span per model response: from the previous record in the run
 -- (the wake-up or the last tool result) until the response was written.
 SELECT u.session_id, u.run, u.runtime, u.trace_id,
+       left(md5(r.session_id || ':' || r.source_seq), 16) AS span_id,
        json_object(
          'traceId', u.trace_id, 'spanId', left(md5(r.session_id || ':' || r.source_seq), 16),
          'parentSpanId', u.root_id,
@@ -156,6 +169,8 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
          'startTimeUnixNano', ns(r.prev_ts), 'endTimeUnixNano', ns(r.ts),
          'attributes', attrs([
            s('gen_ai.operation.name', 'chat'),
+           s('gen_ai.conversation.id', u.session_id),
+           s('process.working_directory', u.cwd),
            s('gen_ai.request.model', coalesce(r.model, '')),
            i('gen_ai.usage.input_tokens', coalesce(r.tokens_input, 0) + coalesce(r.tokens_cache_read, 0) + coalesce(r.tokens_cache_write, 0)),
            i('gen_ai.usage.output_tokens', coalesce(r.tokens_output, 0)),
@@ -175,6 +190,7 @@ WHERE r.actor = 'agent' AND NOT r.wakes AND r.prev_ts >= u.t0
 UNION ALL
 -- One `execute_tool` span per tool call, from the call to its result.
 SELECT u.session_id, u.run, u.runtime, u.trace_id,
+       left(md5(c.session_id || ':' || c.call_id), 16) AS span_id,
        json_object(
          'traceId', u.trace_id, 'spanId', left(md5(c.session_id || ':' || c.call_id), 16),
          'parentSpanId', u.root_id,
@@ -182,6 +198,8 @@ SELECT u.session_id, u.run, u.runtime, u.trace_id,
          'startTimeUnixNano', ns(c.ts::TIMESTAMPTZ), 'endTimeUnixNano', ns(r.ts::TIMESTAMPTZ),
          'attributes', attrs([
            s('gen_ai.operation.name', 'execute_tool'),
+           s('gen_ai.conversation.id', u.session_id),
+           s('process.working_directory', u.cwd),
            s('gen_ai.tool.name', c.tool),
            s('gen_ai.tool.call.id', c.call_id),
            s('agent.log.file', c.filename),
@@ -199,6 +217,11 @@ JOIN (
 ) r ON r.session_id = c.session_id AND r.call_id = c.call_id
 JOIN runs u ON u.session_id = c.session_id AND u.run = cr.run
 WHERE c.kind = 'tool_call';
+
+-- The root waits for its run to finish; spans already sent are not sent again.
+DELETE FROM spans WHERE (session_id, run, span_id) IN (
+    SELECT (session_id, run, root_id) FROM runs WHERE NOT finished);
+DELETE FROM spans WHERE (session_id, run, span_id) IN (SELECT (session_id, run, span_id) FROM sent_spans);
 
 -- Batch whole runs into requests of about spans_per_request spans. The
 -- batching is deterministic, so a resent request is deduplicated by sigiro.
@@ -227,4 +250,10 @@ CREATE OR REPLACE TEMP TABLE requests AS
     GROUP BY b.req;
 
 CREATE OR REPLACE TEMP TABLE request_runs AS
-    SELECT DISTINCT req, session_id, run FROM batches;
+    SELECT DISTINCT b.req, b.session_id, b.run
+    FROM batches b JOIN runs u USING (session_id, run) WHERE u.finished;
+
+CREATE OR REPLACE TEMP TABLE request_spans AS
+    SELECT b.req, sp.session_id, sp.run, sp.span_id
+    FROM spans sp JOIN batches b USING (session_id, run, runtime)
+    JOIN runs u USING (session_id, run) WHERE NOT u.finished;
