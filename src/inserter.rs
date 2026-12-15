@@ -50,6 +50,7 @@ use crate::types::{IngestMsg, SignalTable};
 use sigiro_core::drain::DrainTree;
 
 pub use crate::disk_gate::DiskCapacityState;
+use crate::stall::{Activity, Step, StepLimits, Watchdog};
 use crate::storage_health::HealthRefresher;
 pub use crate::storage_health::StorageHealth;
 
@@ -82,8 +83,8 @@ pub enum RouterError {
     /// The writer did not commit this request within [`COMMIT_WAIT`]. It may
     /// still commit it; a retry is then recognised by its request key and not
     /// stored twice. Maps to HTTP 503 / gRPC `unavailable`.
-    #[error("project {project_id} did not commit within {}s; retry", COMMIT_WAIT.as_secs())]
-    CommitTimedOut { project_id: String },
+    #[error("project {project_id} did not commit within {waited_ms}ms; retry")]
+    CommitTimedOut { project_id: String, waited_ms: u64 },
     /// Expensive work reached its process-wide concurrency budget.
     #[error(transparent)]
     Admission(#[from] crate::workload::AdmissionError),
@@ -345,6 +346,10 @@ pub struct MsgRouter {
     health: Arc<StorageHealth>,
     workloads: crate::workload::WorkloadBudget,
     stopping: std::sync::atomic::AtomicBool,
+    /// Interrupts a writer step that runs past its limit.
+    watchdog: Arc<Watchdog>,
+    /// How long a request waits for its commit: [`COMMIT_WAIT`] outside tests.
+    commit_wait: Duration,
 }
 
 impl MsgRouter {
@@ -377,6 +382,8 @@ impl MsgRouter {
             health: StorageHealth::new(),
             workloads: crate::workload::WorkloadBudget::new(),
             stopping: std::sync::atomic::AtomicBool::new(false),
+            watchdog: Watchdog::start(StepLimits::DEFAULT),
+            commit_wait: COMMIT_WAIT,
         }
     }
 
@@ -512,6 +519,10 @@ impl MsgRouter {
             health: Arc::clone(&self.health),
             schedule: self.maintenance,
             maintenance_state: Arc::clone(&self.maintenance_state),
+            activity: self
+                .watchdog
+                .watch(project_id, Arc::clone(&handle.interrupt)),
+            watchdog: Arc::clone(&self.watchdog),
         };
         let conn_slot = Arc::new(parking_lot::Mutex::new(Some(conn)));
         let thread_conn = Arc::clone(&conn_slot);
@@ -615,8 +626,11 @@ impl MsgRouter {
             _permit: permit,
         });
         self.submit(&project_id, WriterCommand::Ingest(job)).await?;
-        let Ok(committed) = tokio::time::timeout(COMMIT_WAIT, committed).await else {
-            return Err(RouterError::CommitTimedOut { project_id });
+        let Ok(committed) = tokio::time::timeout(self.commit_wait, committed).await else {
+            return Err(RouterError::CommitTimedOut {
+                project_id,
+                waited_ms: self.commit_wait.as_millis() as u64,
+            });
         };
         match committed {
             Ok(Ok(())) => {}
@@ -749,6 +763,9 @@ struct Writer {
     health: Arc<StorageHealth>,
     schedule: MaintenanceSchedule,
     maintenance_state: Arc<DashMap<String, Maintenance>>,
+    /// The writer connection's steps, for the stall watchdog.
+    activity: Arc<Activity>,
+    watchdog: Arc<Watchdog>,
 }
 
 impl Writer {
@@ -761,7 +778,12 @@ impl Writer {
             .remove(&project_id)
             .map_or_else(|| Maintenance::new(self.schedule), |(_, state)| state);
         let readers = self.pool.get_project(&project_id).ok();
-        let refresher = HealthRefresher::start(&project_id, &tables.conn, Arc::clone(&self.health));
+        let refresher = HealthRefresher::start(
+            &project_id,
+            &tables.conn,
+            Arc::clone(&self.health),
+            &self.watchdog,
+        );
         let refresh_health = || {
             if let Some(refresher) = &refresher {
                 refresher.request();
@@ -781,6 +803,7 @@ impl Writer {
             }
         }
         if exit == WriterExit::Idle && maintenance.dirty() {
+            let _step = self.activity.begin(Step::Maintenance);
             maintenance.before_idle_exit(&project_id, &tables.conn, &self.health);
         }
         drop(refresher);
@@ -840,7 +863,9 @@ impl Writer {
             }
             let now = Instant::now();
             if maintenance.is_due(now) {
+                let step = self.activity.begin(Step::Maintenance);
                 maintenance.checkpoint(&self.project_id, &tables.conn, &self.health);
+                drop(step);
                 refresh_health();
                 last_refresh = Instant::now();
             } else if now >= last_activity + self.schedule.idle {
@@ -887,7 +912,9 @@ impl Writer {
                 next.and_then(|command| self.handle_command(tables, maintenance, command, rx))
             }
             WriterCommand::RetentionCleanup { days, ack } => {
+                let step = self.activity.begin(Step::Retention);
                 let result = tables.retention_cleanup(&self.project_id, days);
+                drop(step);
                 let invalidated = result.as_ref().is_err_and(crate::pool::is_invalidated);
                 if ack.send(result.map_err(|e| format!("{e:#}"))).is_err() {
                     tracing::debug!(project_id = %self.project_id, "retention cleanup receiver dropped");
@@ -905,7 +932,10 @@ impl Writer {
     fn commit(&self, tables: &mut Tables, maintenance: &mut Maintenance, group: Vec<Job>) -> bool {
         let msgs: Vec<(&IngestMsg, Option<RequestKey>)> =
             group.iter().map(|job| (&job.msg, job.request)).collect();
-        match tables.commit(&msgs) {
+        let step = self.activity.begin(Step::Commit);
+        let committed = tables.commit(&msgs);
+        drop(step);
+        match committed {
             Ok(written) => {
                 if written.retries > 0 {
                     tracing::info!(
