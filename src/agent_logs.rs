@@ -2,10 +2,12 @@
 //!
 //! pi and Claude Code write every session to JSONL logs in the home directory.
 //! `sigiro serve` reads those logs in place, about once a minute,
-//! and stores each finished run (a prompt or harness wake-up and the agent's
-//! work on it) as one trace: an `invoke_agent` root, a `chat` span per model
-//! response and an `execute_tool` span per tool call, named after the
-//! OpenTelemetry GenAI semantic conventions. `SIGIRO_AGENT_LOGS=off` turns it
+//! and stores each run (a prompt or harness wake-up and the agent's work on
+//! it) as one trace: an `invoke_agent` root, a `chat` span per model response
+//! and an `execute_tool` span per tool call, named after the OpenTelemetry
+//! GenAI semantic conventions. The run is stored live: each response and
+//! each finished tool call within about a minute, and the root, which spans
+//! the whole run, once the run has finished. `SIGIRO_AGENT_LOGS=off` turns it
 //! off.
 //!
 //! Names, timings, token counts, ids and the harness's error lines are
@@ -152,9 +154,14 @@ pub async fn run(router: Arc<MsgRouter>, data_dir: Utf8PathBuf, init_complete: A
     }
 }
 
-/// What has been sent, kept in `sent-runs.tsv` (session id, tab, run number).
+/// What has been sent: finished runs in `sent-runs.tsv` (session id, tab,
+/// run number), and the spans already sent of runs still going in
+/// `sent-spans.tsv` (session id, run number, span id).
 struct Reader {
     state_file: Utf8PathBuf,
+    spans_file: Utf8PathBuf,
+    /// Spans sent of runs not yet in `sent`.
+    sent_spans: HashSet<(String, i64, String)>,
     /// Where the reader's DuckDB spills what does not fit its memory limit.
     spill_dir: Utf8PathBuf,
     sent: HashSet<(String, i64)>,
@@ -166,11 +173,20 @@ struct Reader {
     content: bool,
 }
 
-/// One sync's output: exports in order, the runs each one carries, and the
-/// logs that could not be read.
+/// What earlier syncs sent: finished runs, and spans of runs still going.
+#[derive(Debug, Default)]
+struct Sent {
+    runs: Vec<(String, i64)>,
+    spans: Vec<(String, i64, String)>,
+}
+
+/// One sync's output: exports in order, the finished runs each one
+/// completes, the spans it sends of unfinished runs, and the logs that could
+/// not be read.
 struct Derived {
     requests: Vec<(i64, String)>,
     runs: BTreeMap<i64, Vec<(String, i64)>>,
+    spans: BTreeMap<i64, Vec<(String, i64, String)>>,
     unreadable: Vec<LogFile>,
 }
 
@@ -179,27 +195,36 @@ impl Reader {
         std::fs::create_dir_all(state_dir)
             .with_context(|| format!("failed to create {state_dir}"))?;
         let state_file = state_dir.join("sent-runs.tsv");
-        let sent = match std::fs::read_to_string(&state_file) {
-            Ok(text) => text
-                .lines()
-                .filter_map(|line| {
-                    let (session, run) = line.split_once('\t')?;
-                    Some((session.to_string(), run.parse().ok()?))
-                })
-                .collect(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashSet::new(),
-            Err(error) => {
-                return Err(error).with_context(|| format!("failed to read {state_file}"));
-            }
-        };
-        Ok(Self {
+        let sent: HashSet<(String, i64)> = read_tsv(&state_file)?
+            .iter()
+            .filter_map(|fields| match fields.as_slice() {
+                [session, run] => Some((session.to_string(), run.parse().ok()?)),
+                _ => None,
+            })
+            .collect();
+        let spans_file = state_dir.join("sent-spans.tsv");
+        let sent_spans = read_tsv(&spans_file)?
+            .iter()
+            .filter_map(|fields| match fields.as_slice() {
+                [session, run, span] => {
+                    Some((session.to_string(), run.parse().ok()?, span.to_string()))
+                }
+                _ => None,
+            })
+            .filter(|(session, run, _)| !sent.contains(&(session.clone(), *run)))
+            .collect();
+        let reader = Self {
             state_file,
+            spans_file,
+            sent_spans,
             spill_dir: state_dir.join("tmp"),
             sent,
             last_sync: None,
             unreadable: HashMap::new(),
             content,
-        })
+        };
+        reader.rewrite_sent_spans()?;
+        Ok(reader)
     }
 
     /// Read the logs changed since the last sync, looking back over the idle
@@ -221,7 +246,10 @@ impl Reader {
             return Ok(());
         }
         let oldest = oldest_kept(started)?;
-        let sent: Vec<(String, i64)> = self.sent.iter().cloned().collect();
+        let sent = Sent {
+            runs: self.sent.iter().cloned().collect(),
+            spans: self.sent_spans.iter().cloned().collect(),
+        };
         let dirs = dirs.to_vec();
         let spill_dir = self.spill_dir.clone();
         let file_count = files.len();
@@ -232,7 +260,7 @@ impl Reader {
                 spill_dir: &spill_dir,
                 content,
             };
-            derive(&reader, &files, &sent, oldest)
+            derive(&reader, &files, &sent, IDLE_MINUTES, oldest)
         })
         .await
         .context("agent log reader panicked")??;
@@ -243,6 +271,12 @@ impl Reader {
         let (mut runs, mut spans) = (0, 0);
         for (req, body) in derived.requests {
             spans += crate::ingest::ingest_trace_json(router, PROJECT, Bytes::from(body)).await?;
+            let req_spans = derived
+                .spans
+                .get(&req)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            self.record_spans(req_spans)?;
             let req_runs = derived
                 .runs
                 .get(&req)
@@ -251,12 +285,12 @@ impl Reader {
             self.record(req_runs)?;
             runs += req_runs.len();
         }
-        if runs > 0 {
+        if spans > 0 {
             tracing::info!(
-                runs,
+                finished_runs = runs,
                 spans,
                 logs = file_count,
-                "agent logs: stored finished runs"
+                "agent logs: stored spans"
             );
         }
         self.last_sync = Some(started);
@@ -277,7 +311,58 @@ impl Reader {
         file.write_all(text.as_bytes())
             .with_context(|| format!("failed to write {}", self.state_file))?;
         self.sent.extend(runs.iter().cloned());
+        let before = self.sent_spans.len();
+        self.sent_spans
+            .retain(|(session, run, _)| !self.sent.contains(&(session.clone(), *run)));
+        if self.sent_spans.len() < before {
+            self.rewrite_sent_spans()?;
+        }
         Ok(())
+    }
+
+    /// Remember spans of unfinished runs once sigiro has committed them.
+    fn record_spans(&mut self, spans: &[(String, i64, String)]) -> Result<()> {
+        if spans.is_empty() {
+            return Ok(());
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.spans_file)
+            .with_context(|| format!("failed to open {}", self.spans_file))?;
+        let mut text = String::new();
+        for (session, run, span) in spans {
+            text.push_str(&format!("{session}\t{run}\t{span}\n"));
+        }
+        file.write_all(text.as_bytes())
+            .with_context(|| format!("failed to write {}", self.spans_file))?;
+        self.sent_spans.extend(spans.iter().cloned());
+        Ok(())
+    }
+
+    /// Write `sent-spans.tsv` again with only the spans of runs still going,
+    /// so it holds no more than those.
+    fn rewrite_sent_spans(&self) -> Result<()> {
+        let mut text = String::new();
+        for (session, run, span) in &self.sent_spans {
+            text.push_str(&format!("{session}\t{run}\t{span}\n"));
+        }
+        let tmp = self.spans_file.with_extension("tsv.tmp");
+        std::fs::write(&tmp, text).with_context(|| format!("failed to write {tmp}"))?;
+        std::fs::rename(&tmp, &self.spans_file)
+            .with_context(|| format!("failed to replace {}", self.spans_file))
+    }
+}
+
+/// The tab-separated fields of each line of `path`; none when it does not exist.
+fn read_tsv(path: &Utf8Path) -> Result<Vec<Vec<String>>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text
+            .lines()
+            .map(|line| line.split('\t').map(str::to_owned).collect())
+            .collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error).with_context(|| format!("failed to read {path}")),
     }
 }
 
@@ -370,26 +455,36 @@ fn read_sql() -> Result<(&'static str, BTreeMap<&'static str, &'static str>)> {
     Ok((schema, by_runtime))
 }
 
-/// Read `files` and shape their finished, unsent runs into exports. When a
-/// chunk of logs fails, its logs are read one by one, so a log that cannot be
-/// read within the reader's memory is skipped and cannot hold back the rest.
+/// Read `files` and shape their unsent spans into exports: those of
+/// unfinished runs that can no longer change, and the rest of each run once
+/// it has been idle `idle_minutes` or a later run began. When a chunk of logs
+/// fails, its logs are read one by one, so a log that cannot be read within
+/// the reader's memory is skipped and cannot hold back the rest.
 fn derive(
     reader: &ReaderSetup<'_>,
     files: &[LogFile],
-    sent: &[(String, i64)],
+    sent: &Sent,
+    idle_minutes: u64,
     oldest_unix_secs: i64,
 ) -> Result<Derived> {
     let conn = open_reader(reader)?;
     conn.execute_batch(&format!(
-        "SET VARIABLE idle_minutes = {IDLE_MINUTES};
+        "SET VARIABLE idle_minutes = {idle_minutes};
          SET VARIABLE spans_per_request = {SPANS_PER_REQUEST};
          SET VARIABLE oldest = to_timestamp({oldest_unix_secs});
-         CREATE TABLE done (session_id VARCHAR, run BIGINT);"
+         CREATE TABLE done (session_id VARCHAR, run BIGINT);
+         CREATE TABLE sent_spans (session_id VARCHAR, run BIGINT, span_id VARCHAR);"
     ))?;
     {
         let mut appender = conn.appender("done")?;
-        for (session, run) in sent {
+        for (session, run) in &sent.runs {
             appender.append_row(duckdb::params![session, run])?;
+        }
+    }
+    {
+        let mut appender = conn.appender("sent_spans")?;
+        for (session, run, span) in &sent.spans {
+            appender.append_row(duckdb::params![session, run, span])?;
         }
     }
     let (schema, by_runtime) = read_sql()?;
@@ -427,9 +522,20 @@ fn derive(
     for (req, session, run) in rows {
         runs.entry(req).or_default().push((session, run));
     }
+    let mut spans: BTreeMap<i64, Vec<(String, i64, String)>> = BTreeMap::new();
+    let rows = conn
+        .prepare("SELECT req, session_id, run, span_id FROM request_spans")?
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<(i64, String, i64, String)>, _>>()?;
+    for (req, session, run, span) in rows {
+        spans.entry(req).or_default().push((session, run, span));
+    }
     Ok(Derived {
         requests,
         runs,
+        spans,
         unreadable,
     })
 }
@@ -567,7 +673,14 @@ mod tests {
         for runtime in ["pi", "claude_code"] {
             let (dirs, files) = fixture(runtime);
             let (_spill, spill) = spill_dir();
-            let derived = derive(&setup(&dirs, &spill, true), &files, &[], 0).unwrap();
+            let derived = derive(
+                &setup(&dirs, &spill, true),
+                &files,
+                &Sent::default(),
+                IDLE_MINUTES,
+                0,
+            )
+            .unwrap();
             let body = body(&derived);
             assert!(
                 !body.contains("SECRET-THOUGHT"),
@@ -617,7 +730,14 @@ mod tests {
     fn a_pi_session_becomes_one_trace_per_run_without_its_text() {
         let (dirs, files) = fixture("pi");
         let (_spill, spill) = spill_dir();
-        let derived = derive(&setup(&dirs, &spill, false), &files, &[], 0).unwrap();
+        let derived = derive(
+            &setup(&dirs, &spill, false),
+            &files,
+            &Sent::default(),
+            IDLE_MINUTES,
+            0,
+        )
+        .unwrap();
         let spans = spans(&derived);
         assert_eq!(
             names(&spans),
@@ -649,15 +769,83 @@ mod tests {
 
         let runs: Vec<(String, i64)> = derived.runs.values().flatten().cloned().collect();
         assert_eq!(runs.len(), 2);
-        let again = derive(&setup(&dirs, &spill, false), &files, &runs, 0).unwrap();
+        let again = derive(
+            &setup(&dirs, &spill, false),
+            &files,
+            &Sent {
+                runs,
+                spans: Vec::new(),
+            },
+            IDLE_MINUTES,
+            0,
+        )
+        .unwrap();
         assert!(again.requests.is_empty(), "sent runs are not sent again");
+    }
+
+    /// A session still going: its last run's responses and tool calls are
+    /// sent while it runs, each once, and its root when it has finished.
+    #[test]
+    fn a_running_run_is_sent_live_and_its_root_when_it_finishes() {
+        let (dirs, files) = fixture("pi");
+        let (_spill, spill) = spill_dir();
+        let reader = setup(&dirs, &spill, false);
+        let never_idle = 100 * 365 * 24 * 60;
+        let live = derive(&reader, &files, &Sent::default(), never_idle, 0).unwrap();
+        let live_spans = spans(&live);
+        let roots = |spans: &[serde_json::Value]| {
+            spans
+                .iter()
+                .filter(|s| s["name"].as_str().unwrap().starts_with("pi "))
+                .count()
+        };
+        assert_eq!(roots(&live_spans), 1, "only the first run has finished");
+        let finished: Vec<(String, i64)> = live.runs.values().flatten().cloned().collect();
+        let sent: Vec<(String, i64, String)> = live.spans.values().flatten().cloned().collect();
+        assert_eq!(finished.len(), 1);
+        assert!(!sent.is_empty(), "the running run's spans went out");
+        assert!(sent.iter().all(|(_, run, _)| *run != finished[0].1));
+        let chat = live_spans
+            .iter()
+            .find(|s| s["status"]["code"] == 2 && s["name"] == "chat claude-demo")
+            .expect("the running run's failed model call");
+        assert!(attr(chat, "gen_ai.conversation.id").is_some_and(|id| id == sent[0].0));
+        assert_eq!(
+            attr(chat, "process.working_directory").as_deref(),
+            Some("/tmp/demo")
+        );
+
+        let both = Sent {
+            runs: finished.clone(),
+            spans: sent.clone(),
+        };
+        let again = derive(&reader, &files, &both, never_idle, 0).unwrap();
+        assert!(again.requests.is_empty(), "sent spans are not sent again");
+
+        let done = derive(&reader, &files, &both, IDLE_MINUTES, 0).unwrap();
+        let done_spans = spans(&done);
+        assert_eq!(
+            names(&done_spans),
+            ["pi \u{b7} demo \u{b7} prompt"],
+            "only the root was left"
+        );
+        assert!(done.spans.is_empty());
+        let runs: Vec<(String, i64)> = done.runs.values().flatten().cloned().collect();
+        assert_eq!(runs, [(sent[0].0.clone(), sent[0].1)]);
     }
 
     #[test]
     fn a_claude_code_response_split_over_lines_counts_its_tokens_once() {
         let (dirs, files) = fixture("claude_code");
         let (_spill, spill) = spill_dir();
-        let derived = derive(&setup(&dirs, &spill, false), &files, &[], 0).unwrap();
+        let derived = derive(
+            &setup(&dirs, &spill, false),
+            &files,
+            &Sent::default(),
+            IDLE_MINUTES,
+            0,
+        )
+        .unwrap();
         let spans = spans(&derived);
         assert_eq!(
             names(&spans),
