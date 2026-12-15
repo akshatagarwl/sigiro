@@ -54,9 +54,12 @@ function SpanInspector({
     attributes && typeof attributes === "object" && !Array.isArray(attributes)
       ? Object.entries(attributes)
       : [];
-  const isOutput = (key: string) => /(?:output|completion|response)/i.test(key);
+  const isOutput = (key: string) =>
+    /(?:output|completion|response|\.result$)/i.test(key);
   const input = entries.filter(
-    ([key]) => !isOutput(key) && /(?:input|prompt|request|messages)/i.test(key)
+    ([key]) =>
+      !isOutput(key) &&
+      /(?:input|prompt|request|messages|\.arguments$)/i.test(key)
   );
   const output = entries.filter(([key]) => isOutput(key));
   const payloads = [
