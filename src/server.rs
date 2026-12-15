@@ -1241,7 +1241,7 @@ async fn run_admitted_sql(
 
         let result = (|| -> anyhow::Result<(Vec<serde_json::Value>, bool)> {
             readers.check(&sql_clone)?;
-            let conn = readers.get();
+            let conn = readers.get()?;
 
             handle_tx
                 .send(conn.interrupt_handle())

@@ -236,7 +236,7 @@ mod tests {
         let terms = terms.iter().map(|t| (*t).to_owned()).collect();
         let sql = Search::new(terms, None, None).unwrap().sql();
         readers.check(&sql).unwrap_or_else(|e| panic!("{e}\n{sql}"));
-        let reader = readers.get();
+        let reader = readers.get().unwrap();
         let mut stmt = reader
             .prepare(&format!("SELECT to_json(h)::VARCHAR FROM ({sql}) h"))
             .unwrap();

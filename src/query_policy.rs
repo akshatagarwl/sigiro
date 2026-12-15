@@ -160,7 +160,7 @@ mod tests {
     /// Check `sql`, then run it on a reader; the first column of each row.
     fn query(readers: &ReaderPool, sql: &str) -> Result<Vec<String>, String> {
         readers.check(sql).map_err(|e| e.to_string())?;
-        let reader = readers.get();
+        let reader = readers.get().map_err(|e| e.to_string())?;
         let mut stmt = reader.prepare(sql).map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| row.get::<_, duckdb::types::Value>(0))
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn a_reader_refuses_a_denied_query_by_itself() {
         let (_dir, _pool, readers) = project();
-        let reader = readers.get();
+        let reader = readers.get().unwrap();
         let error = reader
             .query_row("SELECT token FROM memory.main.secrets", [], |r| {
                 r.get::<_, String>(0)
