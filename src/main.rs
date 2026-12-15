@@ -67,6 +67,24 @@ enum Command {
         #[arg(long)]
         full_scan: bool,
     },
+    /// Search what coding agents did in past sessions: prompts, replies, and
+    /// tool calls' input and output, as the server stores them (redacted).
+    ///
+    /// A field matches when it holds any term (case-insensitive, whole words
+    /// for terms that start and end with a letter, digit or `_`). Hits rank by
+    /// how many terms they match and how rare those are, then by recency. Uses
+    /// the same server as `status`.
+    Search {
+        /// Terms to look for: words, identifiers, error codes, file names.
+        #[arg(required = true)]
+        terms: Vec<String>,
+        /// Hours to search, ending now. Default 168 (a week).
+        #[arg(long)]
+        hours: Option<u32>,
+        /// Hits to print, best first. Default 20.
+        #[arg(long)]
+        limit: Option<u32>,
+    },
     /// Show the health of the server the client commands use, and recent ingest.
     ///
     /// That server is sigiro.com after `sigiro auth login`, otherwise
@@ -404,6 +422,16 @@ async fn main() -> Result<()> {
                 );
             }
         },
+        Some(Command::Search {
+            terms,
+            hours,
+            limit,
+        }) => {
+            let search = sigiro::agent_logs::search::Search::new(terms, hours, limit)?;
+            let client = sigiro::client::try_build_client().await?;
+            let hits = client.search_agent_logs(&search).await?;
+            println!("{}", format_output(&serde_json::Value::Array(hits))?);
+        }
         Some(Command::IngestKeys { command }) => {
             let client = sigiro::client::try_build_client().await?;
             let value = match command {

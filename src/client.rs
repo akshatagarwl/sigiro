@@ -156,6 +156,15 @@ impl SigiroClient {
         resp.json().await.context("failed to parse query response")
     }
 
+    /// Search the agent transcripts this server keeps, as one `/v1/query` query
+    /// ([`crate::agent_logs::search`]); the hits, best first.
+    pub async fn search_agent_logs(
+        &self,
+        search: &crate::agent_logs::search::Search,
+    ) -> Result<Vec<serde_json::Value>> {
+        self.query(&search.sql()).await
+    }
+
     /// GET /v1/services — every service that has reported telemetry, with
     /// per-signal counts and the first and last timestamps seen. Returns an
     /// error rather than an incomplete list if SIGIRO_MAX_RESULT_ROWS is exceeded.
