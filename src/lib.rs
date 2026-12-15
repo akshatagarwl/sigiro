@@ -28,6 +28,7 @@ pub mod query_policy;
 pub mod responses;
 pub mod runtime_metrics;
 pub mod schema;
+pub mod secrets;
 pub mod server;
 pub(crate) mod sops_store;
 pub(crate) mod static_site;

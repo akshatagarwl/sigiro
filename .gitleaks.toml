@@ -21,3 +21,10 @@ regexes = [
   # Container image tags (valkey:9.0.1-alpine3.23) mistaken for keys.
   '''\b\d+\.\d+\.\d+-alpine\d+\.\d+\b''',
 ]
+
+[[allowlists]]
+description = "Atuin's redaction tests, vendored: fake credentials the redactor must catch"
+paths = [
+  '''^src/secrets\.rs$''',
+  '''^src/secrets/[a-z]+\.rs$''',
+]

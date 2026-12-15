@@ -88,6 +88,10 @@ tracing-attributes = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "ansi"] }
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 regex = "1"
+# Atuin's credential redaction (src/secrets.rs, vendored) needs these.
+glob-match = "0.2"
+memchr = "2"
+shlex = "2"
 hex = "0.4.3"
 libc = "0.2.184"
 flate2 = "1"
@@ -129,6 +133,8 @@ tikv-jemalloc-ctl = { version = "0.7", features = ["profiling"] }
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
+proptest = "1"
+rstest = "0.27"
 schemars = "1"
 tokio-util = "0.7"
 
