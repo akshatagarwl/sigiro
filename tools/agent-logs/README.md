@@ -32,17 +32,33 @@ of an hour.
 | A model response | `chat <model>` span from the previous record to the response, with `gen_ai.usage.*` tokens. Failed responses have status ERROR and the first 160 characters of the harness's error line |
 | A tool call and its result | `execute_tool <tool>` span, ERROR when the result is an error |
 | Session id, working directory | `gen_ai.conversation.id`, `process.working_directory` |
-| Where the text is | `agent.log.file` and `agent.log.record_id` on every span |
+| The prompt and the replies, redacted | `gen_ai.input.messages` on the root span, `gen_ai.output.messages` on each `chat` span |
+| A tool call's input and output, redacted | `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` on its `execute_tool` span |
+| Where the full record is | `agent.log.file` and `agent.log.record_id` on every span |
 
 Idle time between runs (waiting for you, or for a background job) is not part
 of any trace, so durations measure the agent's work only.
 
 ## What stays on disk
 
-Prompts, responses, thinking and tool arguments are never stored. sigiro keeps
-names, timings, token counts, ids and harness error lines. The logs remain the
-source of truth: find the text in `agent.log.file` by `agent.log.record_id`
-when you need it.
+sigiro keeps names, timings, token counts, ids and harness error lines, and,
+with Atuin Threads' defaults, the conversation and the tool calls. See #291.
+
+| Text | Kept as |
+|---|---|
+| Your prompts, the model's replies | Redacted: a secret becomes `****` ([Atuin's patterns](../../src/secrets.rs)) |
+| A tool call's input and output | Redacted, each held to 64 KiB (its start and end) |
+| A call running a command with a credential in it | The tool's name only |
+| A call reading a credential file, or running `gh auth token`, `kubectl get secret` and the like | Its input, no output |
+| A write to a credential file | Its file name, no content, no output |
+| Text that cannot be redacted in 250 ms | `[not captured: could not be redacted in time]` |
+| Reasoning, system prompts, harness messages, images | Not kept |
+
+The redaction runs inside the reader, so unredacted text never reaches
+sigiro's storage. The text stays in this server's data directory for
+`SIGIRO_RETENTION_DAYS`. `SIGIRO_AGENT_LOGS_CONTENT=off` keeps metadata only
+from the next sync on. The logs remain the source of truth: find the full
+record in `agent.log.file` by `agent.log.record_id`.
 
 ## How it works
 

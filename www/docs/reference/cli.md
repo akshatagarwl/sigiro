@@ -109,9 +109,24 @@ its data files and the rows still waiting for a checkpoint.
 (pi in `~/.pi/agent/sessions`, Claude Code in `~/.claude/projects`) about once
 a minute, in place, and stores each finished run as a trace in the `default`
 project: a root span per prompt or wake-up, a `chat` span per model response
-and an `execute_tool` span per tool call. Only names, timings, token counts,
-ids and harness error lines are stored, never prompt, response or tool text;
-each span names the log file and record to find the text in. A log too large
+and an `execute_tool` span per tool call, with names, timings, token counts,
+ids and harness error lines. It keeps the conversation and the tool calls the
+way Atuin Threads does: the prompt (`gen_ai.input.messages` on the root span),
+each reply (`gen_ai.output.messages` on its `chat` span) and each tool call's
+input and output (`gen_ai.tool.call.arguments` and `gen_ai.tool.call.result`).
+All of it is redacted with Atuin's credential patterns, which replace a secret
+with `****`. Each field is held to 64 KiB, keeping its start and end. A tool
+call that runs a command with a credential in it keeps only the tool's name. A
+call that reads a credential file (`.env`, `~/.aws/credentials`, an SSH key) or
+runs a command that prints one (`gh auth token`, `kubectl get secret`) keeps
+its input but not its output, and a write to a credential file keeps only the
+file name. Text that cannot be redacted within 250 ms is not kept. Reasoning,
+system prompts and harness messages are never stored. The text lives in this
+server's data directory and follows `SIGIRO_RETENTION_DAYS`; sigiro sends it
+nowhere, but anyone who can query this server, including a coordinator using it
+as an edge, can read it. `SIGIRO_AGENT_LOGS_CONTENT=off` keeps only the
+metadata, from the next sync on; it does not delete text already stored. Each
+span names the log file and record to find the full record in. A log too large
 to read in 1 GB of memory is skipped with a warning.
 `SIGIRO_AGENT_LOGS=off` turns this off.
 
@@ -141,6 +156,7 @@ These settings are environment variables only, read once at start:
 | `SIGIRO_MAX_INGEST_BODY_BYTES`      | `8388608` (8 MiB)          | Largest request body, after decompression                                   |
 | `SIGIRO_SHUTDOWN_TIMEOUT_SECS`      | `5`                        | One deadline for all writers to stop at shutdown                            |
 | `SIGIRO_AGENT_LOGS`                 | `on`                       | Read coding-agent session logs into traces. `off` turns it off              |
+| `SIGIRO_AGENT_LOGS_CONTENT`         | `on`                       | Keep their prompts, replies and tool calls, redacted. `off` keeps metadata  |
 | `SIGIRO_HOST_METRICS`               | `on`                       | Sample this machine's metrics and launchd jobs. `off` turns it off          |
 
 The data directory records a storage format version. Before 1.0, sigiro does
