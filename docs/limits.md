@@ -59,6 +59,13 @@ statement checks, so the watchdog cannot be held up by what it watches.
 | Rows one query returns | 100,000 | `SIGIRO_MAX_RESULT_ROWS` |
 | Query memory | 400 MB | `SIGIRO_DUCKDB_MEMORY_LIMIT` |
 | Pending health refreshes per project | 1 | `HealthRefresher` |
+| Age of the oldest DuckLake snapshot | 1 hour, plus up to an hour until the next checkpoint | `SNAPSHOT_EXPIRY` |
+
+The snapshot bound matters because every DuckLake transaction finds the
+latest snapshot with a `MAX(snapshot_id)` subquery that DuckDB's SQLite
+scanner runs as a full scan. With snapshots kept for the 7-day data
+retention, a catalog held 115,000 of them and each query, commit and health
+count paid for reading them all.
 
 ## Adding a wait
 
