@@ -128,8 +128,9 @@ server's data directory and follows `SIGIRO_RETENTION_DAYS`; sigiro sends it
 nowhere, but anyone who can query this server, including a coordinator using it
 as an edge, can read it. `SIGIRO_AGENT_LOGS_CONTENT=off` keeps only the
 metadata, from the next sync on; it does not delete text already stored. Each
-span names the log file and record to find the full record in. A log too large
-to read in 1 GB of memory is skipped with a warning.
+span names the log file and record to find the full record in. A log over 8 MiB
+is read in pieces, so a long session is read in full; a log that still does
+not fit in 1 GB of memory is skipped with a warning.
 `SIGIRO_AGENT_LOGS=off` turns this off.
 
 It also samples the machine it runs on once a minute into the `default`
