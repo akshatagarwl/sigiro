@@ -625,3 +625,62 @@ async fn a_writer_that_panicked_while_exiting_does_not_stop_the_project_ingestin
     assert_eq!(stored_logs(&pool, "p"), 2, "both commits are stored");
     router.shutdown_and_wait().await.unwrap();
 }
+
+/// A writer stuck in one DuckDB statement, as in the stall where one catalog
+/// read ran for eight minutes. The request waiting on it gets a retryable
+/// error at its deadline, queries on the same project still answer, the
+/// watchdog interrupts the statement at its limit, and a client that retries
+/// as OTLP exporters do gets its rows stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_commit_times_out_is_interrupted_and_ingest_recovers() {
+    let (_dir, pool) = local_pool();
+    let limits = StepLimits {
+        commit: Duration::from_secs(2),
+        ..StepLimits::DEFAULT
+    };
+    let router = router(&pool, Duration::from_secs(60))
+        .with_deadlines(Duration::from_millis(500), limits);
+    router.send(logs("stuck", &["before"]), None).await.unwrap();
+
+    STALL_NEXT_COMMIT.lock().push("stuck".to_string());
+    let stalled_at = Instant::now();
+    let error = router
+        .send(logs("stuck", &["lost"]), None)
+        .await
+        .expect_err("the commit never finishes");
+    assert!(
+        matches!(error, RouterError::CommitTimedOut { .. }),
+        "{error}"
+    );
+    assert!(stalled_at.elapsed() < Duration::from_secs(2));
+
+    let query_pool = Arc::clone(&pool);
+    let query_started = Instant::now();
+    let stored = tokio::task::spawn_blocking(move || stored_logs(&query_pool, "stuck"))
+        .await
+        .unwrap();
+    assert_eq!(stored, 1);
+    assert!(
+        query_started.elapsed() < Duration::from_secs(1),
+        "a query does not wait for the stuck writer: {:?}",
+        query_started.elapsed()
+    );
+
+    let retried = RequestKey::of("logs", b"one export request, sent until it is acknowledged");
+    let retries_end = stalled_at + Duration::from_secs(8);
+    loop {
+        match router.send(logs("stuck", &["after"]), Some(retried)).await {
+            Ok(()) => break,
+            Err(error) => {
+                assert!(Instant::now() < retries_end, "ingest never recovered: {error}");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+    assert_eq!(
+        stored_logs(&pool, "stuck"),
+        2,
+        "retries that timed out but committed later are stored once"
+    );
+    router.shutdown_and_wait().await.unwrap();
+}
