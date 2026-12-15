@@ -7,7 +7,10 @@ use prost::Message;
 use serde_json::{Map, Value as JsonValue};
 
 use crate::otel_proto::tonic::collector::profiles::v1development::ExportProfilesServiceRequest;
+use crate::otel_proto::tonic::common::v1::any_value::Value;
+use crate::otel_proto::tonic::common::v1::{AnyValue, ArrayValue, KeyValue, KeyValueList};
 use crate::otel_proto::tonic::profiles::v1development::ProfilesDictionary;
+use crate::otel_proto::tonic::resource::v1::Resource;
 use crate::{DecodeError, SpanId, TraceId};
 
 /// Frames kept per stack (leaf side). Deeper stacks lose their outermost
@@ -179,18 +182,7 @@ fn transform_profiles_request(
     };
     let string_table = &dict.string_table;
 
-    let resolve_str = |idx: i32| -> Result<&str, DecodeError> {
-        usize::try_from(idx)
-            .ok()
-            .and_then(|i| string_table.get(i))
-            .map(String::as_str)
-            .ok_or_else(|| {
-                DecodeError::Parse(format!(
-                    "string_table index {idx} out of bounds (table has {} entries)",
-                    string_table.len()
-                ))
-            })
-    };
+    let resolve_str = |idx: i32| table_string(string_table, idx);
 
     /// Resolve a stack from sample.stack_index through the dictionary tables.
     /// Returns function names from root to leaf, expanding inlined frames,
@@ -308,7 +300,12 @@ fn transform_profiles_request(
                     ))
                 })?;
             let key = resolve_str(attr.key_strindex)?;
-            if let Some(value) = attr.value.as_ref().and_then(crate::otlp::any_value_to_json) {
+            let value = attr
+                .value
+                .as_ref()
+                .map(|value| resolve_any_value(value, string_table))
+                .transpose()?;
+            if let Some(value) = value.as_ref().and_then(crate::otlp::any_value_to_json) {
                 map.insert(key.to_string(), value);
             }
         }
@@ -316,12 +313,16 @@ fn transform_profiles_request(
     };
 
     for rp in &request.resource_profiles {
-        let service_name = extract_service_name(rp.resource.as_ref())
+        let resource = rp
+            .resource
+            .as_ref()
+            .map(|resource| resolve_resource(resource, string_table))
+            .transpose()?;
+        let service_name = extract_service_name(resource.as_ref())
             .filter(|name| !name.is_empty())
             .unwrap_or(crate::otlp::UNKNOWN_SERVICE);
 
-        let res_attrs_json = rp
-            .resource
+        let res_attrs_json = resource
             .as_ref()
             .filter(|r| !r.attributes.is_empty())
             .map(|r| crate::otlp::attrs_to_json(&r.attributes));
@@ -381,6 +382,75 @@ fn transform_profiles_request(
     }
 
     rows.finish()
+}
+
+/// Resource attributes of a profiles request may name their keys and string
+/// values through the dictionary's string table (`key_strindex`,
+/// `string_value_strindex`, OTLP 1.10); the OpenTelemetry Collector sends them
+/// that way. Returns the resource with both written out.
+fn resolve_resource(resource: &Resource, string_table: &[String]) -> Result<Resource, DecodeError> {
+    Ok(Resource {
+        attributes: resolve_key_values(&resource.attributes, string_table)?,
+        ..resource.clone()
+    })
+}
+
+fn resolve_key_values(
+    attrs: &[KeyValue],
+    string_table: &[String],
+) -> Result<Vec<KeyValue>, DecodeError> {
+    attrs
+        .iter()
+        .map(|kv| {
+            let key = if kv.key.is_empty() && kv.key_strindex != 0 {
+                table_string(string_table, kv.key_strindex)?.to_string()
+            } else {
+                kv.key.clone()
+            };
+            Ok(KeyValue {
+                key,
+                key_strindex: 0,
+                value: kv
+                    .value
+                    .as_ref()
+                    .map(|value| resolve_any_value(value, string_table))
+                    .transpose()?,
+            })
+        })
+        .collect()
+}
+
+fn resolve_any_value(value: &AnyValue, string_table: &[String]) -> Result<AnyValue, DecodeError> {
+    let resolved = match &value.value {
+        Some(Value::StringValueStrindex(idx)) => Some(Value::StringValue(
+            table_string(string_table, *idx)?.to_string(),
+        )),
+        Some(Value::ArrayValue(array)) => Some(Value::ArrayValue(ArrayValue {
+            values: array
+                .values
+                .iter()
+                .map(|value| resolve_any_value(value, string_table))
+                .collect::<Result<_, _>>()?,
+        })),
+        Some(Value::KvlistValue(list)) => Some(Value::KvlistValue(KeyValueList {
+            values: resolve_key_values(&list.values, string_table)?,
+        })),
+        other => other.clone(),
+    };
+    Ok(AnyValue { value: resolved })
+}
+
+fn table_string(string_table: &[String], idx: i32) -> Result<&str, DecodeError> {
+    usize::try_from(idx)
+        .ok()
+        .and_then(|i| string_table.get(i))
+        .map(String::as_str)
+        .ok_or_else(|| {
+            DecodeError::Parse(format!(
+                "string_table index {idx} out of bounds (table has {} entries)",
+                string_table.len()
+            ))
+        })
 }
 
 fn extract_service_name(

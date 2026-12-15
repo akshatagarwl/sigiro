@@ -163,6 +163,38 @@ fn a_profile_without_a_service_name_is_stored_as_unknown_service() {
     );
 }
 
+/// The OpenTelemetry Collector (0.167) re-encodes resource attributes of
+/// profiles through the dictionary: `key_strindex` and
+/// `string_value_strindex` instead of `key` and `string_value`.
+#[test]
+fn resource_attributes_referencing_the_string_table_are_resolved() {
+    let mut request = ExportProfilesServiceRequest::decode(otlp_request().as_slice()).unwrap();
+    let dictionary = request.dictionary.as_mut().unwrap();
+    let base = i32::try_from(dictionary.string_table.len()).unwrap();
+    dictionary
+        .string_table
+        .extend(["service.name", "checkout", "env", "prod"].map(String::from));
+    let by_index = |key: i32, value: i32| KeyValue {
+        key_strindex: key,
+        value: Some(AnyValue {
+            value: Some(any_value::Value::StringValueStrindex(value)),
+        }),
+        ..Default::default()
+    };
+    request.resource_profiles[0].resource = Some(Resource {
+        attributes: vec![by_index(base, base + 1), by_index(base + 2, base + 3)],
+        ..Default::default()
+    });
+    let batch = transform_otlp_profiles(&request.encode_to_vec()).unwrap();
+    assert_cpu_rows(&batch);
+    let resource: serde_json::Value =
+        serde_json::from_str(&strings(&batch, "resource_attributes")[0]).unwrap();
+    assert_eq!(
+        resource,
+        serde_json::json!({"service.name": "checkout", "env": "prod"})
+    );
+}
+
 fn kv(key: &str, value: &str) -> KeyValue {
     KeyValue {
         key: key.into(),
