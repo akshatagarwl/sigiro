@@ -638,8 +638,8 @@ async fn a_stuck_commit_times_out_is_interrupted_and_ingest_recovers() {
         commit: Duration::from_secs(2),
         ..StepLimits::DEFAULT
     };
-    let router = router(&pool, Duration::from_secs(60))
-        .with_deadlines(Duration::from_millis(500), limits);
+    let router =
+        router(&pool, Duration::from_secs(60)).with_deadlines(Duration::from_millis(500), limits);
     router.send(logs("stuck", &["before"]), None).await.unwrap();
 
     STALL_NEXT_COMMIT.lock().push("stuck".to_string());
@@ -672,7 +672,10 @@ async fn a_stuck_commit_times_out_is_interrupted_and_ingest_recovers() {
         match router.send(logs("stuck", &["after"]), Some(retried)).await {
             Ok(()) => break,
             Err(error) => {
-                assert!(Instant::now() < retries_end, "ingest never recovered: {error}");
+                assert!(
+                    Instant::now() < retries_end,
+                    "ingest never recovered: {error}"
+                );
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         }
@@ -683,4 +686,114 @@ async fn a_stuck_commit_times_out_is_interrupted_and_ingest_recovers() {
         "retries that timed out but committed later are stored once"
     );
     router.shutdown_and_wait().await.unwrap();
+}
+
+/// One request in a simulated schedule: which project it goes to, and
+/// whether that project's next commit stalls before it is sent.
+#[derive(Debug, Clone)]
+struct Simulated {
+    project: usize,
+    stall: bool,
+}
+
+/// Send every request at once, each retried with its own request key until
+/// it is acknowledged, while some commits stall until the watchdog
+/// interrupts them. Returns the logs stored per project.
+fn run_schedule(schedule: &[Simulated]) -> Vec<i64> {
+    const PROJECTS: usize = 3;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_dir, pool) = local_pool();
+    let limits = StepLimits {
+        commit: Duration::from_millis(800),
+        ..StepLimits::DEFAULT
+    };
+    let commit_wait = Duration::from_millis(300);
+    let router =
+        Arc::new(router(&pool, Duration::from_secs(60)).with_deadlines(commit_wait, limits));
+    let project = |index: usize| format!("sim{index}");
+    runtime.block_on(async {
+        let sends: Vec<_> = schedule
+            .iter()
+            .enumerate()
+            .map(|(index, request)| {
+                let router = Arc::clone(&router);
+                let project_id = project(request.project);
+                if request.stall {
+                    STALL_NEXT_COMMIT.lock().push(project_id.clone());
+                }
+                tokio::spawn(async move {
+                    let key = RequestKey::of("logs", format!("request {index}").as_bytes());
+                    let give_up = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        let attempt = Instant::now();
+                        let result = router
+                            .send(logs(&project_id, &[&format!("request {index}")]), Some(key))
+                            .await;
+                        assert!(
+                            attempt.elapsed() < commit_wait + QUEUE_WAIT + Duration::from_secs(1),
+                            "an attempt answers within its deadlines: {:?}",
+                            attempt.elapsed()
+                        );
+                        match result {
+                            Ok(()) => return,
+                            Err(error) => {
+                                assert!(
+                                    Instant::now() < give_up,
+                                    "request {index} never stored: {error}"
+                                );
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+        for send in sends {
+            send.await.unwrap();
+        }
+    });
+    STALL_NEXT_COMMIT
+        .lock()
+        .retain(|stalled| !stalled.starts_with("sim"));
+    let stored = (0..PROJECTS)
+        .map(|index| {
+            if schedule.iter().any(|request| request.project == index) {
+                stored_logs(&pool, &project(index))
+            } else {
+                0
+            }
+        })
+        .collect();
+    runtime.block_on(router.shutdown_and_wait()).unwrap();
+    stored
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig {
+        cases: 6,
+        failure_persistence: None,
+        ..proptest::prelude::ProptestConfig::default()
+    })]
+
+    /// A small simulation in the spirit of TigerBeetle's VOPR: whatever
+    /// schedule of requests and stalled commits proptest picks, every
+    /// attempt answers within its deadlines, every request is eventually
+    /// acknowledged, and each is stored exactly once.
+    #[test]
+    fn any_schedule_of_stalls_stores_every_request_exactly_once(
+        schedule in proptest::collection::vec(
+            proptest::strategy::Strategy::prop_map(
+                (0usize..3, proptest::bool::weighted(0.3)),|(project, stall)| Simulated { project, stall }),
+            1..10,
+        )
+    ) {
+        let stored = run_schedule(&schedule);
+        for (index, count) in stored.iter().enumerate() {
+            let sent = schedule.iter().filter(|request| request.project == index).count();
+            proptest::prop_assert_eq!(*count, sent as i64, "project {}", index);
+        }
+    }
 }
