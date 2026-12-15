@@ -3,8 +3,10 @@
 //! Vendored from Atuin's `atuin-common` crate (`crates/atuin-common/src/secrets.rs` and
 //! `secrets/`, MIT, Copyright (c) 2026 Atuin, Inc.) at atuinsh/atuin@95ef5b3, so sigiro redacts
 //! agent transcripts exactly as Atuin Threads does; see `secrets/LICENSE`. Changes: `Either`
-//! from `std` iterators instead of `itertools`, and each fake token in the tests is split after
-//! its prefix with a `\` line continuation (same string), so GitHub push protection lets it in.
+//! from `std` iterators instead of `itertools`; each fake token in the tests is split after
+//! its prefix with a `\` line continuation (same string), so GitHub push protection lets it in;
+//! and [`redact`] also runs Kingfisher's rules (`kingfisher`, sigiro's own), after Atuin's.
+//! [`contains_secret`] is Atuin's alone.
 //!
 //! This file will probably trigger a lot of scanners. Sorry.
 //!
@@ -45,6 +47,7 @@ use regex::{Regex, RegexSet};
 use self::tests::Test;
 
 pub mod files;
+mod kingfisher;
 mod structural;
 mod vendors;
 
@@ -910,6 +913,25 @@ fn redact_once<'a>(
             );
         }
     }
+    // Kingfisher's rules, narrowed by their keywords. Where one of Atuin's patterns found a
+    // credential, Atuin decides what is taken out (a Slack webhook keeps its URL), so Kingfisher
+    // only adds what touches none of Atuin's spans.
+    if matches!(redactor.builtin, BuiltinSecrets::On) {
+        let rules = &*kingfisher::RULES;
+        let atuin = spans.len();
+        for i in rules.candidates(s) {
+            deadline.check()?;
+            let found: Vec<Range<usize>> = rules
+                .spans(i, s)
+                .filter(|k| {
+                    !spans[..atuin]
+                        .iter()
+                        .any(|a| k.start < a.end && a.start < k.end)
+                })
+                .collect();
+            spans.extend(found);
+        }
+    }
     // The user's own: the `secret` group where one names it, else the whole match.
     for regex in &redactor.extra {
         deadline.check()?;
@@ -1668,6 +1690,7 @@ mod tests {
                             (0..table.regexes.len()).map(|i| table.regexes.get_or_compile(i))
                         })
                         .any(|r| r.is_match(s))
+                    && !super::kingfisher::RULES.finds_any(s)
             }),
         ) {
             prop_assert!(matches!(redact(&s), Cow::Borrowed(_)));
