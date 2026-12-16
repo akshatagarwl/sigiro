@@ -135,12 +135,23 @@ not fit in 1 GB of memory is skipped with a warning.
 
 It also samples the machine it runs on once a minute into the `default`
 project, as `service.name` `sigiro.host`: the semantic conventions' `system.*`
-metrics for CPU utilization and load, memory, swap, each disk, each network
-interface, the process count and the uptime. On macOS it adds
-`launchd.job.count` for the user's `gui/<uid>` and `user/<uid>` domains, and a
-log record (`event.name` `launchd.job.change`) for each job that starts, stops
-or restarts, with its label, pid, previous pid and last exit status. Only
-counters and job labels are stored, never command lines or environments.
+metrics for CPU time and utilization per logical CPU and mode, memory, swap,
+each filesystem, each network interface, processes by state and the uptime,
+plus the load average under the Collector's names
+(`system.cpu.load_average.1m`). On macOS it adds `sigiro.launchd.job.count` for
+the user's `gui/<uid>` and `user/<uid>` domains, and a log record (event name
+`sigiro.launchd.job.change`) for each job that starts, stops or restarts, with
+its label, pid, previous pid and last exit code, signal or reason. The readings
+come from seven small DuckDB extensions compiled into the binary
+([cpustat](https://github.com/akshatagarwl/duckdb-cpustat),
+[loadavg](https://github.com/akshatagarwl/duckdb-loadavg),
+[memstat](https://github.com/akshatagarwl/duckdb-memstat),
+[fsstat](https://github.com/akshatagarwl/duckdb-fsstat),
+[netif](https://github.com/akshatagarwl/duckdb-netif),
+[procstat](https://github.com/akshatagarwl/duckdb-procstat) and
+[launchd](https://github.com/akshatagarwl/duckdb-launchd)). On macOS, other
+users' processes are counted without a `process.state`: only root may read it.
+Only counters and job labels are stored, never command lines or environments.
 `SIGIRO_HOST_METRICS=off` turns this off.
 
 These settings are environment variables only, read once at start:

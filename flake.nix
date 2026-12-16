@@ -109,11 +109,20 @@
           # The default archive plus community extensions, which duckdb-static
           # links only on request and does not cache: gatekeeper, which
           # enforces sigiro's query policy (src/query_policy.rs), quackie_stack,
-          # which reads coding-agent session logs (src/agent_logs.rs), and
-          # textplot, whose text charts queries may draw.
+          # which reads coding-agent session logs (src/agent_logs.rs),
+          # textplot, whose text charts queries may draw, and the host readers
+          # cpustat, loadavg, memstat, fsstat, netif, procstat and launchd
+          # (src/host_metrics.rs).
           duckdb = nixpkgs.legacyPackages.${system}.pkgsStatic.callPackage duckdb-static.lib.package {
             communityExtensions = [
+              "cpustat"
+              "fsstat"
               "gatekeeper"
+              "launchd"
+              "loadavg"
+              "memstat"
+              "netif"
+              "procstat"
               "quackie_stack"
               "textplot"
             ];
