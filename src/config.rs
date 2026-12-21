@@ -497,6 +497,15 @@ pub(crate) static HOST_METRICS: Envar<String> = Envar::on_startup("SIGIRO_HOST_M
     EnvarDef::Default("on".to_string())
 });
 
+/// Telemetry sources. Unset (default): none run. Set to the path of an OTAP
+/// dataflow engine configuration (`otel_dataflow/v1` YAML): `sigiro serve`
+/// runs its pipelines in-process, and their `urn:sigiro:exporter:store`
+/// nodes store what they receive (`crate::sources`). Needs a build with the
+/// `sources` cargo feature; other builds refuse to start when it is set. The file must belong to the user
+/// running sigiro and must not be writable by group or others, because its
+/// receivers read files and open ports as that user.
+pub(crate) static SOURCES: Envar<String> = Envar::on_startup("SIGIRO_SOURCES", || EnvarDef::Unset);
+
 /// Which cross-project query surface (if any) this node exposes.
 /// - "none" (default): no cross-project query surface.
 /// - "quack": the DuckDB `quack` extension serves this node's DuckLake data

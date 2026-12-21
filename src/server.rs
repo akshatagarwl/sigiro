@@ -652,6 +652,20 @@ pub async fn run_servers(
             Arc::clone(&init_complete),
         ));
     }
+    #[cfg(feature = "sources")]
+    let sources = match crate::sources::configured()? {
+        Some(config) => Some(crate::sources::start(Arc::clone(&router), &config)?),
+        None => None,
+    };
+    #[cfg(not(feature = "sources"))]
+    if crate::config::SOURCES
+        .value()
+        .is_ok_and(|path| !path.trim().is_empty())
+    {
+        anyhow::bail!(
+            "SIGIRO_SOURCES is set, but this sigiro was built without telemetry sources (cargo feature `sources`)"
+        );
+    }
 
     let edge_bind = if query_surface == crate::config::QuerySurface::Quack {
         let raw_bind = crate::config::QUACK_BIND
@@ -929,6 +943,17 @@ pub async fn run_servers(
         Ok(())
     };
 
+    #[cfg(feature = "sources")]
+    let sources_cleanup = match sources {
+        Some(sources) => {
+            tracing::info!("stopping telemetry sources...");
+            sources.stop().await
+        }
+        None => Ok(()),
+    };
+    #[cfg(not(feature = "sources"))]
+    let sources_cleanup: Result<()> = Ok(());
+
     tracing::info!("stopping writers...");
     let router_cleanup = router
         .shutdown_and_wait()
@@ -944,6 +969,7 @@ pub async fn run_servers(
     }
     server_cleanup?;
     retention_cleanup?;
+    sources_cleanup?;
     router_cleanup?;
 
     Ok(())

@@ -154,6 +154,14 @@ users' processes are counted without a `process.state`: only root may read it.
 Only counters and job labels are stored, never command lines or environments.
 `SIGIRO_HOST_METRICS=off` turns this off.
 
+A sigiro built with the `sources` cargo feature can also run OpenTelemetry
+receivers itself, such as syslog and Prometheus scrape, and on Linux file
+tailing and journald. Set `SIGIRO_SOURCES` to an [OTAP dataflow engine](https://github.com/open-telemetry/otel-arrow/tree/main/rust/otap-dataflow)
+configuration whose pipelines end in a `urn:sigiro:exporter:store` node
+(`config: { project: default }`). The file must belong to the user running
+sigiro and must not be writable by group or others. The engine's admin HTTP
+server stays off.
+
 These settings are environment variables only, read once at start:
 
 | Variable                            | Default                    | Meaning                                                                     |
@@ -172,6 +180,7 @@ These settings are environment variables only, read once at start:
 | `SIGIRO_AGENT_LOGS`                 | `on`                       | Read coding-agent session logs into traces. `off` turns it off              |
 | `SIGIRO_AGENT_LOGS_CONTENT`         | `on`                       | Keep their prompts, replies and tool calls, redacted. `off` keeps metadata  |
 | `SIGIRO_HOST_METRICS`               | `on`                       | Sample this machine's metrics and launchd jobs. `off` turns it off          |
+| `SIGIRO_SOURCES`                    | unset                      | Engine configuration whose receivers to run (`sources` feature builds only) |
 
 The data directory records a storage format version. Before 1.0, sigiro does
 not migrate stored telemetry: a release with a new format refuses to start on
