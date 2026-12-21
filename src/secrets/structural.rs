@@ -117,14 +117,20 @@ pub(super) static STRUCTURAL_PATTERNS: &[Pattern] = &[
     },
     Pattern {
         name: "Authorization header",
-        regex: r#"(?i-u:\bauthorization)["']?[ \t]*[:=][ \t]*["']?(?i-u:basic|token)[ \t]+(?<secret>[A-Za-z0-9._~+/-]{8,}=*)"#,
+        regex: r#"(?i-u:\bauthorization)["']?[ \t]*[:=][ \t]*["']?(?i-u:basic|token|apikey)[ \t]+(?<secret>[A-Za-z0-9._~+/-]{8,}=*)"#,
         prefilter: None,
         literals: Literals::None,
         #[cfg(test)]
-        tests: &[Test {
-            input: "-H 'Authorization: Basic dXNlcjpodW50ZXIy'",
-            redacted: "-H 'Authorization: Basic ****'",
-        }],
+        tests: &[
+            Test {
+                input: "-H 'Authorization: Basic dXNlcjpodW50ZXIy'",
+                redacted: "-H 'Authorization: Basic ****'",
+            },
+            Test {
+                input: "-H 'Authorization: apiKey 3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68'",
+                redacted: "-H 'Authorization: apiKey ****'",
+            },
+        ],
     },
     // The whole value goes, because any of a header's cookies can be the session. A value without
     // `name=` is a cookie jar's path or not a cookie at all.

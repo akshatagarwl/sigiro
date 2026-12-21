@@ -12,6 +12,10 @@
 //! prefix -- and only as a literal of six characters or more: a reference (`$NOMAD_TOKEN`,
 //! `$(cat token)`) or a stand-in (`x`) holds none.
 //!
+//! Many another service's token is a bare UUID too. A UUID is taken for a credential where a name
+//! ending in `token` is given it (a flag, a variable, a setting, a log field), and where it is the
+//! path segment an API takes a token in. A UUID elsewhere (an id, a trace) is kept.
+//!
 //! Every test value is a made-up credential of the right shape, split with `concat!` so this
 //! file holds no contiguous token GitHub push protection would take for a real one.
 
@@ -20,6 +24,13 @@ use super::REDACTED;
 #[cfg(test)]
 use super::tests::Test;
 use super::{Literals, Pattern};
+
+/// A UUID, as the `secret` group, ending at a word boundary.
+macro_rules! uuid {
+    () => {
+        r"(?<secret>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?-u:\b)"
+    };
+}
 
 /// The credential formats of particular services.
 pub(super) static VENDOR_PATTERNS: &[Pattern] = &[
@@ -553,6 +564,98 @@ pub(super) static VENDOR_PATTERNS: &[Pattern] = &[
                     "Kq3vX9ZbT2mLwR8yNc4pHd7J' :8200"
                 ),
                 redacted: "curl -H 'x-vault-token: ****' :8200",
+            },
+        ],
+    },
+    // A name ending in `token`, then `=`, `:` or a blank, then a UUID: `--infra-token <uuid>`,
+    // `--set infraToken=<uuid>`, `logs_token=<uuid>` mid-line, a log's `token=<uuid>`.
+    Pattern {
+        name: "Token with a UUID value",
+        regex: concat!(
+            r#"(?i-u:[a-z0-9_.-]*tokens?)["']?(?:[ \t]*[=:][ \t]*|[ \t]+)["']?"#,
+            uuid!(),
+        ),
+        prefilter: None,
+        literals: Literals::AsciiCaseInsensitive(&["token"]),
+        #[cfg(test)]
+        tests: &[
+            Test {
+                input: "sudo ./install.sh --infra-token 3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68",
+                redacted: "sudo ./install.sh --infra-token ****",
+            },
+            Test {
+                input: "helm install agent --set infraToken=3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68 x",
+                redacted: "helm install agent --set infraToken=**** x",
+            },
+            Test {
+                input: "echo logs_token=3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68 >> agent.properties",
+                redacted: "echo logs_token=**** >> agent.properties",
+            },
+            Test {
+                input: "level=INFO msg=\"running remove script\" token=3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68 jvm=x",
+                redacted: "level=INFO msg=\"running remove script\" token=**** jvm=x",
+            },
+        ],
+    },
+    // A shell default for a token variable: `token_eu=${token_eu:-<uuid>}`.
+    Pattern {
+        name: "Token default in a shell expansion",
+        regex: concat!(
+            r#"\$\{(?i-u:[a-z0-9_]*token[a-z0-9_]*):?[-=]["']?"#,
+            uuid!(),
+        ),
+        prefilter: None,
+        literals: Literals::AsciiCaseInsensitive(&["token"]),
+        #[cfg(test)]
+        tests: &[Test {
+            input: "token_eu=${token_eu:-3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68}",
+            redacted: "token_eu=${token_eu:-****}",
+        }],
+    },
+    // A UUID called a token in prose: `the 3f9b...4b68 token`. Not `tokens`: `<session id> tokens`
+    // is usage.
+    Pattern {
+        name: "UUID called a token",
+        regex: concat!(uuid!(), r"[ \t]+(?i-u:token)(?-u:\b)"),
+        prefilter: None,
+        literals: Literals::AsciiCaseInsensitive(&["token"]),
+        #[cfg(test)]
+        tests: &[Test {
+            input: "created the project with the 3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68 token",
+            redacted: "created the project with the **** token",
+        }],
+    },
+    // Hosted Elasticsearch-compatible APIs take the token as the index, and some APIs take it as
+    // the segment after `/infra/`, `/apps/` or `/appstatus/`.
+    Pattern {
+        name: "Index token in an Elasticsearch API path",
+        regex: concat!(
+            "/",
+            uuid!(),
+            r"/_(?:bulk|doc|create|update|search|msearch|count|mapping|delete_by_query)(?-u:\b)"
+        ),
+        prefilter: None,
+        literals: Literals::Exact(&["/_"]),
+        #[cfg(test)]
+        tests: &[Test {
+            input: "curl -s localhost:9200/3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68/_search?q=x",
+            redacted: "curl -s localhost:9200/****/_search?q=x",
+        }],
+    },
+    Pattern {
+        name: "Token in an API path",
+        regex: concat!(r"/(?:infra|appstatus|apps)/", uuid!()),
+        prefilter: None,
+        literals: Literals::Exact(&["/infra/", "/appstatus/", "/apps/"]),
+        #[cfg(test)]
+        tests: &[
+            Test {
+                input: "curl http://infra-receiver:8080/api/v1/appstatus/3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68",
+                redacted: "curl http://infra-receiver:8080/api/v1/appstatus/****",
+            },
+            Test {
+                input: "GET http://10.0.0.7:8080/infra/api/v1/apps/3f9b2c7e-81d4-4a6f-b0e5-9c2d7a1e4b68/netmap",
+                redacted: "GET http://10.0.0.7:8080/infra/api/v1/apps/****/netmap",
             },
         ],
     },
