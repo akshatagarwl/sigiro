@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [workspace]
-members = ["crates/sigiro-core", "crates/segments", "crates/segments-wasm"]
+members = ["crates/sigiro-core", "crates/sigiro-guard", "crates/segments", "crates/segments-wasm"]
 
 [workspace.package]
 edition = "2024"
@@ -46,6 +46,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [dependencies]
 sigiro-core = { path = "crates/sigiro-core" }
+sigiro-guard = { path = "crates/sigiro-guard" }
 sigiro-segments = { path = "crates/segments" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync"] }
 clap = { version = "4", features = ["derive"] }

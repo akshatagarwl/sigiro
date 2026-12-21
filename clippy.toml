@@ -110,4 +110,6 @@ disallowed-methods = [
     { path = "reqwest::Client::builder", reason = "use sigiro::tls::http_client" },
     { path = "reqwest::blocking::Client::new", reason = "use sigiro::tls::blocking_http_client" },
     { path = "reqwest::blocking::Client::builder", reason = "use sigiro::tls::blocking_http_client" },
+    # Owner-only directories come from one place.
+    { path = "std::os::unix::fs::DirBuilderExt::mode", reason = "use sigiro_guard::file::create_owner_dir" },
 ]

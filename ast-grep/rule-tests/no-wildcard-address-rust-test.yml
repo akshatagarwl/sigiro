@@ -1,0 +1,23 @@
+id: no-wildcard-address-rust
+valid:
+  - |
+    fn f() { let a = "127.0.0.1:4317"; }
+  - |
+    fn f() { let a = Ipv4Addr::LOCALHOST; }
+  - |
+    fn f() { let path = "::"; }
+  - |
+    fn resolve_listener_bind_ips(bind: Option<IpAddr>) -> (IpAddr, IpAddr) {
+        bind.map_or((IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)), |ip| (ip, ip))
+    }
+invalid:
+  - |
+    fn f() { let a = "0.0.0.0:514"; }
+  - |
+    fn f() { let a = "[::]:4317"; }
+  - |
+    fn f() { let a = "0.0.0.0"; }
+  - |
+    fn f() { let ip = Ipv4Addr::UNSPECIFIED; }
+  - |
+    fn f() { let ip = std::net::Ipv6Addr::UNSPECIFIED; }

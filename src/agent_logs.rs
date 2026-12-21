@@ -611,14 +611,8 @@ fn read_in_pieces(
 ) -> Result<()> {
     use std::io::BufRead as _;
 
-    std::fs::create_dir_all(reader.pieces_dir)
+    sigiro_guard::file::create_owner_dir(reader.pieces_dir)
         .with_context(|| format!("failed to create {}", reader.pieces_dir))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(reader.pieces_dir, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("failed to restrict {}", reader.pieces_dir))?;
-    }
     let piece = piece_path(reader.pieces_dir, &file.path);
     if let Some(parent) = piece.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("failed to create {parent}"))?;

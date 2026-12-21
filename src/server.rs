@@ -594,7 +594,7 @@ impl ServerPorts {
 /// literals would leave exactly the same hole open under a different spelling.
 pub fn validate_quack_bind_address(bind: std::net::IpAddr) -> Result<()> {
     anyhow::ensure!(
-        !bind.to_canonical().is_unspecified(),
+        !sigiro_guard::net::is_wildcard(bind),
         "SIGIRO_QUACK_BIND must not be a wildcard address ({bind:?}) — quack has no working \
          TLS of its own; bind an explicit loopback/private interface and rely on a network \
          perimeter (e.g. Tailscale) for anything wider"

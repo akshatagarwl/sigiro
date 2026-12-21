@@ -237,13 +237,7 @@ fn move_legacy_login(legacy: &Utf8Path, path: &Utf8Path) -> Result<()> {
 }
 
 fn create_private_dir(dir: &Utf8Path) -> Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(dir)
-        .with_context(|| format!("failed to create {dir}"))
+    sigiro_guard::file::create_owner_dir(dir).with_context(|| format!("failed to create {dir}"))
 }
 
 #[cfg(test)]

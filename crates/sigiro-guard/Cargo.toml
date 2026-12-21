@@ -1,0 +1,18 @@
+[package]
+name = "sigiro-guard"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# sigiro's security rules: files only its user controls, which addresses a
+# listener may use without authentication, and URLs that must use HTTPS.
+# Native only.
+[dependencies]
+thiserror = "2"
+url = "2"
+libc = "0.2.184"
+
+[lints]
+workspace = true
