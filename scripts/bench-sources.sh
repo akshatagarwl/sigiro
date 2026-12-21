@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Measures telemetry sources (`--features sources`): starts `sigiro serve`
+# Measures telemetry sources (SIGIRO_SOURCES): starts `sigiro serve`
 # with a TCP syslog receiver on loopback, streams N syslog lines over one
 # connection, and reports how long until all are stored (records/s) and the
 # resident memory of sigiro idle and after the load.
 #
-# Pass a binary built without the feature as the second argument to also
-# report its idle memory, for comparison.
+# Pass another sigiro binary (such as a release from before telemetry
+# sources) as the second argument to also report its idle memory, for
+# comparison.
 #
 # Usage: scripts/bench-sources.sh path/to/sigiro [path/to/plain-sigiro] [lines] [base-port]
 set -euo pipefail

@@ -500,17 +500,17 @@ pub(crate) static HOST_METRICS: Envar<String> = Envar::on_startup("SIGIRO_HOST_M
 /// Telemetry sources. Unset (default): none run. Set to the path of an OTAP
 /// dataflow engine configuration (`otel_dataflow/v1` YAML): `sigiro serve`
 /// runs its pipelines in-process, and their `urn:sigiro:exporter:store`
-/// nodes store what they receive (`crate::sources`). Needs a build with the
-/// `sources` cargo feature; other builds refuse to start when it is set. The file must belong to the user
-/// running sigiro and must not be writable by group or others, because its
-/// receivers read files and open ports as that user.
+/// nodes store what they receive (`crate::sources`). The file must pass
+/// `sigiro_guard::otap::harden` (owner-only, sigiro's exporter only, no
+/// extensions, local receiver addresses), because its receivers read files
+/// and open ports as the user running sigiro.
 pub(crate) static SOURCES: Envar<String> = Envar::on_startup("SIGIRO_SOURCES", || EnvarDef::Unset);
 
 /// Debug builds only. "on": telemetry sources skip checking the listen
 /// addresses in their configuration, so the check of the running process's
 /// listeners can be seen refusing one (`scripts/smoke-sources.sh`). Release
 /// builds do not have this setting.
-#[cfg(all(debug_assertions, feature = "sources"))]
+#[cfg(debug_assertions)]
 pub(crate) static DEBUG_UNCHECKED_SOURCE_ADDRESSES: Envar<String> =
     Envar::on_startup("SIGIRO_DEBUG_UNCHECKED_SOURCE_ADDRESSES", || {
         EnvarDef::Default("off".to_string())

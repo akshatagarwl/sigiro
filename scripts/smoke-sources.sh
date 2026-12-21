@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs `sigiro serve` (built with `--features sources`) against good and bad
-# SIGIRO_SOURCES configurations and checks what sigiro-guard lets through:
+# Runs `sigiro serve` against good and bad SIGIRO_SOURCES configurations and
+# checks what sigiro-guard lets through:
 #
 #   refused at startup, by reason (`refused (<reason>)` in the error):
 #     a config writable by group or others, a symlink, one in a directory

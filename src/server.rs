@@ -652,15 +652,6 @@ pub async fn run_servers(
             Arc::clone(&init_complete),
         ));
     }
-    #[cfg(not(feature = "sources"))]
-    if crate::config::SOURCES
-        .value()
-        .is_ok_and(|path| !path.trim().is_empty())
-    {
-        anyhow::bail!(
-            "SIGIRO_SOURCES is set, but this sigiro was built without telemetry sources (cargo feature `sources`)"
-        );
-    }
 
     let edge_bind = if query_surface == crate::config::QuerySurface::Quack {
         let raw_bind = crate::config::QUACK_BIND
@@ -689,7 +680,6 @@ pub async fn run_servers(
     };
     let (http_bind_ip, grpc_bind_ip) = resolve_listener_bind_ips(listener_bind);
 
-    #[cfg(feature = "sources")]
     let mut sources = match crate::sources::configured()? {
         Some(config) => {
             let mut own_listeners = vec![
@@ -890,15 +880,12 @@ pub async fn run_servers(
     )?;
 
     let server_error = {
-        #[cfg(feature = "sources")]
         let sources_failed = async {
             match sources.as_mut() {
                 Some(sources) => sources.failed().await,
                 None => std::future::pending().await,
             }
         };
-        #[cfg(not(feature = "sources"))]
-        let sources_failed = std::future::pending::<anyhow::Error>();
         tokio::select! {
             error = sources_failed => {
                 tracing::error!("{error:#}");
@@ -978,7 +965,6 @@ pub async fn run_servers(
         Ok(())
     };
 
-    #[cfg(feature = "sources")]
     let sources_cleanup = match sources {
         Some(sources) => {
             tracing::info!("stopping telemetry sources...");
@@ -986,8 +972,6 @@ pub async fn run_servers(
         }
         None => Ok(()),
     };
-    #[cfg(not(feature = "sources"))]
-    let sources_cleanup: Result<()> = Ok(());
 
     tracing::info!("stopping writers...");
     let router_cleanup = router

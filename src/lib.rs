@@ -31,7 +31,6 @@ pub mod schema;
 pub mod secrets;
 pub mod server;
 pub(crate) mod sops_store;
-#[cfg(feature = "sources")]
 pub mod sources;
 pub(crate) mod stall;
 pub(crate) mod static_site;

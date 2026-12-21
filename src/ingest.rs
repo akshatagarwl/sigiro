@@ -790,7 +790,6 @@ pub(crate) async fn ingest_trace_json(
 /// Store one OTLP protobuf trace export that sigiro produced itself (a
 /// telemetry source, `crate::sources`), on the same path as an OTLP/HTTP
 /// request. Returns the number of spans stored.
-#[cfg(feature = "sources")]
 pub(crate) async fn ingest_traces_proto(
     router: &MsgRouter,
     project_id: &str,
