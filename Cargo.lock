@@ -6786,6 +6786,8 @@ name = "sigiro-guard"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "otel-arrow-dfe-config",
+ "serde_json",
  "thiserror 2.0.21",
  "url",
 ]

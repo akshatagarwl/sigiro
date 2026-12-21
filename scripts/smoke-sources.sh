@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-# Starts `sigiro serve` (built with `--features sources`) with a syslog
-# receiver on loopback UDP, sends it syslog lines, and checks that:
-#   1. every line is stored in sigiro_logs,
-#   2. the engine's admin HTTP server is not listening,
-#   3. a group-writable SIGIRO_SOURCES file is refused at startup,
-#   4. SIGTERM stops the pipelines and sigiro within 15 seconds.
+# Runs `sigiro serve` (built with `--features sources`) against good and bad
+# SIGIRO_SOURCES configurations and checks what sigiro-guard lets through:
+#
+#   refused at startup, by reason (`refused (<reason>)` in the error):
+#     a config writable by group or others, a symlink, one in a directory
+#     others can write, one owned by another user (when not run as root),
+#     a receiver on 0.0.0.0, an exporter other than sigiro's, an extension,
+#     and a store node with an unknown key or max_in_flight 0;
+#   a good config (syslog on loopback UDP): every line is stored, the
+#     listener check finds the receiver, the engine's admin HTTP server is not
+#     listening, and SIGTERM stops sigiro within 15 seconds;
+#   on Linux, with a debug build: a receiver on 0.0.0.0 that skips the config
+#     check is found by the listener check, which stops sigiro. Elsewhere this
+#     case is skipped: on macOS a wildcard bind can raise the firewall prompt.
 #
 # Usage: scripts/smoke-sources.sh path/to/sigiro [base-port] [lines]
 set -euo pipefail
@@ -15,15 +23,16 @@ syslog_port=$((base + 3))
 dir=$(mktemp -d)
 chmod 700 "$dir"
 export SIGIRO_DATA_DIR="$dir/data" SIGIRO_HTTP_PORT=$base SIGIRO_GRPC_PORT=$((base + 1)) \
-  SIGIRO_OTLP_HTTP_PORT=$((base + 2)) SIGIRO_HOST_METRICS=off SIGIRO_AGENT_LOGS=off \
-  SIGIRO_SOURCES="$dir/sources.yaml" NO_COLOR=1
+  SIGIRO_OTLP_HTTP_PORT=$((base + 2)) SIGIRO_HOST_METRICS=off SIGIRO_AGENT_LOGS=off NO_COLOR=1
 pid=
 trap '[ -n "$pid" ] && kill -KILL $pid 2>/dev/null; rm -rf "$dir"' EXIT
 fail() { echo "FAIL: $*"; tail -20 "$dir/serve.log"; exit 1; }
 
-cat > "$dir/sources.yaml" <<EOF
+# config <file> [receiver-address] [store-config] [extra-nodes] [engine]
+config() {
+  cat > "$1" <<EOF
 version: otel_dataflow/v1
-engine: {}
+engine: ${5:-{\}}
 policies:
   resources:
     core_allocation:
@@ -39,23 +48,54 @@ groups:
             config:
               protocol:
                 udp:
-                  listening_addr: "127.0.0.1:$syslog_port"
+                  listening_addr: "${2:-127.0.0.1:$syslog_port}"
           store:
             type: urn:sigiro:exporter:store
-            config:
-              project: default
+            config: ${3:-{ project: default \}}
+${4:-}
         connections:
           - from: syslog
             to: store
 EOF
+  chmod 600 "$1"
+}
 
-chmod 620 "$dir/sources.yaml"
-if "$bin" serve > "$dir/serve.log" 2>&1; then fail "serve accepted a group-writable SIGIRO_SOURCES"; fi
-grep -q 'must not be writable by group or others' "$dir/serve.log" || fail "wrong refusal"
-echo "ok: group-writable config refused"
-chmod 600 "$dir/sources.yaml"
+# refused <case> <config> <expected text>: serve must exit with that text.
+refused() {
+  SIGIRO_SOURCES="$2" "$bin" serve > "$dir/serve.log" 2>&1 &
+  pid=$!
+  for _ in $(seq 40); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
+  kill -0 $pid 2>/dev/null && fail "$1: serve kept running"
+  if wait $pid; then pid=; fail "$1: serve exited 0"; fi
+  pid=
+  grep -qF "$3" "$dir/serve.log" || fail "$1: expected \"$3\""
+  echo "ok: refused $1"
+}
 
-"$bin" serve > "$dir/serve.log" 2>&1 &
+config "$dir/writable.yaml" && chmod 620 "$dir/writable.yaml"
+refused "a group-writable config" "$dir/writable.yaml" "refused (writable-by-others)"
+config "$dir/target.yaml" && ln -s "$dir/target.yaml" "$dir/link.yaml"
+refused "a symlinked config" "$dir/link.yaml" "refused (symlink)"
+mkdir "$dir/shared" && chmod 777 "$dir/shared" && config "$dir/shared/sources.yaml"
+refused "a config in a directory others can write" "$dir/shared/sources.yaml" "refused (writable-by-others)"
+if [ "$(id -u)" != 0 ]; then
+  refused "a config owned by another user" /etc/passwd "refused (not-owner)"
+fi
+config "$dir/wide.yaml" "0.0.0.0:$syslog_port"
+refused "a receiver on every interface" "$dir/wide.yaml" "refused (not-local)"
+config "$dir/exporter.yaml" "" "" "          elsewhere:
+            type: exporter:otlp_http
+            config: { endpoint: \"https://collector.example.com:4318\" }"
+refused "a third-party exporter" "$dir/exporter.yaml" "refused (exporter-not-allowed)"
+config "$dir/extension.yaml" "" "" "" "{ controller: { extensions: { opamp: { type: \"urn:otel:extension:opamp\", config: { endpoint: \"ws://127.0.0.1:4320/v1/opamp\" } } } } }"
+refused "an OpAMP extension" "$dir/extension.yaml" "refused (extension-not-allowed)"
+config "$dir/typo.yaml" "" "{ projetc: default }"
+refused "a misspelled store key" "$dir/typo.yaml" "unknown field \`projetc\`"
+config "$dir/zero.yaml" "" "{ max_in_flight: 0 }"
+refused "max_in_flight 0" "$dir/zero.yaml" "max_in_flight must be at least 1"
+
+config "$dir/sources.yaml"
+SIGIRO_SOURCES="$dir/sources.yaml" "$bin" serve > "$dir/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 60); do
   curl -sf "localhost:$base/health" > /dev/null && break
@@ -63,7 +103,14 @@ for _ in $(seq 60); do
   sleep 0.5
 done
 curl -sf "localhost:$base/health" > /dev/null || fail "serve did not start"
-sleep 2
+
+for _ in $(seq 20); do
+  grep -qF "telemetry sources listen on: [udp 127.0.0.1:$syslog_port]" "$dir/serve.log" && break
+  sleep 0.5
+done
+grep -qF "telemetry sources listen on: [udp 127.0.0.1:$syslog_port]" "$dir/serve.log" ||
+  fail "the listener check did not find the syslog receiver"
+echo "ok: the listener check found udp 127.0.0.1:$syslog_port"
 
 if lsof -nP -a -p $pid -iTCP -sTCP:LISTEN | grep -q ':8080 '; then fail "engine admin server is listening"; fi
 echo "ok: no engine admin server"
@@ -89,3 +136,23 @@ kill -0 $pid 2>/dev/null && fail "serve did not stop within 15s of SIGTERM"
 wait $pid || fail "serve exited non-zero after SIGTERM"
 pid=
 echo "ok: stopped cleanly"
+
+if [ "$(uname -s)" != Linux ]; then
+  echo "skip: listener check refusing a wide listener (Linux only: on macOS a wildcard bind can raise the firewall prompt)"
+  exit 0
+fi
+config "$dir/wide-unchecked.yaml" "0.0.0.0:$syslog_port"
+SIGIRO_DEBUG_UNCHECKED_SOURCE_ADDRESSES=on SIGIRO_SOURCES="$dir/wide-unchecked.yaml" \
+  "$bin" serve > "$dir/serve.log" 2>&1 &
+pid=$!
+for _ in $(seq 40); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
+kill -0 $pid 2>/dev/null && fail "the listener check did not stop sigiro within 20s"
+if wait $pid; then pid=; fail "serve exited 0 with a wide listener"; fi
+pid=
+if grep -qF "refused (not-local): receiver" "$dir/serve.log"; then
+  echo "skip: listener check refusing a wide listener (release build: the config check refused it first)"
+  exit 0
+fi
+grep -qF "refused (not-local): listener udp 0.0.0.0:$syslog_port" "$dir/serve.log" ||
+  fail "expected the listener check to refuse udp 0.0.0.0:$syslog_port"
+echo "ok: the listener check stopped sigiro for udp 0.0.0.0:$syslog_port"

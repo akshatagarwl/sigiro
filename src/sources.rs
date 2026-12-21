@@ -36,15 +36,25 @@
 //! drain. The engine never handles signals itself.
 //!
 //! The configuration file decides which files the receivers read and which
-//! ports they open, as the user running sigiro, so it is read only from a
-//! file owned by that user and not writable by group or others. Nothing
-//! reachable over HTTP, MCP or the dashboard can change it: sigiro turns off
-//! the engine's admin HTTP server (unauthenticated, able to stop and
-//! reconfigure pipelines) whatever the file says.
+//! ports they open, as the user running sigiro, so it passes
+//! `sigiro_guard` first: an owner-only file, no exporter but sigiro's, no
+//! extensions, receivers on local addresses, and the engine's admin HTTP
+//! server off. Nothing reachable over HTTP, MCP or the dashboard can change
+//! it.
+//!
+//! While the pipelines run, sigiro also checks the sockets the process
+//! actually listens on, every second for the first ten seconds and every 30
+//! seconds after. A listener that sigiro did not open itself and that
+//! reaches beyond this machine and the tailnet stops sigiro, once it shows up
+//! in two checks in a row (a socket that closes between checks is not a
+//! listener).
 //!
 //! [OTAP dataflow engine]: https://github.com/open-telemetry/otel-arrow/tree/main/rust/otap-dataflow
 
+use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -54,7 +64,6 @@ use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use linkme::distributed_slice;
 use otel_arrow_dfe_config::SignalType;
-use otel_arrow_dfe_config::engine::{HttpAdminSettings, OtelDataflowSpec};
 use otel_arrow_dfe_config::extension::ExtensionUserConfig;
 use otel_arrow_dfe_config::node::NodeUserConfig;
 use otel_arrow_dfe_controller::{Controller, ControllerExtensionRegistry, ControllerRunOptions};
@@ -74,6 +83,9 @@ use otel_arrow_dfe_otap::OTAP_PIPELINE_FACTORY;
 use otel_arrow_dfe_otap::pdata::{OtapPdata, PdataEffectHandlerExtension};
 use otel_arrow_dfe_pdata_codec::{EncodePolicy, PdataEncoding};
 use serde::Deserialize;
+use sigiro_guard::file::OwnerOnlyFile;
+use sigiro_guard::listeners::{Listener, Protocol};
+use sigiro_guard::otap::{Policy, harden};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::inserter::MsgRouter;
@@ -119,6 +131,7 @@ pub struct Sources {
     stop: watch::Sender<bool>,
     engine: std::thread::JoinHandle<Result<()>>,
     store: tokio::task::JoinHandle<()>,
+    listener_check: tokio::task::JoinHandle<anyhow::Error>,
 }
 
 /// The path `SIGIRO_SOURCES` names, or `None` when it is unset.
@@ -132,15 +145,29 @@ pub fn configured() -> Result<Option<Utf8PathBuf>> {
 
 /// Start the pipelines in `config`, storing what they receive through
 /// `router`. Fails before anything starts if the file is unsafe or invalid.
-pub fn start(router: Arc<MsgRouter>, config: &Utf8Path) -> Result<Sources> {
-    check_permissions(config)?;
-    let mut spec = OtelDataflowSpec::from_file(config.as_std_path())
-        .map_err(|error| anyhow::anyhow!("{config}: {error}"))?;
-    add_stop_extension(&mut spec)?;
-    spec.engine.http_admin = Some(HttpAdminSettings {
-        enabled: false,
-        ..HttpAdminSettings::default()
-    });
+/// `own_listeners` are the sockets sigiro itself listens on, which the
+/// listener check leaves to `SIGIRO_BIND` and the auth mode.
+pub fn start(
+    router: Arc<MsgRouter>,
+    config: &Utf8Path,
+    own_listeners: Vec<SocketAddr>,
+) -> Result<Sources> {
+    let file = OwnerOnlyFile::read(config)?;
+    let policy = Policy {
+        exporters: &[STORE_EXPORTER_URN],
+        observability_exporters: &["urn:otel:exporter:console", "urn:otel:exporter:noop"],
+        check_listen_addresses: check_listen_addresses(),
+    };
+    let mut spec = harden(&file, &policy)?;
+    spec.add_controller_extension(
+        STOP_EXTENSION_ID,
+        ExtensionUserConfig {
+            r#type: STOP_EXTENSION_URN.into(),
+            description: Some("Stops the pipelines when sigiro stops".into()),
+            config: serde_json::Value::Null,
+        },
+    );
+    let spec = spec.into_spec();
 
     let (stop, stop_rx) = watch::channel(false);
     let mut extensions = ControllerExtensionRegistry::default();
@@ -196,16 +223,94 @@ pub fn start(router: Arc<MsgRouter>, config: &Utf8Path) -> Result<Sources> {
         stop,
         engine,
         store,
+        listener_check: tokio::spawn(check_listeners(own_listeners)),
     })
 }
 
+/// Whether to refuse receivers whose configured address is not local. Debug
+/// builds can turn it off (`SIGIRO_DEBUG_UNCHECKED_SOURCE_ADDRESSES=on`) to
+/// watch the check of the running process refuse the listener instead;
+/// release builds always check.
+fn check_listen_addresses() -> bool {
+    #[cfg(debug_assertions)]
+    if crate::config::DEBUG_UNCHECKED_SOURCE_ADDRESSES
+        .value()
+        .is_ok_and(|value| value == "on")
+    {
+        tracing::warn!("telemetry sources: not checking configured listen addresses (debug build)");
+        return false;
+    }
+    true
+}
+
+/// Watch the sockets this process listens on and return the refusal for the
+/// first listener sigiro did not open that reaches beyond this machine and
+/// the tailnet and is still there one check later. Never returns otherwise.
+async fn check_listeners(own: Vec<SocketAddr>) -> anyhow::Error {
+    let mut suspects: HashSet<Listener> = HashSet::new();
+    let mut known: Vec<Listener> = Vec::new();
+    let mut round = 0_u32;
+    loop {
+        let pause = if round < 10 { 1 } else { 30 };
+        round = round.saturating_add(1);
+        tokio::time::sleep(Duration::from_secs(pause)).await;
+        let listeners = match tokio::task::spawn_blocking(sigiro_guard::listeners::own).await {
+            Ok(Ok(listeners)) => listeners,
+            Ok(Err(error)) => {
+                return anyhow::Error::new(error)
+                    .context("telemetry sources: cannot list this process's listeners");
+            }
+            Err(error) => {
+                return anyhow::Error::new(error)
+                    .context("telemetry sources: listener check failed");
+            }
+        };
+        let mut foreign: Vec<Listener> = listeners
+            .into_iter()
+            .filter(|listener| {
+                !(listener.protocol == Protocol::Tcp && own.contains(&listener.address))
+            })
+            .collect();
+        foreign.sort_by_key(|listener| (listener.address, listener.protocol == Protocol::Udp));
+        if foreign != known {
+            let list: Vec<String> = foreign.iter().map(ToString::to_string).collect();
+            tracing::info!("telemetry sources listen on: [{}]", list.join(", "));
+            known.clone_from(&foreign);
+        }
+        let mut wide = HashSet::new();
+        for listener in foreign {
+            let what = format!("listener {}", listener.protocol);
+            if let Err(refusal) = sigiro_guard::net::local_listener(&what, listener.address) {
+                if suspects.contains(&listener) {
+                    return anyhow::Error::new(refusal)
+                        .context("telemetry sources opened a listener sigiro does not allow");
+                }
+                wide.insert(listener);
+            }
+        }
+        suspects = wide;
+    }
+}
+
 impl Sources {
+    /// Wait until the sources fail while running: today, when the listener
+    /// check refuses a listener. Never resolves otherwise.
+    pub async fn failed(&mut self) -> anyhow::Error {
+        match (&mut self.listener_check).await {
+            Ok(error) => error,
+            Err(error) => {
+                anyhow::Error::new(error).context("telemetry sources listener check failed")
+            }
+        }
+    }
+
     /// Drain and stop every pipeline, then the store task. Call before the
     /// writers stop, so the last batches are stored.
     ///
     /// The exporters stop with the engine, so taking the queue's last sender
     /// afterwards closes it, and the store task ends once it is empty.
     pub async fn stop(self) -> Result<()> {
+        self.listener_check.abort();
         if self.stop.send(true).is_err() {
             tracing::debug!("telemetry sources were already stopping");
         }
@@ -250,46 +355,6 @@ async fn store_one(router: Arc<MsgRouter>, export: Export) {
     }
 }
 
-/// Refuse a configuration another user could have written or could change.
-fn check_permissions(config: &Utf8Path) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let metadata = std::fs::metadata(config)
-            .with_context(|| format!("cannot read SIGIRO_SOURCES {config}"))?;
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let uid = unsafe { libc::geteuid() };
-        anyhow::ensure!(
-            metadata.uid() == uid,
-            "SIGIRO_SOURCES {config} must belong to the user running sigiro"
-        );
-        anyhow::ensure!(
-            metadata.mode() & 0o022 == 0,
-            "SIGIRO_SOURCES {config} must not be writable by group or others (chmod 600)"
-        );
-    }
-    Ok(())
-}
-
-/// Add sigiro's stop extension, refusing a configuration that already uses its id.
-fn add_stop_extension(spec: &mut OtelDataflowSpec) -> Result<()> {
-    let extensions = &mut spec.engine.controller.extensions;
-    anyhow::ensure!(
-        !extensions.contains_key(STOP_EXTENSION_ID),
-        "the controller extension id {STOP_EXTENSION_ID:?} is reserved for sigiro"
-    );
-    let stop = ExtensionUserConfig {
-        r#type: STOP_EXTENSION_URN.into(),
-        description: Some("Stops the pipelines when sigiro stops".into()),
-        config: serde_json::Value::Null,
-    };
-    *extensions = std::mem::take(extensions)
-        .into_iter()
-        .chain([(STOP_EXTENSION_ID.into(), Arc::new(stop))])
-        .collect();
-    Ok(())
-}
-
 /// Configuration of a `urn:sigiro:exporter:store` node.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,71 +387,6 @@ fn parse_store_config(config: &serde_json::Value) -> Result<StoreConfig, String>
         return Err("max_in_flight must be at least 1".to_string());
     }
     Ok(config)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn spec(extensions: &str) -> OtelDataflowSpec {
-        let yaml = format!(
-            "version: otel_dataflow/v1\nengine: {{{extensions}}}\ngroups:\n  default:\n    pipelines:\n      p:\n        nodes:\n          s:\n            type: receiver:syslog_cef\n            config: {{ protocol: {{ udp: {{ listening_addr: '127.0.0.1:0' }} }} }}\n          store:\n            type: {STORE_EXPORTER_URN}\n        connections:\n          - {{ from: s, to: store }}\n"
-        );
-        OtelDataflowSpec::from_yaml(&yaml).expect("valid spec")
-    }
-
-    #[test]
-    fn store_config_defaults_to_the_default_project() {
-        let config = parse_store_config(&serde_json::Value::Null).unwrap();
-        assert_eq!(config.project, "default");
-        let config = parse_store_config(&serde_json::json!({"project": "edge"})).unwrap();
-        assert_eq!(config.project, "edge");
-    }
-
-    #[test]
-    fn store_config_refuses_unknown_keys() {
-        let error = parse_store_config(&serde_json::json!({"projetc": "edge"})).unwrap_err();
-        assert!(error.contains("projetc"), "{error}");
-        let error = parse_store_config(&serde_json::json!({"max_in_flight": 0})).unwrap_err();
-        assert!(error.contains("at least 1"), "{error}");
-    }
-
-    #[test]
-    fn the_stop_extension_is_added_once() {
-        let mut spec = spec("");
-        add_stop_extension(&mut spec).unwrap();
-        let stop = spec
-            .engine
-            .controller
-            .extensions
-            .get(STOP_EXTENSION_ID)
-            .unwrap();
-        assert_eq!(stop.r#type.as_str(), STOP_EXTENSION_URN);
-        let error = add_stop_extension(&mut spec).unwrap_err();
-        assert!(error.to_string().contains("reserved"), "{error}");
-    }
-
-    #[test]
-    fn the_engine_accepts_the_store_exporter() {
-        let mut spec = spec("");
-        add_stop_extension(&mut spec).unwrap();
-        Controller::new(&OTAP_PIPELINE_FACTORY)
-            .validate_engine_components(&spec)
-            .expect("syslog into the store exporter is a valid pipeline");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn configs_others_can_write_are_refused() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = Utf8PathBuf::from_path_buf(dir.path().join("sources.yaml")).unwrap();
-        std::fs::write(&path, "").unwrap();
-        for (mode, ok) in [(0o600, true), (0o644, true), (0o620, false), (0o602, false)] {
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-            assert_eq!(check_permissions(&path).is_ok(), ok, "mode {mode:o}");
-        }
-    }
 }
 
 /// sigiro's exporter: stores every batch it receives. It keeps up to

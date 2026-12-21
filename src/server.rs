@@ -652,11 +652,6 @@ pub async fn run_servers(
             Arc::clone(&init_complete),
         ));
     }
-    #[cfg(feature = "sources")]
-    let sources = match crate::sources::configured()? {
-        Some(config) => Some(crate::sources::start(Arc::clone(&router), &config)?),
-        None => None,
-    };
     #[cfg(not(feature = "sources"))]
     if crate::config::SOURCES
         .value()
@@ -693,6 +688,31 @@ pub async fn run_servers(
         (None, Err(_)) => None,
     };
     let (http_bind_ip, grpc_bind_ip) = resolve_listener_bind_ips(listener_bind);
+
+    #[cfg(feature = "sources")]
+    let mut sources = match crate::sources::configured()? {
+        Some(config) => {
+            let mut own_listeners = vec![
+                SocketAddr::new(http_bind_ip, ports.http),
+                SocketAddr::new(http_bind_ip, ports.otlp_http),
+                SocketAddr::new(grpc_bind_ip, ports.grpc),
+            ];
+            if let Some(bind) = edge_bind {
+                own_listeners.push(SocketAddr::new(
+                    bind,
+                    crate::config::QUACK_PORT
+                        .value()
+                        .map_err(anyhow::Error::from)?,
+                ));
+            }
+            Some(crate::sources::start(
+                Arc::clone(&router),
+                &config,
+                own_listeners,
+            )?)
+        }
+        None => None,
+    };
 
     let (otlp_http_tls_config, grpc_tls_config) = match (
         crate::config::TLS_CERT.value(),
@@ -869,25 +889,40 @@ pub async fn run_servers(
         router.disk_state(),
     )?;
 
-    let server_error = tokio::select! {
-        result = servers.join_next() => {
-            let error = match result {
-                Some(Ok((name, Ok(())))) => anyhow::anyhow!("{name} server exited unexpectedly"),
-                Some(Ok((name, Err(error)))) => error.context(format!("{name} server exited")),
-                Some(Err(error)) => anyhow::Error::new(error).context("server task panicked"),
-                None => anyhow::anyhow!("server task set became empty unexpectedly"),
-            };
-            tracing::error!("{error:#}");
-            Some(error)
-        },
-        _ = sigterm.recv() => {
-            tracing::info!("SIGTERM received — starting graceful shutdown");
-            None
-        },
-        _ = sigint.recv() => {
-            tracing::info!("SIGINT received — starting graceful shutdown");
-            None
-        },
+    let server_error = {
+        #[cfg(feature = "sources")]
+        let sources_failed = async {
+            match sources.as_mut() {
+                Some(sources) => sources.failed().await,
+                None => std::future::pending().await,
+            }
+        };
+        #[cfg(not(feature = "sources"))]
+        let sources_failed = std::future::pending::<anyhow::Error>();
+        tokio::select! {
+            error = sources_failed => {
+                tracing::error!("{error:#}");
+                Some(error)
+            },
+            result = servers.join_next() => {
+                let error = match result {
+                    Some(Ok((name, Ok(())))) => anyhow::anyhow!("{name} server exited unexpectedly"),
+                    Some(Ok((name, Err(error)))) => error.context(format!("{name} server exited")),
+                    Some(Err(error)) => anyhow::Error::new(error).context("server task panicked"),
+                    None => anyhow::anyhow!("server task set became empty unexpectedly"),
+                };
+                tracing::error!("{error:#}");
+                Some(error)
+            },
+            _ = sigterm.recv() => {
+                tracing::info!("SIGTERM received — starting graceful shutdown");
+                None
+            },
+            _ = sigint.recv() => {
+                tracing::info!("SIGINT received — starting graceful shutdown");
+                None
+            },
+        }
     };
 
     http_handle.graceful_shutdown(None);

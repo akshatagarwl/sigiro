@@ -158,9 +158,21 @@ A sigiro built with the `sources` cargo feature can also run OpenTelemetry
 receivers itself, such as syslog and Prometheus scrape, and on Linux file
 tailing and journald. Set `SIGIRO_SOURCES` to an [OTAP dataflow engine](https://github.com/open-telemetry/otel-arrow/tree/main/rust/otap-dataflow)
 configuration whose pipelines end in a `urn:sigiro:exporter:store` node
-(`config: { project: default }`). The file must belong to the user running
-sigiro and must not be writable by group or others. The engine's admin HTTP
-server stays off.
+(`config: { project: default }`). sigiro refuses to start, with an error that
+begins `refused (<reason>)`, unless:
+
+1. The file is a regular file (not a symlink) that belongs to the user running
+   sigiro and is not writable by group or others (`chmod 600`), in a directory
+   others cannot write.
+2. Every pipeline exports only to `urn:sigiro:exporter:store`, so nothing
+   sigiro collects leaves the machine.
+3. No extensions are configured (OpAMP included).
+4. Every receiver address is loopback (`127.0.0.1`, `::1`, `localhost`) or on
+   the tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`).
+
+The engine's admin HTTP server stays off. While the sources run, sigiro also
+checks the sockets the process listens on. If one that sigiro did not open
+itself reaches beyond loopback and the tailnet, sigiro stops with an error.
 
 These settings are environment variables only, read once at start:
 

@@ -110,6 +110,16 @@ disallowed-methods = [
     { path = "reqwest::Client::builder", reason = "use sigiro::tls::http_client" },
     { path = "reqwest::blocking::Client::new", reason = "use sigiro::tls::blocking_http_client" },
     { path = "reqwest::blocking::Client::builder", reason = "use sigiro::tls::blocking_http_client" },
+    # Telemetry sources run only configurations that passed sigiro-guard: an
+    # owner-only file, no exporter but sigiro's, no extensions, local listeners.
+    { path = "otel_arrow_dfe_config::engine::OtelDataflowSpec::from_yaml", reason = "use sigiro_guard::otap::harden" },
+    { path = "otel_arrow_dfe_config::engine::OtelDataflowSpec::from_json", reason = "use sigiro_guard::otap::harden" },
+    { path = "otel_arrow_dfe_config::engine::OtelDataflowSpec::from_file", reason = "use sigiro_guard::otap::harden" },
+    { path = "otel_arrow_dfe_config::engine::OtelDataflowSpec::from_yaml_file", reason = "use sigiro_guard::otap::harden" },
+    { path = "otel_arrow_dfe_config::engine::OtelDataflowSpec::from_json_file", reason = "use sigiro_guard::otap::harden" },
+    { path = "otel_arrow_dfe_config::config_provider::default_resolver", reason = "fetches configs over plain HTTP; use sigiro_guard::otap::harden" },
+    { path = "otel_arrow_dfe_config::config_provider::ConfigResolver::new", reason = "fetches configs over plain HTTP; use sigiro_guard::otap::harden" },
     # Owner-only directories come from one place.
     { path = "std::os::unix::fs::DirBuilderExt::mode", reason = "use sigiro_guard::file::create_owner_dir" },
+    { path = "std::os::unix::fs::PermissionsExt::from_mode", reason = "use sigiro_guard::file::create_owner_dir" },
 ]

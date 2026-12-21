@@ -146,6 +146,7 @@ futures = { version = "0.3", optional = true }
 
 [features]
 sources = [
+    "sigiro-guard/otap",
     "dep:otel-arrow-dfe-engine",
     "dep:otel-arrow-dfe-controller",
     "dep:otel-arrow-dfe-config",
