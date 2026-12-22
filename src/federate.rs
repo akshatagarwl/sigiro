@@ -76,7 +76,7 @@ pub(crate) fn resolve_edges(cli_edges: &[String]) -> Result<Vec<Edge>> {
         !edges.is_empty(),
         "no edges given for the federated query. Refusing to run a federated query \
          against zero edges — pass --edge name=host:port or set SIGIRO_EDGES. \
-         `sigiro query` only federates self-hosted edges; to query hosted sigiro.com or one local server, use `sigiro mcp` or POST \
+         `sigiro query` only federates self-hosted edges; to query hosted sigiro.com or one local server, use the server's /mcp endpoint or POST \
          the SQL to /v1/query (see https://sigiro.com/docs/reference/cli#query)."
     );
 

@@ -423,14 +423,6 @@ pub(crate) static SOPS_AGE_KEY_FILE: Envar<String> =
 pub(crate) static XDG_CONFIG_HOME: Envar<String> =
     Envar::on_demand("XDG_CONFIG_HOME", || EnvarDef::Default(String::new()));
 
-/// Public Blume documentation MCP endpoint. Override this for a self-hosted
-/// docs deployment; no Sigiro credential is sent to this endpoint. When it is
-/// unreachable, `sigiro mcp` answers the same tools from the docs built into
-/// the binary (`docs_mcp`); an empty value skips the endpoint altogether.
-pub static DOCS_MCP_URL: Envar<String> = Envar::on_demand("SIGIRO_DOCS_MCP_URL", || {
-    EnvarDef::Default("https://sigiro.com/mcp/docs".to_string())
-});
-
 /// Bearer token for a hosted JWT endpoint. Client-only: it is sent
 /// as a bearer token by `client::try_build_client` and never configures
 /// server-side authentication.

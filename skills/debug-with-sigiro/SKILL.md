@@ -1,6 +1,6 @@
 ---
 name: debug-with-sigiro
-description: Debug a running service or coding agent from its OpenTelemetry data in sigiro, with bounded SQL over spans, logs, metrics and profiles. Use when a service or agent is slow, erroring, or behaving differently and its telemetry goes to sigiro; when asked for a root cause, an incident timeline, or where an agent session spent time and tokens; when a sigiro server, `SIGIRO_ENDPOINT`, `sigiro mcp`, or `sigiro auth token` is mentioned; or when a sigiro query comes back empty and you must tell a broken setup from missing telemetry.
+description: Debug a running service or coding agent from its OpenTelemetry data in sigiro, with bounded SQL over spans, logs, metrics and profiles. Use when a service or agent is slow, erroring, or behaving differently and its telemetry goes to sigiro; when asked for a root cause, an incident timeline, or where an agent session spent time and tokens; when a sigiro server, `SIGIRO_ENDPOINT`, its `/mcp` endpoint, or `sigiro auth token` is mentioned; or when a sigiro query comes back empty and you must tell a broken setup from missing telemetry.
 ---
 
 # Debug with sigiro
@@ -46,10 +46,12 @@ AUTH=()   # self-hosted open mode ignores authentication
 
 ## Two interfaces, one loop
 
-Prefer the MCP tools when the agent has them; they handle the endpoint and the
-hosted login themselves. Register them once with `sigiro mcp` as a stdio server
-(`pi mcp add sigiro -- sigiro mcp`, `claude mcp add sigiro -- sigiro mcp`,
-`codex mcp add sigiro -- sigiro mcp`).
+Prefer the MCP tools when the agent has them. The server serves them over
+streamable HTTP at `/mcp`; register that URL once
+(`pi mcp add sigiro --url http://localhost:9999/mcp`,
+`claude mcp add --transport http sigiro http://localhost:9999/mcp`,
+`codex mcp add sigiro --url http://localhost:9999/mcp`, or
+`https://sigiro.com/mcp` for hosted sigiro, which signs in with OAuth).
 
 | Step | MCP tool | HTTP |
 |---|---|---|

@@ -12,7 +12,7 @@ turns it off. See #271.
 
 1. Run `sigiro serve`. Within a minute, your agent sessions are traces in the
    `default` project.
-2. Ask your agent, which has `sigiro mcp`: *"Use sigiro: where did my agents'
+2. Ask your agent, connected to sigiro's MCP endpoint (`/mcp`): *"Use sigiro: where did my agents'
    time go this week, and what failed?"* It runs the queries in
    [`questions.sql`](questions.sql) and answers from your own history.
 3. Open the slowest run in the dashboard's trace view to see the waterfall.

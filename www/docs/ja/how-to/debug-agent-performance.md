@@ -133,18 +133,17 @@ curl -sS -D /tmp/sigiro-headers -X POST http://127.0.0.1:9999/v1/query \
 sigiro は 2 つの機械向けインターフェースを公開しています。
 
 - HTTP API 用の `GET http://127.0.0.1:9999/openapi.json`
-- stdio MCP ツール用の `sigiro mcp`: `list_services` と `run_query`
+- streamable HTTP の MCP ツール用の `http://127.0.0.1:9999/mcp`: `list_services`、`describe_service`、`run_query`、`search_agent_logs`
 
 Hermes Agent では、`~/.hermes/config.yaml` に次を追加し、Hermes の環境に Python の `mcp` パッケージがインストールされていることを確認してから、Hermes を再起動します。
 
 ```yaml
 mcp_servers:
   sigiro:
-    command: sigiro
-    args: [mcp]
+    url: http://localhost:9999/mcp
 ```
 
-MCP に対応した他のエージェントも、それぞれの MCP 設定で同じ `sigiro mcp` コマンドを登録できます。エージェントのサービスの `PATH` が対話シェルより狭い場合は、`sigiro` の絶対パスを使ってください。
+MCP に対応した他のエージェントも、それぞれの MCP 設定で同じ URL を streamable HTTP サーバーとして登録できます。
 
 ## 分析エージェント向けのプロンプト
 

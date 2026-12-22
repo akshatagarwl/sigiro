@@ -204,7 +204,7 @@ Give your agent the MCP server (`list_services`, `describe_service`, `run_query`
 `search_agent_logs`, plus docs search) and the `debug-with-sigiro` skill:
 
 ```bash
-claude mcp add sigiro -- sigiro mcp   # or: codex mcp add …, pi mcp add …
+claude mcp add --transport http sigiro http://localhost:9999/mcp   # or: codex/pi mcp add sigiro --url …
 npx skills add akshatagarwl/sigiro
 ```
 

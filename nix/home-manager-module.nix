@@ -151,7 +151,7 @@ in
         # `sigiro` on the PATH for `sigiro status`, `sigiro sql` and the like.
         home.packages = [ cfg.package ];
 
-        # The client commands (`sigiro status`, `sigiro mcp`) and agents that
+        # The client commands (`sigiro status`, `sigiro search`) and agents that
         # read SIGIRO_ENDPOINT otherwise try http://localhost:9999, or
         # sigiro.com after `sigiro auth login`, and miss this service on any
         # other port. mkDefault, so a user can point them elsewhere.

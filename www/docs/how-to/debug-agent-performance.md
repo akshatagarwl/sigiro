@@ -163,20 +163,19 @@ SQL and query results used for the comparison.
 Sigiro exposes two machine interfaces:
 
 - `GET http://127.0.0.1:9999/openapi.json` for the HTTP API;
-- `sigiro mcp` for stdio MCP tools: `list_services`, `describe_service` and
-  `run_query`.
+- `http://127.0.0.1:9999/mcp` for MCP tools over streamable HTTP:
+  `list_services`, `describe_service`, `run_query` and `search_agent_logs`.
 
-For Pi (1.7 or later), Claude Code and Codex, register it from a shell:
+For Pi, Claude Code and Codex, register it from a shell:
 
 ```bash
-pi mcp add sigiro -- sigiro mcp
-claude mcp add sigiro -- sigiro mcp
-codex mcp add sigiro -- sigiro mcp
+pi mcp add sigiro --url http://localhost:9999/mcp
+claude mcp add --transport http sigiro http://localhost:9999/mcp
+codex mcp add sigiro --url http://localhost:9999/mcp
 ```
 
-`sigiro mcp` reads the same server as `sigiro status`: `SIGIRO_ENDPOINT` when
-set, otherwise sigiro.com after `sigiro auth login`, otherwise
-`http://localhost:9999`. Run `sigiro status` first if the tools return nothing.
+The tools read the server that serves them. Run `sigiro status` first if they
+return nothing.
 
 For Hermes Agent, add this to `~/.hermes/config.yaml`, ensure the Python `mcp`
 package is installed in Hermes's environment, and restart Hermes:
@@ -184,17 +183,15 @@ package is installed in Hermes's environment, and restart Hermes:
 ```yaml
 mcp_servers:
   sigiro:
-    command: sigiro
-    args: [mcp]
+    url: http://localhost:9999/mcp
 ```
 
 For Cursor, select
-[Add sigiro MCP to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=sigiro&config=eyJjb21tYW5kIjoic2lnaXJvIiwiYXJncyI6WyJtY3AiXX0=).
+[Add sigiro MCP to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=sigiro&config=eyJ1cmwiOiJodHRwOi8vbG9jYWxob3N0Ojk5OTkvbWNwIn0=).
 Cursor opens the MCP configuration for confirmation.
 
-Other MCP-capable agents can register the same `sigiro mcp` command using their
-own MCP configuration. Use an absolute path to `sigiro` if the agent service has
-a narrower `PATH` than your interactive shell.
+Other MCP-capable agents can register the same URL as a streamable HTTP server
+in their own MCP configuration.
 
 ## Prompts for an analysis agent
 

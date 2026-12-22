@@ -141,10 +141,10 @@ curl -s -w '%{http_code}\n' https://sigiro.com/v1/traces \
 
 `200`은 sigiro가 스팬을 받았다는 뜻입니다. 몇 초 뒤 `hello-sigiro`가 `/v1/services`에 나타납니다.
 
-이 용도에는 `sigiro query`가 맞지 않습니다. 이 명령은 셀프 호스팅 엣지를 페더레이션하며 `sigiro.com`에서는 실패합니다. 터미널이나 에이전트에서 쿼리하려면 위처럼 `curl`을 사용하거나, 저장된 로그인으로 같은 워크스페이스를 읽는 [`sigiro mcp`](/docs/reference/cli#mcp)를 사용하십시오.
+이 용도에는 `sigiro query`가 맞지 않습니다. 이 명령은 셀프 호스팅 엣지를 페더레이션하며 `sigiro.com`에서는 실패합니다. 터미널이나 에이전트에서 쿼리하려면 위처럼 `curl`을 사용하거나, 에이전트가 브라우저에서 OAuth로 로그인하는 [MCP 엔드포인트](/docs/reference/cli#mcp)를 사용하십시오.
 
 ```bash
-claude mcp add sigiro -- sigiro mcp
+claude mcp add --transport http sigiro https://sigiro.com/mcp
 ```
 
 ## 4. 데이터 쿼리하기 (SQL API)

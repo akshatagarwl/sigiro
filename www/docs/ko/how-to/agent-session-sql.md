@@ -115,6 +115,6 @@ curl -sS -D - -X POST http://127.0.0.1:9999/v1/query \
   -H 'content-type: text/plain' --data-binary @comparison.sql
 ```
 
-MCP에서는 **같은 SQL 텍스트**를 `sigiro mcp`의 `run_query` 도구에 주십시오. 별도의 엔드포인트는 없습니다. 행을 해석하기 전에 `x-sigiro-truncated`와 쿼리 오류를 확인하십시오. 보고된 요청을 살펴보려면 _같은 리터럴 UTC 범위_, `body = 'claude_code.api_request'`, 선택한 `session.id`로 `sigiro_logs`를 쿼리하고, 근거로 `timestamp`, `log_attributes`, `trace_id`를 포함하십시오. 로그에는 `trace_id`가 없을 수 있으므로 트레이스 링크를 지어내지 마십시오. 실제 트레이스 ID가 반환되었을 때만 `/v1/traces/{trace_id}`를 여십시오. 이벤트 속성에는 신원과 민감한 내용이 들어갈 수 있으므로 쿼리 접근을 보호하십시오.
+MCP에서는 **같은 SQL 텍스트**를 `/mcp`의 `run_query` 도구에 주십시오. `/v1/query`와 같은 쿼리를 실행합니다. 행을 해석하기 전에 `x-sigiro-truncated`와 쿼리 오류를 확인하십시오. 보고된 요청을 살펴보려면 _같은 리터럴 UTC 범위_, `body = 'claude_code.api_request'`, 선택한 `session.id`로 `sigiro_logs`를 쿼리하고, 근거로 `timestamp`, `log_attributes`, `trace_id`를 포함하십시오. 로그에는 `trace_id`가 없을 수 있으므로 트레이스 링크를 지어내지 마십시오. 실제 트레이스 ID가 반환되었을 때만 `/v1/traces/{trace_id}`를 여십시오. 이벤트 속성에는 신원과 민감한 내용이 들어갈 수 있으므로 쿼리 접근을 보호하십시오.
 
 이 레시피는 에이전트를 가로지르는 정규 세션, 엔드 투 엔드 수명 주기/소요 시간, 위임된 작업, 모델/도구 집합 차이, 완전한 비용 귀속, 코호트 대비 비교를 제공하지 않습니다. 수집과 진단은 [에이전트 텔레메트리](/docs/how-to/agent-telemetry)와 [에이전트 최적화](/docs/how-to/debug-agent-performance)를 참조하십시오. 원천 이벤트 필드는 Claude Code의 [monitoring reference](https://code.claude.com/docs/en/monitoring-usage)에 정의되어 있습니다.

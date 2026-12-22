@@ -120,7 +120,7 @@ sigiro를 다시 시작하십시오.
 따라서 `sigiro query`는 호스팅 `sigiro.com`이나 일반 로컬 서버에서는 **동작하지 않습니다**.
 엣지는 `SIGIRO_QUERY_SURFACE=quack`으로 데이터를 제공해야 하고, `--edge` 또는
 `SIGIRO_EDGES`로 지정해야 합니다. 호스팅 sigiro나 로컬 서버 하나에 SQL을 실행하려면
-[`sigiro mcp`](#mcp)의 `run_query` 도구를 사용하거나 SQL을 `/v1/query`로 POST하십시오.
+[MCP 엔드포인트](#mcp)의 `run_query` 도구를 사용하거나 SQL을 `/v1/query`로 POST하십시오.
 
 ```bash
 curl -s https://sigiro.com/v1/query \
@@ -145,30 +145,30 @@ sigiro는 그런 쿼리를 거부합니다.
 
 ## mcp
 
-`sigiro mcp`는 stdio Model Context Protocol 서버를 시작합니다. `list_services`, `run_query`, `search_agent_logs`,
-그리고 문서 도구(`search_docs`, `get_page`, `list_pages`, `get_navigation`)를 제공하므로,
-분석 에이전트가 HTTP 요청을 직접 만들지 않고 sigiro를 살펴볼 수 있습니다. 위 방식으로 고른
-서버를 사용하므로 `sigiro auth login` 뒤에는 저장된 세션으로 호스팅 워크스페이스를 읽고,
-세션도 스스로 갱신합니다.
+stdio 어댑터인 `sigiro mcp`는 제거되었습니다. 이제 어디에 연결해야 하는지만 출력합니다. `sigiro serve`가 HTTP 포트의
+`/mcp`에서 streamable HTTP로 Model Context Protocol을 직접 제공합니다. `list_services`, `describe_service`,
+`run_query`, `search_agent_logs`와 문서 도구(`search_docs`, `get_page`, `list_pages`,
+`get_navigation`)를 제공하므로, 분석 에이전트가 HTTP 요청을 직접 만들지 않고도 sigiro를 살펴볼 수 있습니다. 도구는
+응답하는 서버 안에서 실행되므로 항상 실행 중인 버전과 일치하며, 에이전트 세션마다 프로세스를 띄우지 않습니다.
 
-에이전트에 stdio 서버로 등록하십시오.
+에이전트에 HTTP 서버로 등록하십시오.
 
 ```bash
-claude mcp add sigiro -- sigiro mcp     # Claude Code
-codex mcp add sigiro -- sigiro mcp      # Codex
+claude mcp add --transport http sigiro http://localhost:9999/mcp   # Claude Code
+codex mcp add sigiro --url http://localhost:9999/mcp                # Codex
+pi mcp add sigiro --url http://localhost:9999/mcp                   # Pi
 ```
 
-에이전트가 셸보다 좁은 `PATH`로 시작한다면 `sigiro`의 절대 경로를 사용하십시오. `run_query`에서는
-`timestamp > now() - INTERVAL '1 hour'`처럼 타임스탬프 값으로 `timestamp`의 범위를 정하십시오.
-결과 행은 타임스탬프와 `duration`을 Unix epoch 이후의 마이크로초로 표시하지만, `timestamp`를
-정수와 비교하면 실패합니다.
+`SIGIRO_HTTP_PORT`를 바꿨다면 서버의 포트를 사용하십시오. 인증이 없는 서버는 루프백 `Host`(`localhost`,
+`127.0.0.1`, `::1`)를 가진 MCP 요청만 받으므로, 웹 페이지가 DNS 리바인딩으로 접근할 수 없습니다. 인증을 켜면 도구마다
+자체 OAuth 범위가 필요합니다. `list_services`와 `describe_service`에는 `services:read`, `run_query`와
+`search_agent_logs`에는 `query:read`가 필요합니다. 요청은 상태 없는 JSON이므로 서버를 재시작해도 클라이언트는 계속
+동작합니다.
 
-문서 도구는 `https://sigiro.com/mcp/docs`의 호스팅 문서 MCP를 사용하며, `SIGIRO_DOCS_MCP_URL`을
-설정하면 그 주소를 사용합니다. 오프라인이거나, 엔드포인트가 몇 초 안에 응답하지 않거나, 오류를
-반환하면 바이너리에 내장된 이 문서의 사본으로 답합니다. 도구 이름, 인수, 응답 형식은 같지만 내장
-사본은 실행 중인 릴리스 시점의 문서입니다. 네트워크를 쓰지 않고 항상 내장 사본을 사용하려면
-`SIGIRO_DOCS_MCP_URL`을 빈 값으로 설정하십시오.
+`run_query`에서는 `timestamp > now() - INTERVAL '1 hour'`처럼 타임스탬프 값으로 `timestamp`를 제한하십시오.
+결과 행은 타임스탬프와 `duration`을 Unix epoch 이후 마이크로초로 표시하지만, `timestamp`를 정수와 비교하면 실패합니다.
 
-호스팅 sigiro는 CLI 세션 대신 브라우저에서 OAuth로 로그인하는 에이전트를 위해 같은 도구를
-streamable HTTP로 `https://sigiro.com/mcp`에서도 제공합니다. 로그인 없이 쓸 수 있는 문서 도구만은
+문서 도구는 바이너리에 내장된 문서 사본으로 답하므로, 실행 중인 릴리스를 설명합니다. 최신 문서는 로그인 없이
 `https://sigiro.com/mcp/docs`에 있습니다.
+
+호스팅 sigiro는 브라우저에서 OAuth로 로그인하는 에이전트를 위해 `https://sigiro.com/mcp`에서 MCP를 제공합니다.

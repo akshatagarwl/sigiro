@@ -199,7 +199,7 @@ Therefore `sigiro query` does **not** work against hosted `sigiro.com` or
 against a plain local server. An edge
 must serve its data with `SIGIRO_QUERY_SURFACE=quack`, and you must name it with
 `--edge` or `SIGIRO_EDGES`. To run SQL against hosted sigiro or one local server,
-use the `run_query` tool of [`sigiro mcp`](#mcp), or post the SQL to `/v1/query`:
+use the `run_query` tool of the [MCP endpoint](#mcp), or post the SQL to `/v1/query`:
 
 ```bash
 curl -s https://sigiro.com/v1/query \
@@ -255,38 +255,39 @@ image has no shell and no `curl`.
 
 ## mcp
 
-`sigiro mcp` starts a stdio Model Context Protocol server. It exposes
-`list_services`, `describe_service`, `run_query` and
-[`search_agent_logs`](#search), plus the documentation tools (`search_docs`,
-`get_page`, `list_pages`, `get_navigation`), so an analysis agent can inspect
-sigiro without constructing HTTP requests itself. It uses the server chosen as
-above, so after `sigiro auth login` it reads your hosted workspace with the
-stored session, and refreshes that session itself.
+`sigiro mcp`, the stdio adapter, was removed: it now only prints where to
+connect. `sigiro serve` answers the Model Context Protocol itself, over
+streamable HTTP at `/mcp` on its HTTP port. It exposes `list_services`,
+`describe_service`, `run_query` and [`search_agent_logs`](#search), plus the
+documentation tools (`search_docs`, `get_page`, `list_pages`,
+`get_navigation`), so an analysis agent can inspect sigiro without constructing
+HTTP requests itself. The tools run in the server that answers them, so they
+always match the version you run, and no process is started per agent session.
 
-Register it with your agent as a stdio server:
+Register it with your agent as an HTTP server:
 
 ```bash
-claude mcp add sigiro -- sigiro mcp     # Claude Code
-codex mcp add sigiro -- sigiro mcp      # Codex
-pi mcp add sigiro -- sigiro mcp         # Pi 1.7 or later
+claude mcp add --transport http sigiro http://localhost:9999/mcp   # Claude Code
+codex mcp add sigiro --url http://localhost:9999/mcp                # Codex
+pi mcp add sigiro --url http://localhost:9999/mcp                   # Pi
 ```
 
-Use an absolute path to `sigiro` if the agent starts with a narrower `PATH`
-than your shell. In `run_query`, bound `timestamp` with timestamp values such as
+Use the port of your server if you changed `SIGIRO_HTTP_PORT`. A server
+without authentication accepts MCP requests only with a loopback `Host`
+(`localhost`, `127.0.0.1` or `::1`), so a web page cannot reach it through DNS
+rebinding. With authentication, each tool needs its own OAuth scope:
+`services:read` for `list_services` and `describe_service`, `query:read` for
+`run_query` and `search_agent_logs`. Requests are stateless JSON, so a client
+keeps working across a server restart.
+
+In `run_query`, bound `timestamp` with timestamp values such as
 `timestamp > now() - INTERVAL '1 hour'`; result rows render timestamps and
 `duration` as microseconds since the Unix epoch, but comparing `timestamp` with
 an integer fails.
 
-The documentation tools come from the hosted docs MCP at
-`https://sigiro.com/mcp/docs`, or from `SIGIRO_DOCS_MCP_URL` if you set it.
-When that endpoint cannot be reached, because the machine is offline, the
-endpoint does not answer within a few seconds, or it returns an error, the tools
-answer from a copy of these docs that is built into the binary. The tool names,
-arguments and answers stay the same, but the built-in copy is the docs as of the
-release you run. Set `SIGIRO_DOCS_MCP_URL` to an empty value to skip the network
-and always use the built-in copy.
+The documentation tools answer from the copy of these docs built into the
+binary, so they describe the release you run. The latest docs are at
+`https://sigiro.com/mcp/docs`, without sign-in.
 
-Hosted sigiro also serves the same tools over streamable HTTP at
-`https://sigiro.com/mcp`, for agents that sign in with OAuth in a browser instead
-of using the CLI's session. The documentation tools alone, without sign-in, are
-at `https://sigiro.com/mcp/docs`.
+Hosted sigiro serves MCP at `https://sigiro.com/mcp`, for agents that sign in
+with OAuth in a browser.

@@ -84,7 +84,7 @@ export const INSTALL_COMMAND =
  *
  * Every claim in it is checked against the live site rather than written from
  * memory: `/install` is a static asset that serves a real shell script, and
- * `sigiro mcp` is a stdio MCP server in that same binary. It must be the local
+ * `sigiro serve` answers MCP at `/mcp` on its HTTP port. It must be the local
  * one: the prompt starts a local server, and the hosted `https://sigiro.com/mcp`
  * reads a hosted workspace, which would answer "no services" about telemetry
  * that only ever reached localhost. An install prompt that names an endpoint
@@ -98,9 +98,9 @@ export const AGENT_PROMPT =
     "Run: curl -fsSL https://sigiro.com/install | sh — then start it with: sigiro serve. " +
     "It listens on 4317 and 4318 for OTLP and on 9999 for its HTTP API. " +
     "Point this project\u2019s OpenTelemetry exporter at http://localhost:4318. " +
-    "Then register `sigiro mcp` as a stdio MCP server (for Claude Code: " +
-    "claude mcp add sigiro -- sigiro mcp) so you can query the telemetry directly " +
-    "with its list_services and run_query tools.") as const;
+    "Then register http://localhost:9999/mcp as an HTTP MCP server (for Claude Code: " +
+    "claude mcp add --transport http sigiro http://localhost:9999/mcp) so you can " +
+    "query the telemetry directly with its list_services and run_query tools.") as const;
 
 /**
  * Everything after "start it" is the same whichever way you started it, so the

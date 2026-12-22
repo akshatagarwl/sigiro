@@ -124,7 +124,7 @@ Parquet に書き出し、小さなファイルをまとめます。失敗した
 したがって `sigiro query` は、ホスト型の `sigiro.com` や通常のローカルサーバーに対しては
 **動作しません**。エッジは `SIGIRO_QUERY_SURFACE=quack` でデータを提供する必要があり、
 `--edge` または `SIGIRO_EDGES` で指定する必要があります。ホスト型 sigiro や 1 台のローカル
-サーバーに対して SQL を実行するには、[`sigiro mcp`](#mcp) の `run_query` ツールを使うか、
+サーバーに対して SQL を実行するには、[MCP エンドポイント](#mcp)の `run_query` ツールを使うか、
 SQL を `/v1/query` に POST してください。
 
 ```bash
@@ -151,31 +151,32 @@ curl -s https://sigiro.com/v1/query \
 
 ## mcp
 
-`sigiro mcp` は stdio の Model Context Protocol サーバーを起動します。`list_services` と
-`run_query`、`search_agent_logs` に加えて、ドキュメントツール（`search_docs`、`get_page`、`list_pages`、
-`get_navigation`）を公開するため、分析エージェントは自分で HTTP リクエストを組み立てずに
-sigiro を調べられます。上記の方法で選ばれたサーバーを使うので、`sigiro auth login` の後は
-保存済みのセッションでホスト型ワークスペースを読み取り、そのセッションも自分で更新します。
+stdio アダプターの `sigiro mcp` は削除されました。現在は接続先を表示するだけです。`sigiro serve` が HTTP ポートの
+`/mcp` で、streamable HTTP により Model Context Protocol を自ら提供します。`list_services`、`describe_service`、
+`run_query`、`search_agent_logs` と、ドキュメントツール（`search_docs`、`get_page`、`list_pages`、
+`get_navigation`）を公開するため、分析エージェントは HTTP リクエストを自分で組み立てずに sigiro を調べられます。
+ツールは応答するサーバーの中で動くので、常に実行中のバージョンと一致し、エージェントのセッションごとにプロセスを
+起動することもありません。
 
-stdio サーバーとしてエージェントに登録します。
+エージェントに HTTP サーバーとして登録します。
 
 ```bash
-claude mcp add sigiro -- sigiro mcp     # Claude Code
-codex mcp add sigiro -- sigiro mcp      # Codex
+claude mcp add --transport http sigiro http://localhost:9999/mcp   # Claude Code
+codex mcp add sigiro --url http://localhost:9999/mcp                # Codex
+pi mcp add sigiro --url http://localhost:9999/mcp                   # Pi
 ```
 
-エージェントがシェルより狭い `PATH` で起動する場合は、`sigiro` の絶対パスを使ってください。
-`run_query` では、`timestamp > now() - INTERVAL '1 hour'` のようにタイムスタンプ値で
-`timestamp` を絞り込んでください。結果の行ではタイムスタンプと `duration` が Unix エポックからの
-マイクロ秒で表示されますが、`timestamp` を整数と比較すると失敗します。
+`SIGIRO_HTTP_PORT` を変更した場合は、そのサーバーのポートを使ってください。認証のないサーバーは、`Host` がループバック
+（`localhost`、`127.0.0.1`、`::1`）の MCP リクエストだけを受け付けるため、Web ページが DNS リバインディングで
+アクセスすることはできません。認証を有効にすると、ツールごとに OAuth スコープが必要です。`list_services` と
+`describe_service` には `services:read`、`run_query` と `search_agent_logs` には `query:read` が必要です。
+リクエストはステートレスな JSON なので、サーバーを再起動してもクライアントはそのまま動き続けます。
 
-ドキュメントツールは `https://sigiro.com/mcp/docs` のホスト型ドキュメント MCP を使います。
-`SIGIRO_DOCS_MCP_URL` を設定した場合はそちらを使います。オフラインのとき、エンドポイントが数秒以内に
-応答しないとき、またはエラーを返したときは、バイナリに組み込まれたこのドキュメントのコピーから
-答えます。ツール名、引数、回答の形は変わりませんが、組み込みのコピーは実行中のリリース時点の
-ドキュメントです。ネットワークを使わず常に組み込みのコピーを使うには、`SIGIRO_DOCS_MCP_URL` を
-空の値に設定してください。
+`run_query` では、`timestamp > now() - INTERVAL '1 hour'` のようにタイムスタンプ値で `timestamp` を絞り込んで
+ください。結果の行ではタイムスタンプと `duration` が Unix エポックからのマイクロ秒で表示されますが、`timestamp` を
+整数と比較すると失敗します。
 
-ホスト型 sigiro は、CLI のセッションを使わずにブラウザーで OAuth サインインするエージェント向けに、
-同じツールを streamable HTTP で `https://sigiro.com/mcp` からも提供しています。サインインなしで
-使えるドキュメントツールだけなら `https://sigiro.com/mcp/docs` にあります。
+ドキュメントツールはバイナリに組み込まれたドキュメントのコピーから答えるので、実行中のリリースの内容を説明します。
+最新のドキュメントは、サインインなしで `https://sigiro.com/mcp/docs` にあります。
+
+ホスト版 sigiro は、ブラウザで OAuth サインインするエージェント向けに `https://sigiro.com/mcp` で MCP を提供します。

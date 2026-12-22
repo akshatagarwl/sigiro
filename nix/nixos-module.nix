@@ -125,7 +125,7 @@ in
   config = lib.mkIf cfg.enable {
     # `sigiro` on the PATH for `sigiro status`, `sigiro sql` and the like.
     environment.systemPackages = [ cfg.package ];
-    # Without it, `sigiro status`, `sigiro healthcheck`, `sigiro mcp` and
+    # Without it, `sigiro status`, `sigiro healthcheck`, `sigiro search` and
     # agents that read SIGIRO_ENDPOINT try http://localhost:9999 and miss a
     # service on any other port. mkDefault, so users can point them elsewhere.
     environment.sessionVariables.SIGIRO_ENDPOINT = lib.mkDefault endpoint;

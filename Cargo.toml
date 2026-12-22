@@ -114,7 +114,7 @@ tracing-opentelemetry = "0.34"
 typed-env = "0.3.0"
 utoipa = "6"
 camino = "1.2.2"
-rmcp = { version = "3.1.2", features = ["client", "server", "macros", "transport-streamable-http-server", "transport-streamable-http-client-reqwest", "transport-io", "schemars"] }
+rmcp = { version = "3.1.2", features = ["server", "macros", "transport-streamable-http-server", "schemars"] }
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
 tokio-metrics = "0.5.1"
 oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest", "rustls-tls"] }

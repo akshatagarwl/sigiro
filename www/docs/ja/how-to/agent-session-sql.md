@@ -115,6 +115,6 @@ curl -sS -D - -X POST http://127.0.0.1:9999/v1/query \
   -H 'content-type: text/plain' --data-binary @comparison.sql
 ```
 
-MCP では、**同じ SQL テキスト**を `sigiro mcp` の `run_query` ツールに渡します。別のエンドポイントはありません。行を解釈する前に、`x-sigiro-truncated` とクエリのエラーを確認してください。報告されたリクエストを調べるには、_同じリテラルの UTC 範囲_、`body = 'claude_code.api_request'`、選んだ `session.id` で `sigiro_logs` をクエリし、根拠として `timestamp`、`log_attributes`、`trace_id` を含めてください。ログには `trace_id` がないことがあります。トレースへのリンクをでっち上げないでください。実際のトレース ID が返された場合にだけ `/v1/traces/{trace_id}` を開いてください。イベントの属性には ID や機微な内容が含まれることがあるため、クエリへのアクセスを保護してください。
+MCP では、**同じ SQL テキスト**を `/mcp` の `run_query` ツールに渡します。`/v1/query` と同じクエリを実行します。行を解釈する前に、`x-sigiro-truncated` とクエリのエラーを確認してください。報告されたリクエストを調べるには、_同じリテラルの UTC 範囲_、`body = 'claude_code.api_request'`、選んだ `session.id` で `sigiro_logs` をクエリし、根拠として `timestamp`、`log_attributes`、`trace_id` を含めてください。ログには `trace_id` がないことがあります。トレースへのリンクをでっち上げないでください。実際のトレース ID が返された場合にだけ `/v1/traces/{trace_id}` を開いてください。イベントの属性には ID や機微な内容が含まれることがあるため、クエリへのアクセスを保護してください。
 
 これらのレシピは、エージェントをまたいだ正規のセッション、エンドツーエンドのライフサイクルや所要時間、委任された作業、モデルやツールの集合の差分、完全なコスト配分、コホートに対する相対比較は提供しません。収集と診断については [エージェントのテレメトリ](/docs/how-to/agent-telemetry) と [エージェントの最適化](/docs/how-to/debug-agent-performance) を参照してください。元のイベントのフィールドは、Claude Code の [monitoring reference](https://code.claude.com/docs/en/monitoring-usage) で定義されています。

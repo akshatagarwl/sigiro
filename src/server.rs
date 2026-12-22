@@ -469,8 +469,6 @@ async fn revoke_ingest_key(
 /// Extracted from `run_servers` so integration tests can build the same
 /// router with test state without starting TCP listeners.
 pub fn build_http_router(app_state: Arc<AppState>) -> Router {
-    let rate_limit_v1 = app_state.auth_mode.requires_auth();
-
     let v1 = Router::new()
         .route("/auth/validate", axum::routing::get(validate_auth_token))
         .route(
@@ -486,32 +484,11 @@ pub fn build_http_router(app_state: Arc<AppState>) -> Router {
         .typed_get(service_detail_handler)
         .typed_get(trace_detail_handler)
         .layer(axum_mw::map_response(retry_after_on_busy));
-
-    let v1 = if rate_limit_v1 {
-        let tenant_governor = GovernorConfigBuilder::default()
-            .key_extractor(TenantRateLimitKeyExtractor)
-            .per_millisecond(200)
-            .burst_size(20)
-            .finish()
-            .expect("valid per-tenant governor config");
-        let source_governor = GovernorConfigBuilder::default()
-            .key_extractor(SourceRateLimitKeyExtractor)
-            .per_millisecond(20)
-            .burst_size(100)
-            .finish()
-            .expect("valid pre-auth source governor config");
-        v1.layer(GovernorLayer::new(tenant_governor).error_handler(rate_limit_error_response))
-            .layer(axum_mw::from_fn_with_state(
-                app_state.clone(),
-                auth::auth_middleware,
-            ))
-            .layer(GovernorLayer::new(source_governor).error_handler(rate_limit_error_response))
-    } else {
-        v1.layer(axum_mw::from_fn_with_state(
-            app_state.clone(),
-            auth::auth_middleware,
-        ))
-    };
+    let v1 = authenticated(v1, &app_state);
+    let mcp = authenticated(
+        Router::new().route_service("/mcp", crate::mcp::service(app_state.clone())),
+        &app_state,
+    );
 
     let admin = Router::new()
         .typed_get(admin_status)
@@ -538,11 +515,46 @@ pub fn build_http_router(app_state: Arc<AppState>) -> Router {
     };
 
     public
+        .merge(mcp)
         .nest("/v1", v1)
         .nest("/admin", admin)
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(app_state)
+}
+
+/// Authenticate every request to `routes`, and in hosted mode rate-limit it
+/// per source before authentication and per tenant after.
+fn authenticated(
+    routes: Router<Arc<AppState>>,
+    app_state: &Arc<AppState>,
+) -> Router<Arc<AppState>> {
+    if app_state.auth_mode.requires_auth() {
+        let tenant_governor = GovernorConfigBuilder::default()
+            .key_extractor(TenantRateLimitKeyExtractor)
+            .per_millisecond(200)
+            .burst_size(20)
+            .finish()
+            .expect("valid per-tenant governor config");
+        let source_governor = GovernorConfigBuilder::default()
+            .key_extractor(SourceRateLimitKeyExtractor)
+            .per_millisecond(20)
+            .burst_size(100)
+            .finish()
+            .expect("valid pre-auth source governor config");
+        routes
+            .layer(GovernorLayer::new(tenant_governor).error_handler(rate_limit_error_response))
+            .layer(axum_mw::from_fn_with_state(
+                app_state.clone(),
+                auth::auth_middleware,
+            ))
+            .layer(GovernorLayer::new(source_governor).error_handler(rate_limit_error_response))
+    } else {
+        routes.layer(axum_mw::from_fn_with_state(
+            app_state.clone(),
+            auth::auth_middleware,
+        ))
+    }
 }
 
 /// Server port configuration — all configurable via environment variables.
@@ -1440,14 +1452,23 @@ async fn query_handler(
     Extension(auth): Extension<TenantId>,
     body: String,
 ) -> ApiResult<QueryResponse> {
-    match execute_sql(&state, &auth, &body).await {
-        Ok((results, truncated)) => {
-            let truncated_header = [(
-                "x-sigiro-truncated",
-                if truncated { "true" } else { "false" },
-            )];
-            Ok((truncated_header, Json(results)))
-        }
+    let (results, truncated) = run_query(&state, &auth, &body).await?;
+    let truncated_header = [(
+        "x-sigiro-truncated",
+        if truncated { "true" } else { "false" },
+    )];
+    Ok((truncated_header, Json(results)))
+}
+
+/// Run one caller's SQL: the rows, and whether `SIGIRO_MAX_RESULT_ROWS`
+/// truncated them. A refused statement fails with the SQL contract it broke.
+pub(crate) async fn run_query(
+    state: &AppState,
+    auth: &TenantId,
+    body: &str,
+) -> ApiResult<(Vec<serde_json::Value>, bool)> {
+    match execute_sql(state, auth, body).await {
+        Ok(rows) => Ok(rows),
         Err(e) => {
             if let Some(rejected) = e.downcast_ref::<crate::query_policy::QueryRejected>() {
                 let sql_preview: String = body.chars().take(200).collect();
@@ -1502,7 +1523,10 @@ async fn services_handler(
 }
 
 /// Every service with its first and last timestamp and per-signal counts.
-async fn load_services(state: &AppState, auth: &TenantId) -> ApiResult<Vec<ServiceEntry>> {
+pub(crate) async fn load_services(
+    state: &AppState,
+    auth: &TenantId,
+) -> ApiResult<Vec<ServiceEntry>> {
     let prefix = ProjectPool::prefix();
     let sql = format!(
         "SELECT service_name, \
@@ -1628,22 +1652,31 @@ async fn service_detail_handler(
     State(state): State<Arc<AppState>>,
     Extension(auth): Extension<TenantId>,
 ) -> ApiResult<Json<crate::describe::ServiceDescription>> {
+    describe_service(&state, &auth, path.name, query.hours)
+        .await
+        .map(Json)
+}
+
+/// What one service's telemetry looks like over the last `hours` (default
+/// 24, at most 720). An unknown name fails with the closest known names.
+pub(crate) async fn describe_service(
+    state: &AppState,
+    auth: &TenantId,
+    name: String,
+    hours: Option<u32>,
+) -> ApiResult<crate::describe::ServiceDescription> {
     use crate::describe;
 
-    let hours = query.hours.unwrap_or(24).clamp(1, 720);
-    let services = load_services(&state, &auth).await?;
-    if !services.iter().any(|s| s.name == path.name) {
+    let hours = hours.unwrap_or(24).clamp(1, 720);
+    let services = load_services(state, auth).await?;
+    if !services.iter().any(|s| s.name == name) {
         let known: Vec<String> = services.into_iter().map(|s| s.name).collect();
-        let closest = describe::closest_names(&path.name, &known);
+        let closest = describe::closest_names(&name, &known);
         let detail = if closest.is_empty() {
-            format!(
-                "no telemetry for service '{}'; list services with GET /v1/services",
-                path.name
-            )
+            format!("no telemetry for service '{name}'; list services with GET /v1/services")
         } else {
             format!(
-                "no telemetry for service '{}'; did you mean: {}",
-                path.name,
+                "no telemetry for service '{name}'; did you mean: {}",
                 closest.join(", ")
             )
         };
@@ -1651,10 +1684,10 @@ async fn service_detail_handler(
     }
 
     let prefix = ProjectPool::prefix();
-    let service = escape_sql_string(&path.name);
+    let service = escape_sql_string(&name);
     let (rows, _) = execute_sql(
-        &state,
-        &auth,
+        state,
+        auth,
         &describe::attributes_sql(prefix, &service, hours),
     )
     .await
@@ -1685,13 +1718,9 @@ async fn service_detail_handler(
         });
     }
 
-    let (rows, _) = execute_sql(
-        &state,
-        &auth,
-        &describe::metrics_sql(prefix, &service, hours),
-    )
-    .await
-    .map_err(|e| query_api_error("metric profile failed", &e))?;
+    let (rows, _) = execute_sql(state, auth, &describe::metrics_sql(prefix, &service, hours))
+        .await
+        .map_err(|e| query_api_error("metric profile failed", &e))?;
     let mut metrics = Vec::new();
     for row in rows {
         let row: MetricRow = serde_json::from_value(row)
@@ -1709,14 +1738,14 @@ async fn service_detail_handler(
         });
     }
 
-    Ok(Json(describe::ServiceDescription {
-        name: path.name,
+    Ok(describe::ServiceDescription {
+        name,
         window_hours: hours,
         sampled,
         attributes,
         metrics,
         otel_semconv_version: crate::otel_semconv::REGISTRY.version.clone(),
-    }))
+    })
 }
 
 /// A VARCHAR column that holds JSON (attributes, events, links), returned as

@@ -1,10 +1,10 @@
 //! The documentation MCP tools, answered from the docs built into the binary.
 //!
-//! `sigiro mcp` proxies `search_docs`, `get_page`, `list_pages` and
-//! `get_navigation` to the hosted docs MCP (`SIGIRO_DOCS_MCP_URL`,
-//! sigiro.com/mcp/docs). When that endpoint cannot be reached — no network, a
-//! timeout, an error — the same four tools answer from here instead
-//! (`src/mcp.rs` decides which).
+//! The `/mcp` endpoint of `sigiro serve` (`src/mcp.rs`) answers
+//! `search_docs`, `get_page`, `list_pages` and `get_navigation` from here,
+//! with no network, so they describe the release that answers them. The
+//! hosted docs MCP at sigiro.com/mcp/docs serves the same four tools for the
+//! latest docs.
 //!
 //! The data is Blume's own MCP snapshot of the docs, exported at build time by
 //! `www/scripts/export-mcp-data.ts` from the sigiro.com config, so routes and
@@ -22,8 +22,8 @@
 //! language ICU segments by dictionary without bigrams (Thai) would differ.
 //!
 //! Plain BM25 over a ~1 MB corpus needs no search engine, so there is no
-//! tantivy: the index is built in memory when `sigiro mcp` starts, which then
-//! answers its first request in about 0.2 s.
+//! tantivy: the index is built in memory once, when the server builds its
+//! routes, in about 0.2 s.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;

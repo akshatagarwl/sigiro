@@ -432,11 +432,10 @@ without redaction; leave it off unless you need them. Inside Pi,
 `/otel-status` reports exporter state, and pi-opentelemetry warns in the session when
 exports keep failing, so a stopped sigiro does not drop data silently.
 
-To let Pi query sigiro too, register the MCP server (Pi 1.7 or later) and check
-it connects:
+To let Pi query sigiro too, register its MCP endpoint and check it connects:
 
 ```bash
-pi mcp add sigiro -- sigiro mcp
+pi mcp add sigiro --url http://localhost:9999/mcp
 pi mcp list
 ```
 

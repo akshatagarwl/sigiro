@@ -150,8 +150,8 @@ curl -sS -D - -X POST http://127.0.0.1:9999/v1/query \
   -H 'content-type: text/plain' --data-binary @comparison.sql
 ```
 
-For MCP, give the **same SQL text** to `sigiro mcp`'s `run_query` tool; no
-separate endpoint exists. Check `x-sigiro-truncated` and any query error before
+For MCP, give the **same SQL text** to the `run_query` tool at `/mcp`; it runs
+the same query as `/v1/query`. Check `x-sigiro-truncated` and any query error before
 interpreting rows. To inspect a reported request, query `sigiro_logs` with
 _the same literal UTC bounds_, `body = 'claude_code.api_request'`, and the
 selected `session.id`; include `timestamp`, `log_attributes`, and `trace_id`

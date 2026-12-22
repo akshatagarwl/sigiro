@@ -1,6 +1,6 @@
 -- Questions to ask sigiro about your coding agents once sigiro-agent-logs has
 -- run. Paste one into the dashboard's SQL page, `POST /v1/query`, or hand the
--- file to your agent through `sigiro mcp`. Each is bounded to the last 7 days.
+-- file to your agent through sigiro's MCP endpoint (/mcp). Each is bounded to the last 7 days.
 
 -- name: where-time-went
 -- Where did the agents' working time go: waiting on the model, running

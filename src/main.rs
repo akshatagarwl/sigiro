@@ -47,8 +47,8 @@ enum Command {
 
     /// Run a federated SQL query across one or more self-hosted sigiro edges.
     ///
-    /// Not for hosted sigiro.com: there, query with `sigiro mcp` (its
-    /// `run_query` tool) or POST SQL to /v1/query with `sigiro auth token`.
+    /// Not for hosted sigiro.com: there, query with the `run_query` tool of
+    /// https://sigiro.com/mcp or POST SQL to /v1/query with `sigiro auth token`.
     ///
     /// This is a coordinator: an embedded DuckDB plans the query, pushes a
     /// per-edge partial to each resolved edge over the `quack` wire protocol
@@ -119,14 +119,9 @@ enum Command {
         #[arg(long)]
         email: String,
     },
-    /// Serve the MCP (Model Context Protocol) tool surface over stdio, so any
-    /// MCP client can list services and query raw telemetry.
-    ///
-    /// It talks to the same server as every other client command: sigiro.com
-    /// after `sigiro auth login` or `sigiro signup`, otherwise a local
-    /// `sigiro serve` on http://localhost:9999. SIGIRO_ENDPOINT overrides both.
-    /// Register it with an agent as a stdio server, for example
-    /// `claude mcp add sigiro -- sigiro mcp`.
+    /// Removed: `sigiro serve` answers MCP itself at /mcp. Kept hidden so an
+    /// agent still configured with it says where to connect instead.
+    #[command(hide = true)]
     Mcp,
     /// Print the public OpenAPI document this binary serves at /openapi.json.
     ///
@@ -457,38 +452,12 @@ async fn main() -> Result<()> {
             println!("{}", format_output(&serde_json::to_value(status)?)?);
         }
         Some(Command::Mcp) => {
-            use rmcp::ServiceExt;
-            let client = sigiro::client::try_build_client().await?;
-            tracing::info!(endpoint = client.base_url(), "starting sigiro MCP server");
-            let mut service = sigiro::mcp::SigiroMcp::new(client);
-
-            let offline = sigiro::docs_mcp::OfflineDocs::embedded();
-            match (sigiro::mcp::connect_docs().await, offline) {
-                (Ok((docs, tools)), offline) => {
-                    tracing::info!(count = tools.len(), "connected to documentation MCP");
-                    service = service.with_hosted_docs(&docs, tools, offline.as_ref())?;
-                }
-                (Err(error), Some(offline)) => {
-                    tracing::warn!(
-                        "documentation MCP unavailable; answering from the built-in docs: {error:#}"
-                    );
-                    service = service.with_offline_docs(&offline)?;
-                }
-                (Err(error), None) => {
-                    tracing::warn!(
-                        "documentation MCP unavailable and this binary has no built-in docs; \
-                         operational tools remain available: {error:#}"
-                    );
-                }
-            }
-            let service = service
-                .serve((tokio::io::stdin(), tokio::io::stdout()))
-                .await
-                .context("failed to start MCP server on stdio")?;
-            service
-                .waiting()
-                .await
-                .context("MCP server terminated abnormally")?;
+            anyhow::bail!(
+                "`sigiro mcp` was removed: connect your agent to the server's MCP endpoint \
+                 over HTTP instead, http://localhost:9999/mcp for a local `sigiro serve` \
+                 or https://sigiro.com/mcp, for example \
+                 `claude mcp add --transport http sigiro http://localhost:9999/mcp`"
+            );
         }
     }
     Ok(())

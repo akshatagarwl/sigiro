@@ -115,6 +115,6 @@ curl -sS -D - -X POST http://127.0.0.1:9999/v1/query \
   -H 'content-type: text/plain' --data-binary @comparison.sql
 ```
 
-使用 MCP 时，把**同样的 SQL 文本**交给 `sigiro mcp` 的 `run_query` 工具；不存在单独的端点。在解读结果行之前，请检查 `x-sigiro-truncated` 和任何查询错误。要查看某个已报告的请求，请用*相同的 UTC 字面边界*、`body = 'claude_code.api_request'` 和所选的 `session.id` 查询 `sigiro_logs`；把 `timestamp`、`log_attributes` 和 `trace_id` 包含进来作为证据。日志上可能没有 `trace_id`；不要凭空捏造链路关联。只有在确实返回了 trace ID 时才打开 `/v1/traces/{trace_id}`。由于事件属性可能包含身份信息和敏感内容，请保护好查询访问权限。
+使用 MCP 时，把**同样的 SQL 文本**交给 `/mcp` 的 `run_query` 工具；它运行的查询与 `/v1/query` 相同。在解读结果行之前，请检查 `x-sigiro-truncated` 和任何查询错误。要查看某个已报告的请求，请用*相同的 UTC 字面边界*、`body = 'claude_code.api_request'` 和所选的 `session.id` 查询 `sigiro_logs`；把 `timestamp`、`log_attributes` 和 `trace_id` 包含进来作为证据。日志上可能没有 `trace_id`；不要凭空捏造链路关联。只有在确实返回了 trace ID 时才打开 `/v1/traces/{trace_id}`。由于事件属性可能包含身份信息和敏感内容，请保护好查询访问权限。
 
 这些配方不提供跨智能体的规范会话、端到端的生命周期/时长、委派的工作、模型/工具集合的差异、完整的费用归因，也不提供相对于群组的比较。采集和诊断请参阅[智能体遥测](/docs/how-to/agent-telemetry)和[智能体优化](/docs/how-to/debug-agent-performance)。源事件字段由 Claude Code 的 [monitoring reference](https://code.claude.com/docs/en/monitoring-usage) 定义。

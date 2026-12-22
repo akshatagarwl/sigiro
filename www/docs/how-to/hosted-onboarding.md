@@ -222,11 +222,11 @@ curl -s -w '%{http_code}\n' https://sigiro.com/v1/traces \
 
 `sigiro query` is not the command for this: it federates self-hosted edges and
 fails against `sigiro.com`. To query from the terminal or from an agent, use
-`curl` as above or [`sigiro mcp`](/docs/reference/cli#mcp), which reads the same
-workspace with your stored login:
+`curl` as above or the [MCP endpoint](/docs/reference/cli#mcp), where your agent
+signs in with OAuth in a browser:
 
 ```bash
-claude mcp add sigiro -- sigiro mcp
+claude mcp add --transport http sigiro https://sigiro.com/mcp
 ```
 
 ## 4. Query your data (SQL API)

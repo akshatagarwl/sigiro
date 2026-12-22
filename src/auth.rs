@@ -44,6 +44,14 @@ pub(crate) struct AuthContext {
     pub(crate) kind: CredentialKind,
 }
 
+impl AuthContext {
+    /// Whether this credential may use `scope`; the empty scope needs only
+    /// a valid credential.
+    pub(crate) fn permits(&self, scope: &str) -> bool {
+        scope.is_empty() || self.scopes.contains(scope)
+    }
+}
+
 /// Which kind of credential authenticated a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CredentialKind {
@@ -111,7 +119,7 @@ impl AuthError {
                 "The ingest key is not valid: no key with this id and secret exists.".to_owned()
             }
             AuthError::IngestKeyRevoked => "The ingest key has been revoked. Create a new one with `sigiro ingest-keys create`.".to_owned(),
-            AuthError::IngestKeyNotAllowed(_) => "Ingest keys can only send telemetry. Read data with `sigiro auth token` or `sigiro mcp`.".to_owned(),
+            AuthError::IngestKeyNotAllowed(_) => "Ingest keys can only send telemetry. Read data with `sigiro auth token` or the /mcp endpoint.".to_owned(),
         }
     }
 
@@ -862,6 +870,7 @@ fn required_http_scope(method: &axum::http::Method, path: &str) -> Result<&'stat
             Ok(SERVICES_READ_SCOPE)
         }
         (&Method::GET, "/v1/auth/validate" | "/auth/validate") => Ok(AUTHENTICATED_SCOPE),
+        (_, "/mcp") => Ok(AUTHENTICATED_SCOPE),
         (&Method::GET | &Method::POST, "/v1/ingest-keys" | "/ingest-keys") => {
             Ok(TELEMETRY_INGEST_SCOPE)
         }

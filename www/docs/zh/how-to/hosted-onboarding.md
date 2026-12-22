@@ -141,10 +141,10 @@ curl -s -w '%{http_code}\n' https://sigiro.com/v1/traces \
 
 `200` 表示 sigiro 接受了该 span；几秒钟后 `hello-sigiro` 就会出现在 `/v1/services` 中。
 
-这里不能用 `sigiro query`：它用于联邦查询自托管边缘节点，对 `sigiro.com` 会失败。要在终端或智能体中查询，请像上面那样使用 `curl`，或者使用 [`sigiro mcp`](/docs/reference/cli#mcp)，它会用你已保存的登录读取同一个工作区：
+这里不能用 `sigiro query`：它用于联邦查询自托管边缘节点，对 `sigiro.com` 会失败。要在终端或智能体中查询，请像上面那样使用 `curl`，或者使用 [MCP 端点](/docs/reference/cli#mcp)，你的智能体会在浏览器中用 OAuth 登录：
 
 ```bash
-claude mcp add sigiro -- sigiro mcp
+claude mcp add --transport http sigiro https://sigiro.com/mcp
 ```
 
 ## 4. 查询你的数据（SQL API）

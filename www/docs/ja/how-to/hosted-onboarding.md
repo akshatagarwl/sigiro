@@ -141,10 +141,10 @@ curl -s -w '%{http_code}\n' https://sigiro.com/v1/traces \
 
 `200` は sigiro がスパンを受け付けたことを意味します。数秒後に `hello-sigiro` が `/v1/services` に表示されます。
 
-この確認に `sigiro query` は使えません。これはセルフホストのエッジをフェデレーションするコマンドで、`sigiro.com` に対しては失敗します。ターミナルやエージェントからクエリするには、上のように `curl` を使うか、保存済みのログインで同じワークスペースを読む [`sigiro mcp`](/docs/reference/cli#mcp) を使ってください。
+この確認に `sigiro query` は使えません。これはセルフホストのエッジをフェデレーションするコマンドで、`sigiro.com` に対しては失敗します。ターミナルやエージェントからクエリするには、上のように `curl` を使うか、エージェントがブラウザで OAuth サインインする [MCP エンドポイント](/docs/reference/cli#mcp)を使ってください。
 
 ```bash
-claude mcp add sigiro -- sigiro mcp
+claude mcp add --transport http sigiro https://sigiro.com/mcp
 ```
 
 ## 4. データを照会する（SQL API）

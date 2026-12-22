@@ -109,7 +109,7 @@ sigiro 在内部使用官方的 Agent Auth 实现，不提供第二个用于注�
 
 因此，`sigiro query` 对托管版 `sigiro.com` 或普通的本地服务器**不起作用**。边缘节点必须以
 `SIGIRO_QUERY_SURFACE=quack` 提供数据，并且你必须用 `--edge` 或 `SIGIRO_EDGES` 指定它。
-要对托管版 sigiro 或单台本地服务器运行 SQL，请使用 [`sigiro mcp`](#mcp) 的 `run_query` 工具，或者把 SQL
+要对托管版 sigiro 或单台本地服务器运行 SQL，请使用 [MCP 端点](#mcp)的 `run_query` 工具，或者把 SQL
 POST 到 `/v1/query`：
 
 ```bash
@@ -133,26 +133,29 @@ curl -s https://sigiro.com/v1/query \
 
 ## mcp
 
-`sigiro mcp` 启动一个 stdio 模式的 Model Context Protocol 服务器。它提供 `list_services`、
-`run_query` 和 `search_agent_logs`，以及文档工具（`search_docs`、`get_page`、`list_pages`、`get_navigation`），
-这样分析用的智能体无需自己构造 HTTP 请求就能查看 sigiro。它使用按上述方式选出的服务器，所以在
-`sigiro auth login` 之后，它会用已保存的会话读取你的托管工作区，并自行刷新该会话。
+stdio 适配器 `sigiro mcp` 已被移除：它现在只会打印该连接到哪里。`sigiro serve` 自己提供 Model Context
+Protocol，在其 HTTP 端口的 `/mcp` 上通过 streamable HTTP 提供服务。它提供 `list_services`、
+`describe_service`、`run_query` 和 `search_agent_logs`，以及文档工具（`search_docs`、`get_page`、
+`list_pages`、`get_navigation`），这样分析用的智能体无需自己构造 HTTP 请求就能查看 sigiro。这些工具在回答它们的
+服务器中运行，所以总是与你运行的版本一致，也不会为每个智能体会话启动一个进程。
 
-把它作为 stdio 服务器注册到你的智能体：
+把它作为 HTTP 服务器注册到你的智能体：
 
 ```bash
-claude mcp add sigiro -- sigiro mcp     # Claude Code
-codex mcp add sigiro -- sigiro mcp      # Codex
+claude mcp add --transport http sigiro http://localhost:9999/mcp   # Claude Code
+codex mcp add sigiro --url http://localhost:9999/mcp                # Codex
+pi mcp add sigiro --url http://localhost:9999/mcp                   # Pi
 ```
 
-如果智能体启动时的 `PATH` 比你的 shell 更窄，请使用 `sigiro` 的绝对路径。在 `run_query` 中，请用时间戳值来限定
-`timestamp`，例如 `timestamp > now() - INTERVAL '1 hour'`；结果行把时间戳和 `duration` 显示为自 Unix
-纪元以来的微秒数，但把 `timestamp` 和整数比较会失败。
+如果你改过 `SIGIRO_HTTP_PORT`，请使用你的服务器端口。没有身份验证的服务器只接受 `Host` 为回环地址
+（`localhost`、`127.0.0.1` 或 `::1`）的 MCP 请求，因此网页无法通过 DNS 重绑定访问它。启用身份验证后，每个工具都需要
+自己的 OAuth 范围：`list_services` 和 `describe_service` 需要 `services:read`，`run_query` 和
+`search_agent_logs` 需要 `query:read`。请求是无状态的 JSON，所以服务器重启后客户端仍可继续工作。
 
-文档工具使用 `https://sigiro.com/mcp/docs` 上的托管文档 MCP；如果设置了 `SIGIRO_DOCS_MCP_URL`，
-则使用该地址。当无法访问该端点时（机器离线、端点几秒内没有响应或返回错误），这些工具会改用内置在
-二进制文件中的这份文档副本来回答。工具名称、参数和回答格式保持不变，但内置副本是你所运行版本发布时的
-文档。要跳过网络、始终使用内置副本，请把 `SIGIRO_DOCS_MCP_URL` 设为空值。
+在 `run_query` 中，请用时间戳值来限定 `timestamp`，例如 `timestamp > now() - INTERVAL '1 hour'`；结果行把时间戳和
+`duration` 显示为自 Unix 纪元以来的微秒数，但把 `timestamp` 和整数比较会失败。
 
-托管版 sigiro 还在 `https://sigiro.com/mcp` 通过 streamable HTTP 提供同样的工具，供那些在浏览器中用 OAuth
-登录、而不是使用 CLI 会话的智能体使用。无需登录、只含文档工具的版本位于 `https://sigiro.com/mcp/docs`。
+文档工具使用内置在二进制文件中的这份文档副本来回答，所以它们描述的是你运行的版本。最新的文档位于
+`https://sigiro.com/mcp/docs`，无需登录。
+
+托管版 sigiro 在 `https://sigiro.com/mcp` 提供 MCP，供在浏览器中用 OAuth 登录的智能体使用。

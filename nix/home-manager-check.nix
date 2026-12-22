@@ -84,7 +84,7 @@ let
 in
 assert expect "SIGIRO_HTTP_PORT" env.SIGIRO_HTTP_PORT "19999";
 assert expect "SIGIRO_ENDPOINT" env.SIGIRO_ENDPOINT "http://127.0.0.1:19999";
-# The user's shell, where `sigiro status`, `sigiro mcp` and agents run, must
+# The user's shell, where `sigiro status`, `sigiro search` and agents run, must
 # reach the service on its configured port too.
 assert expect "session SIGIRO_ENDPOINT" config.home.sessionVariables.SIGIRO_ENDPOINT
   "http://127.0.0.1:19999";

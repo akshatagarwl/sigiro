@@ -1,27 +1,56 @@
-//! MCP (Model Context Protocol) server — exposes service discovery and
-//! tenant-scoped, read-only telemetry queries to agent clients.
+//! MCP (Model Context Protocol) endpoint of `sigiro serve`, at `/mcp` over
+//! Streamable HTTP: service discovery, read-only telemetry queries and agent
+//! log search for agent clients, plus the docs built into the binary.
 //!
-//! Every operational tool delegates to [`SigiroClient`], the same HTTP
-//! client the CLI uses.
+//! The tools run in the server that answers them, so their descriptions
+//! always match the running version. They call the same functions as the
+//! `/v1` handlers, after the same authentication and rate limits
+//! ([`crate::server::build_http_router`]); each tool then checks its own
+//! OAuth scope. Requests are stateless JSON: no session to lose when the
+//! server restarts, and no stream held open per client.
 //!
 //! Tool descriptions are the agent's only documentation, so they carry the
 //! same wording as the `#[utoipa::path]` descriptions in `server.rs`.
 
-use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
-use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{
-    CallToolRequestParams, CallToolResult, ContentBlock, ServerCapabilities, ServerConfig, Tool,
-};
-use rmcp::service::RunningService;
-use rmcp::transport::StreamableHttpClientTransport;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
-use rmcp::{ErrorData, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
-use crate::client::SigiroClient;
+use axum::http::request::Parts;
+use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
+use rmcp::handler::server::tool::Extension;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::transport::streamable_http_server::{
+    StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
+};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+
+use crate::TenantId;
+use crate::auth::{AuthContext, QUERY_READ_SCOPE, SERVICES_READ_SCOPE};
 use crate::docs_mcp::OfflineDocs;
+use crate::server::AppState;
+
+/// The `/mcp` service for [`crate::server::build_http_router`].
+///
+/// In open mode only loopback `Host` headers are accepted, so a web page
+/// cannot reach an unauthenticated server through DNS rebinding. In hosted
+/// mode every request carries a bearer token, which such a page cannot add.
+pub fn service(state: Arc<AppState>) -> StreamableHttpService<SigiroMcp, NeverSessionManager> {
+    let config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .with_sse_keep_alive(None);
+    let config = if state.auth_mode.requires_auth() {
+        config.disable_allowed_hosts()
+    } else {
+        config
+    };
+    let mcp = SigiroMcp::new(state);
+    StreamableHttpService::new(
+        move || Ok(mcp.clone()),
+        Arc::new(NeverSessionManager::default()),
+        config,
+    )
+}
 
 /// Serialize any successful response to pretty JSON, matching the CLI's
 /// "one format, so a human and a pipeline read the same bytes" rule.
@@ -32,9 +61,27 @@ fn json_result<T: serde::Serialize>(value: &T) -> Result<CallToolResult, ErrorDa
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
-/// An upstream failure is reported as a tool error, never swallowed.
-fn upstream_error(context: &str, e: &anyhow::Error) -> ErrorData {
-    ErrorData::internal_error(format!("{context}: {e:#}"), None)
+/// A failed call is a tool error the agent reads and can correct, with the
+/// same title and detail the HTTP API returns.
+fn tool_error(error: &axum_anyhow::ApiError) -> CallToolResult {
+    let text = match error.detail() {
+        Some(detail) => format!("{}: {detail}", error.title()),
+        None => error.title().to_owned(),
+    };
+    CallToolResult::error(vec![ContentBlock::text(text)])
+}
+
+/// The tenant the authentication in front of `/mcp` put on the request, when
+/// its credential may use `scope`. Open mode has no credential and one
+/// tenant; in hosted mode a request without a credential gets nothing.
+fn permitted_tenant(parts: &Parts, requires_auth: bool, scope: &str) -> Option<TenantId> {
+    let permitted = match parts.extensions.get::<AuthContext>() {
+        Some(context) => context.permits(scope),
+        None => !requires_auth,
+    };
+    permitted
+        .then(|| parts.extensions.get::<TenantId>().cloned())
+        .flatten()
 }
 
 /// Tool argument structs.
@@ -73,191 +120,55 @@ pub struct SearchAgentLogsArgs {
     pub(crate) limit: Option<u32>,
 }
 
-/// The MCP tool surface over a running sigiro server.
+/// The MCP tool surface of a running sigiro server.
 #[derive(Clone)]
 pub struct SigiroMcp {
-    client: SigiroClient,
+    state: Arc<AppState>,
     tool_router: ToolRouter<Self>,
-}
-
-type DocsService = RunningService<rmcp::RoleClient, ()>;
-
-/// How long the TCP (and TLS) connect to the hosted docs MCP may take.
-const DOCS_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long connecting, the MCP handshake and `tools/list` may take together
-/// before `sigiro mcp` starts on the built-in docs instead.
-const DOCS_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long one proxied documentation call may take before it is answered
-/// from the built-in docs instead.
-const DOCS_CALL_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Connect to Blume's canonical docs MCP and copy only its advertised tool
-/// metadata into the local router. The implementation and schemas remain
-/// upstream-owned; this process is only a protocol adapter. An empty
-/// `SIGIRO_DOCS_MCP_URL` means "no hosted docs": this fails at once, and
-/// `sigiro mcp` answers from the built-in docs.
-pub async fn connect_docs() -> anyhow::Result<(Arc<DocsService>, Vec<Tool>)> {
-    let url = crate::config::DOCS_MCP_URL.value()?;
-    anyhow::ensure!(
-        !url.trim().is_empty(),
-        "SIGIRO_DOCS_MCP_URL is empty, so no hosted documentation MCP is used"
-    );
-    connect_docs_at(url).await
-}
-
-/// Connect to a specific documentation MCP endpoint. Kept separate from the
-/// environment-backed entry point so callers and tests can inject an endpoint.
-/// Gives up after [`DOCS_DISCOVERY_TIMEOUT`], so an unreachable or silent
-/// endpoint costs `sigiro mcp` seconds, not the OS's TCP timeout.
-pub async fn connect_docs_at(
-    url: impl Into<String>,
-) -> anyhow::Result<(Arc<DocsService>, Vec<Tool>)> {
-    let url = url.into();
-    let transport = StreamableHttpClientTransport::with_client(
-        docs_http_client()?,
-        StreamableHttpClientTransportConfig::with_uri(url.clone()),
-    );
-    let discover = async {
-        let service = ().serve(transport).await?;
-        let tools = service.list_all_tools().await?;
-        anyhow::Ok((Arc::new(service), tools))
-    };
-    tokio::time::timeout(DOCS_DISCOVERY_TIMEOUT, discover)
-        .await
-        .map_err(|_| {
-            anyhow::anyhow!(
-                "no answer from {url} within {}s",
-                DOCS_DISCOVERY_TIMEOUT.as_secs()
-            )
-        })?
-}
-
-/// rmcp's default client with a connect timeout added: no idle pooling, and
-/// only same-origin 307/308 redirects followed, which keep the POST body.
-/// No request timeout, since the server-to-client SSE stream is long-lived;
-/// each call is bounded by [`DOCS_CALL_TIMEOUT`] instead.
-fn docs_http_client() -> anyhow::Result<reqwest::Client> {
-    let redirects = reqwest::redirect::Policy::custom(|attempt| {
-        let same_origin = attempt
-            .previous()
-            .last()
-            .is_some_and(|from| from.origin() == attempt.url().origin());
-        let keeps_body = matches!(attempt.status().as_u16(), 307 | 308);
-        if same_origin && keeps_body && attempt.previous().len() <= 10 {
-            attempt.follow()
-        } else {
-            attempt.stop()
-        }
-    });
-    Ok(crate::tls::http_client()
-        .connect_timeout(DOCS_CONNECT_TIMEOUT)
-        .pool_max_idle_per_host(0)
-        .redirect(redirects)
-        .build()?)
-}
-
-/// Why a documentation call was not answered by the hosted endpoint.
-fn hosted_failure(
-    answer: Result<Result<CallToolResult, rmcp::ServiceError>, tokio::time::error::Elapsed>,
-) -> Result<CallToolResult, String> {
-    match answer {
-        Ok(Ok(result)) => Ok(result),
-        Ok(Err(error)) => Err(error.to_string()),
-        Err(_) => Err(format!("no answer within {}s", DOCS_CALL_TIMEOUT.as_secs())),
-    }
 }
 
 #[tool_router]
 impl SigiroMcp {
-    pub fn new(client: SigiroClient) -> Self {
-        Self {
-            client,
+    /// The operational tools, and the documentation tools when this binary
+    /// has docs built in.
+    pub fn new(state: Arc<AppState>) -> Self {
+        let mut mcp = Self {
+            state,
             tool_router: Self::tool_router(),
+        };
+        if let Some(docs) = OfflineDocs::embedded() {
+            mcp.add_docs(&docs);
         }
+        mcp
     }
 
-    /// Proxy the hosted documentation tools, with no fallback: a failed call
-    /// is a tool error.
-    pub fn with_docs(self, docs: &Arc<DocsService>, tools: Vec<Tool>) -> anyhow::Result<Self> {
-        self.with_hosted_docs(docs, tools, None)
-    }
-
-    /// Proxy the hosted documentation tools. A call the hosted endpoint does
-    /// not answer — transport error, protocol error, or no answer within
-    /// [`DOCS_CALL_TIMEOUT`] — is answered from `offline` when that knows the
-    /// tool, and from then on every call goes to `offline` directly: a
-    /// session whose endpoint failed once does not wait on it again.
-    pub fn with_hosted_docs(
-        mut self,
-        docs: &Arc<DocsService>,
-        tools: Vec<Tool>,
-        offline: Option<&Arc<OfflineDocs>>,
-    ) -> anyhow::Result<Self> {
-        let hosted_failed = Arc::new(AtomicBool::new(false));
-        for tool in tools {
+    /// Answer the documentation tools from `docs`: the same tool names,
+    /// schemas and answers as the hosted docs MCP, with no network.
+    fn add_docs(&mut self, docs: &Arc<OfflineDocs>) {
+        for tool in docs.tools() {
             let name = tool.name.clone();
-            let upstream = Arc::clone(docs);
-            let offline = offline.filter(|offline| offline.has_tool(&name)).cloned();
-            let hosted_failed = Arc::clone(&hosted_failed);
-            self.add_docs_tool(ToolRoute::new_dyn(tool, move |context| {
-                let upstream = Arc::clone(&upstream);
-                let offline = offline.clone();
-                let hosted_failed = Arc::clone(&hosted_failed);
-                let name = name.clone();
-                Box::pin(async move {
-                    let arguments = context.arguments.unwrap_or_default();
-                    if let Some(offline) = &offline
-                        && hosted_failed.load(Ordering::Relaxed)
-                    {
-                        return Ok(offline.call(&name, &arguments).into());
-                    }
-                    let params = CallToolRequestParams::new(name.clone()).with_arguments(arguments.clone());
-                    let answer =
-                        tokio::time::timeout(DOCS_CALL_TIMEOUT, upstream.call_tool(params)).await;
-                    match (hosted_failure(answer), offline) {
-                        (Ok(result), _) => Ok(result.into()),
-                        (Err(error), Some(offline)) => {
-                            if !hosted_failed.swap(true, Ordering::Relaxed) {
-                                tracing::warn!(
-                                    "documentation MCP failed ({error}); answering from the built-in docs"
-                                );
-                            }
-                            Ok(offline.call(&name, &arguments).into())
-                        }
-                        (Err(error), None) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                            format!("documentation MCP unavailable: {error}"),
-                        )])
-                        .into()),
-                    }
-                })
-            }))?;
-        }
-        Ok(self)
-    }
-
-    /// Answer the documentation tools from the docs built into the binary:
-    /// the same tool names, schemas and answers as the hosted docs MCP, with
-    /// no network.
-    pub fn with_offline_docs(mut self, offline: &Arc<OfflineDocs>) -> anyhow::Result<Self> {
-        for tool in offline.tools() {
-            let name = tool.name.clone();
-            let offline = Arc::clone(offline);
-            self.add_docs_tool(ToolRoute::new_dyn(tool, move |context| {
-                let result = offline.call(&name, &context.arguments.unwrap_or_default());
+            if self.tool_router.map.contains_key(name.as_ref()) {
+                tracing::warn!(%name, "documentation tool name collides with an operational tool");
+                continue;
+            }
+            let docs = Arc::clone(docs);
+            let route = ToolRoute::new_dyn(tool, move |context| {
+                let result = docs.call(&name, &context.arguments.unwrap_or_default());
                 Box::pin(std::future::ready(Ok(result.into())))
-            }))?;
+            });
+            self.tool_router
+                .map
+                .insert(route.name().to_owned().into(), route);
         }
-        Ok(self)
     }
 
-    fn add_docs_tool(&mut self, route: ToolRoute<Self>) -> anyhow::Result<()> {
-        let name = route.name().to_owned();
-        anyhow::ensure!(
-            !self.tool_router.map.contains_key(name.as_str()),
-            "documentation MCP tool name collides with an operational tool: {name}"
-        );
-        self.tool_router.map.insert(name.into(), route);
-        Ok(())
+    /// The caller's tenant, when its credential may use `scope`.
+    fn caller(&self, parts: &Parts, scope: &'static str) -> Result<TenantId, CallToolResult> {
+        permitted_tenant(parts, self.state.auth_mode.requires_auth(), scope).ok_or_else(|| {
+            CallToolResult::error(vec![ContentBlock::text(format!(
+                "insufficient scope: this tool needs the OAuth scope `{scope}`"
+            ))])
+        })
     }
 
     #[tool(
@@ -266,13 +177,18 @@ timestamp seen for each, as microseconds since the Unix epoch (`*_ts`) and RFC 3
 The entry point of an agent loop: pick a service here, then query its telemetry. Fails rather than returning a partial list \
 if service count exceeds SIGIRO_MAX_RESULT_ROWS."
     )]
-    async fn list_services(&self) -> Result<CallToolResult, ErrorData> {
-        let response = self
-            .client
-            .services()
-            .await
-            .map_err(|e| upstream_error("list_services failed", &e))?;
-        json_result(&response)
+    async fn list_services(
+        &self,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let tenant = match self.caller(&parts, SERVICES_READ_SCOPE) {
+            Ok(tenant) => tenant,
+            Err(denied) => return Ok(denied),
+        };
+        match crate::server::load_services(&self.state, &tenant).await {
+            Ok(services) => json_result(&crate::responses::ServicesResponse { services }),
+            Err(error) => Ok(tool_error(&error)),
+        }
     }
 
     #[tool(
@@ -286,14 +202,18 @@ An unknown name fails with the closest known names."
     )]
     async fn describe_service(
         &self,
+        Extension(parts): Extension<Parts>,
         Parameters(args): Parameters<DescribeServiceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let response = self
-            .client
-            .describe_service(&args.service, args.hours)
-            .await
-            .map_err(|e| upstream_error("describe_service failed", &e))?;
-        json_result(&response)
+        let tenant = match self.caller(&parts, SERVICES_READ_SCOPE) {
+            Ok(tenant) => tenant,
+            Err(denied) => return Ok(denied),
+        };
+        match crate::server::describe_service(&self.state, &tenant, args.service, args.hours).await
+        {
+            Ok(description) => json_result(&description),
+            Err(error) => Ok(tool_error(&error)),
+        }
     }
 
     #[tool(
@@ -311,16 +231,12 @@ microseconds. Search again with the words the snippets show to narrow down."
     )]
     async fn search_agent_logs(
         &self,
+        Extension(parts): Extension<Parts>,
         Parameters(args): Parameters<SearchAgentLogsArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let search = crate::agent_logs::search::Search::new(args.terms, args.hours, args.limit)
             .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
-        let hits = self
-            .client
-            .search_agent_logs(&search)
-            .await
-            .map_err(|e| upstream_error("search_agent_logs failed", &e))?;
-        json_result(&hits)
+        self.query(&parts, &search.sql()).await
     }
 
     #[tool(
@@ -336,21 +252,39 @@ rows render timestamps as microseconds since the Unix epoch, and `duration` and 
     )]
     async fn run_query(
         &self,
+        Extension(parts): Extension<Parts>,
         Parameters(args): Parameters<QueryArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let rows = self
-            .client
-            .query(&args.sql)
-            .await
-            .map_err(|e| upstream_error("run_query failed", &e))?;
-        json_result(&rows)
+        self.query(&parts, &args.sql).await
+    }
+
+    /// Run `sql` for the caller. Rows cut at SIGIRO_MAX_RESULT_ROWS come
+    /// with a second text block that says so.
+    async fn query(&self, parts: &Parts, sql: &str) -> Result<CallToolResult, ErrorData> {
+        let tenant = match self.caller(parts, QUERY_READ_SCOPE) {
+            Ok(tenant) => tenant,
+            Err(denied) => return Ok(denied),
+        };
+        match crate::server::run_query(&self.state, &tenant, sql).await {
+            Ok((rows, truncated)) => {
+                let mut result = json_result(&rows)?;
+                if truncated {
+                    result.content.push(ContentBlock::text(
+                        "Truncated at SIGIRO_MAX_RESULT_ROWS rows: aggregate, or narrow the time range.",
+                    ));
+                }
+                Ok(result)
+            }
+            Err(error) => Ok(tool_error(&error)),
+        }
     }
 }
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for SigiroMcp {
     fn get_info(&self) -> ServerConfig {
-        let mut info = ServerConfig::default();
+        let mut info = ServerConfig::default()
+            .with_server_info(Implementation::new("sigiro", env!("SIGIRO_VERSION")));
         info.instructions = Some(
             "Observability tools over a sigiro server. Use `list_services` to find a \
 service, `describe_service` to learn its attribute keys and metric shapes, then `run_query` \
@@ -363,5 +297,66 @@ intervals in MICROSECONDS."
         );
         info.capabilities = ServerCapabilities::builder().enable_tools().build();
         info
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::auth::{CredentialKind, TELEMETRY_INGEST_SCOPE};
+
+    fn tenant() -> TenantId {
+        TenantId::try_new("acme".to_owned()).expect("valid tenant")
+    }
+
+    fn request(context: Option<&[&str]>) -> Parts {
+        let (mut parts, ()) = axum::http::Request::new(()).into_parts();
+        parts.extensions.insert(tenant());
+        if let Some(scopes) = context {
+            parts.extensions.insert(AuthContext {
+                tenant_id: tenant(),
+                subject: "user".to_owned(),
+                scopes: scopes
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect::<HashSet<_>>(),
+                kind: CredentialKind::User,
+            });
+        }
+        parts
+    }
+
+    #[test]
+    fn open_mode_lets_every_tool_run() {
+        let parts = request(None);
+        assert_eq!(
+            permitted_tenant(&parts, false, QUERY_READ_SCOPE),
+            Some(tenant())
+        );
+    }
+
+    #[test]
+    fn hosted_mode_without_a_credential_gets_nothing() {
+        let parts = request(None);
+        assert_eq!(permitted_tenant(&parts, true, SERVICES_READ_SCOPE), None);
+    }
+
+    #[test]
+    fn each_tool_needs_its_own_scope() {
+        let parts = request(Some(&[SERVICES_READ_SCOPE]));
+        assert_eq!(
+            permitted_tenant(&parts, true, SERVICES_READ_SCOPE),
+            Some(tenant())
+        );
+        assert_eq!(permitted_tenant(&parts, true, QUERY_READ_SCOPE), None);
+    }
+
+    #[test]
+    fn an_ingest_only_credential_reads_nothing() {
+        let parts = request(Some(&[TELEMETRY_INGEST_SCOPE]));
+        assert_eq!(permitted_tenant(&parts, true, SERVICES_READ_SCOPE), None);
+        assert_eq!(permitted_tenant(&parts, true, QUERY_READ_SCOPE), None);
     }
 }

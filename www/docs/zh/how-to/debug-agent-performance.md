@@ -133,18 +133,17 @@ curl -sS -D /tmp/sigiro-headers -X POST http://127.0.0.1:9999/v1/query \
 sigiro 提供两个面向机器的接口：
 
 - `GET http://127.0.0.1:9999/openapi.json`，用于 HTTP API；
-- `sigiro mcp`，用于 stdio MCP 工具：`list_services` 和 `run_query`。
+- `http://127.0.0.1:9999/mcp`，用于 streamable HTTP 上的 MCP 工具：`list_services`、`describe_service`、`run_query` 和 `search_agent_logs`。
 
 对于 Hermes Agent，把下面的内容添加到 `~/.hermes/config.yaml`，确认 Hermes 的环境中已安装 Python 的 `mcp` 包，然后重启 Hermes：
 
 ```yaml
 mcp_servers:
   sigiro:
-    command: sigiro
-    args: [mcp]
+    url: http://localhost:9999/mcp
 ```
 
-其他支持 MCP 的智能体也可以用各自的 MCP 配置注册同一条 `sigiro mcp` 命令。如果智能体服务的 `PATH` 比你的交互式 shell 更窄，请使用 `sigiro` 的绝对路径。
+其他支持 MCP 的智能体也可以在各自的 MCP 配置中把同一个 URL 注册为 streamable HTTP 服务器。
 
 ## 给分析智能体的提示词
 

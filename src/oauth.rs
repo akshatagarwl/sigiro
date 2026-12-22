@@ -87,8 +87,8 @@ fn workspace_of(access_token: &str) -> Option<Workspace> {
 
 /// Where a session's credentials live between processes.
 ///
-/// Every `sigiro` process (a shell's `sigiro auth token`, an agent's
-/// long-running `sigiro mcp`) holds its own in-memory copy of one shared entry.
+/// Every `sigiro` process (a shell's `sigiro auth token`, a script's
+/// `sigiro status`) holds its own in-memory copy of one shared entry.
 /// The authorization server rotates the refresh token on every refresh, so this
 /// store, not the in-memory copy, is the only place the current refresh token
 /// is known. A trait only so a test can share one store between two sessions.
