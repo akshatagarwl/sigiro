@@ -144,9 +144,12 @@ async fn an_idle_writer_returns_its_connection_and_restarts_on_the_next_request(
 /// which every statement on it fails. The writer must drop the instance so
 /// the next request reopens the project, instead of failing until a restart.
 /// The test swaps the writer's `lake` for a DuckDB file and invalidates it
-/// with `debug_checkpoint_abort`, which fails the same way.
+/// with `debug_checkpoint_abort`, which fails the same way. The writer
+/// pauses before it closes, and the retry comes at once: it must still
+/// reach a reopened project, not queue behind the invalidated database.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invalidated_database_reopens_on_the_next_request() {
+    const P: &str = "invalidated";
     let dir = tempfile::tempdir().unwrap();
     let data = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
     let pool = Arc::new(
@@ -154,11 +157,12 @@ async fn an_invalidated_database_reopens_on_the_next_request() {
             .with_test_settings("SET debug_checkpoint_abort = 'before_header';"),
     );
     let router = router(&pool, Duration::from_millis(200));
-    router.send(logs("p", &["before"]), None).await.unwrap();
+    router.send(logs(P, &["before"]), None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!router.writers.contains_key("p"), "idle writer exited");
+    assert!(!router.writers.contains_key(P), "idle writer exited");
+    PAUSE_BEFORE_CLOSE.lock().push(P.to_string());
 
-    let conn = pool.take_writer("p").unwrap();
+    let conn = pool.take_writer(P).unwrap();
     let doomed = dir.path().join("invalidated.duckdb");
     conn.execute_batch(&format!(
         "USE memory; DETACH lake; ATTACH '{}' AS lake; USE lake;",
@@ -173,16 +177,16 @@ async fn an_invalidated_database_reopens_on_the_next_request() {
             .is_err_and(|e| e.to_string().contains("has been invalidated")),
         "the catalog is invalidated: {invalidate:?}"
     );
-    pool.return_writer("p", conn);
+    pool.return_writer(P, conn);
 
-    let failed = router.send(logs("p", &["lost"]), None).await;
+    let failed = router.send(logs(P, &["lost"]), None).await;
     assert!(
         matches!(&failed, Err(RouterError::CommitFailed { message, .. }) if message.contains("has been invalidated")),
         "the request that finds the database invalidated fails: {failed:?}"
     );
-    router.send(logs("p", &["after"]), None).await.unwrap();
+    router.send(logs(P, &["after"]), None).await.unwrap();
     assert_eq!(
-        stored_logs(&pool, "p"),
+        stored_logs(&pool, P),
         2,
         "the reopened project has both commits"
     );

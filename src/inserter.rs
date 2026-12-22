@@ -800,6 +800,7 @@ impl Writer {
         refresh_health();
         let mut exit = self.serve(&mut tables, &mut maintenance, rx, &refresh_health);
 
+        pause_if_asked(&project_id);
         self.handle.close();
         while exit != WriterExit::Invalidated
             && let Ok(command) = rx.try_recv()
@@ -924,6 +925,9 @@ impl Writer {
                 let result = tables.retention_cleanup(&self.project_id, days);
                 drop(step);
                 let invalidated = result.as_ref().is_err_and(crate::pool::is_invalidated);
+                if invalidated {
+                    self.handle.close();
+                }
                 if ack.send(result.map_err(|e| format!("{e:#}"))).is_err() {
                     tracing::debug!(project_id = %self.project_id, "retention cleanup receiver dropped");
                 }
@@ -937,6 +941,9 @@ impl Writer {
     /// group fails, each request is retried alone, so one bad request cannot
     /// fail the others. Returns true when DuckDB invalidated the database:
     /// every request in the group then fails, since no retry can succeed.
+    /// The writer closes before any request hears so, so a request retried
+    /// at once finds it closed and reopens the project instead of queueing
+    /// behind the invalidated database and failing again.
     fn commit(&self, tables: &mut Tables, maintenance: &mut Maintenance, group: Vec<Job>) -> bool {
         let msgs: Vec<(&IngestMsg, Option<RequestKey>)> =
             group.iter().map(|job| (&job.msg, job.request)).collect();
@@ -962,10 +969,14 @@ impl Writer {
             }
             Err(error) if group.len() == 1 || crate::pool::is_invalidated(&error) => {
                 tracing::error!(project_id = %self.project_id, "commit failed: {error:#}");
+                let invalidated = crate::pool::is_invalidated(&error);
+                if invalidated {
+                    self.handle.close();
+                }
                 for job in group {
                     let _ignored = job.ack.send(Err(format!("{error:#}"))).is_ok();
                 }
-                crate::pool::is_invalidated(&error)
+                invalidated
             }
             Err(error) => {
                 tracing::warn!(
@@ -1013,6 +1024,26 @@ fn stall_if_asked(project_id: &str, conn: &Connection) -> Option<Result<Written>
 fn stall_if_asked(_project_id: &str, _conn: &Connection) -> Option<Result<Written>> {
     None
 }
+
+/// Projects whose writer, once it stops serving, waits half a second before
+/// it closes, for tests that send a request in that window.
+#[cfg(test)]
+static PAUSE_BEFORE_CLOSE: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// Wait before closing, if a test asked for it for `project_id`.
+#[cfg(test)]
+fn pause_if_asked(project_id: &str) {
+    let mut pauses = PAUSE_BEFORE_CLOSE.lock();
+    let Some(at) = pauses.iter().position(|paused| paused == project_id) else {
+        return;
+    };
+    pauses.swap_remove(at);
+    drop(pauses);
+    std::thread::sleep(Duration::from_millis(500));
+}
+
+#[cfg(not(test))]
+fn pause_if_asked(_project_id: &str) {}
 
 /// What one commit wrote, for scheduling maintenance.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
