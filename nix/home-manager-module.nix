@@ -36,6 +36,18 @@ let
       cfg.bind;
   endpoint = "http://${host}:${toString cfg.port}";
 
+  sources = import ./sources-config.nix { inherit lib pkgs; };
+  sourcesFile = sources.file cfg.package cfg.sources;
+  # The service's own copy of the checked file: sigiro runs only a sources
+  # file its user owns and others cannot write, which a Nix store path or a
+  # home-manager symlink is not. The name carries the store hash, so a new
+  # configuration changes the service definition and restarts sigiro. The
+  # path is not a store path, so it drops the store context; the activation
+  # step below still depends on sourcesFile.
+  sourcesPath = "${cfg.dataDir}/sources-${
+    builtins.unsafeDiscardStringContext (lib.substring 0 12 (baseNameOf sourcesFile))
+  }.yaml";
+
   environment =
     lib.mapAttrs (_: toString) cfg.settings
     // {
@@ -54,6 +66,9 @@ let
     }
     // lib.optionalAttrs (cfg.retentionDays != null) {
       SIGIRO_RETENTION_DAYS = toString cfg.retentionDays;
+    }
+    // lib.optionalAttrs (cfg.sources != null) {
+      SIGIRO_SOURCES = sourcesPath;
     };
 
   command = [
@@ -126,6 +141,8 @@ in
       description = "Days of telemetry to keep (`SIGIRO_RETENTION_DAYS`). `null` keeps sigiro's default of 7.";
     };
 
+    sources = sources.option;
+
     settings = mkOption {
       type = types.attrsOf (
         types.oneOf [
@@ -169,6 +186,20 @@ in
             run chmod 700 ${dirs}
           '';
       }
+
+      (lib.mkIf (cfg.sources != null) {
+        # Install the checked sources file owner-only, before the service
+        # restarts, and remove copies of earlier configurations.
+        # home-manager reloads launchd agents in setupLaunchAgents and user
+        # units in reloadSystemd.
+        home.activation.sigiroSources =
+          lib.hm.dag.entryBetween [ "setupLaunchAgents" "reloadSystemd" ] [ "sigiroDirs" ]
+            ''
+              run install -m 600 ${sourcesFile} ${lib.escapeShellArg sourcesPath}
+              run find ${lib.escapeShellArg cfg.dataDir} -maxdepth 1 -name 'sources-*.yaml' \
+                ! -name ${lib.escapeShellArg (baseNameOf sourcesPath)} -delete
+            '';
+      })
 
       (lib.mkIf isDarwin {
         launchd.agents.sigiro = {

@@ -69,7 +69,9 @@ refused() {
   if wait $pid; then pid=; fail "$1: serve exited 0"; fi
   pid=
   grep -qF "$3" "$dir/serve.log" || fail "$1: expected \"$3\""
-  echo "ok: refused $1"
+  if "$bin" sources check "$2" > "$dir/check.log" 2>&1; then fail "$1: sources check accepted it"; fi
+  grep -qF "$3" "$dir/check.log" || fail "$1: sources check did not say \"$3\""
+  echo "ok: refused $1 (serve and sources check)"
 }
 
 config "$dir/writable.yaml" && chmod 620 "$dir/writable.yaml"
@@ -93,8 +95,13 @@ config "$dir/typo.yaml" "" "{ projetc: default }"
 refused "a misspelled store key" "$dir/typo.yaml" "unknown field \`projetc\`"
 config "$dir/zero.yaml" "" "{ max_in_flight: 0 }"
 refused "max_in_flight 0" "$dir/zero.yaml" "max_in_flight must be at least 1"
+config "$dir/option.yaml" && sed -i.bak 's/listening_addr/listen_address/' "$dir/option.yaml" &&
+  chmod 600 "$dir/option.yaml"
+refused "a misspelled receiver option" "$dir/option.yaml" "unknown field \`listen_address\`"
 
 config "$dir/sources.yaml"
+"$bin" sources check "$dir/sources.yaml" | grep -qF "default/syslog" || fail "sources check refused a good config"
+echo "ok: sources check accepted the good config"
 SIGIRO_SOURCES="$dir/sources.yaml" "$bin" serve > "$dir/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 60); do

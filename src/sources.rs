@@ -64,6 +64,7 @@ use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use linkme::distributed_slice;
 use otel_arrow_dfe_config::SignalType;
+use otel_arrow_dfe_config::engine::OtelDataflowSpec;
 use otel_arrow_dfe_config::extension::ExtensionUserConfig;
 use otel_arrow_dfe_config::node::NodeUserConfig;
 use otel_arrow_dfe_controller::{Controller, ControllerExtensionRegistry, ControllerRunOptions};
@@ -152,22 +153,7 @@ pub fn start(
     config: &Utf8Path,
     own_listeners: Vec<SocketAddr>,
 ) -> Result<Sources> {
-    let file = OwnerOnlyFile::read(config)?;
-    let policy = Policy {
-        exporters: &[STORE_EXPORTER_URN],
-        observability_exporters: &["urn:otel:exporter:console", "urn:otel:exporter:noop"],
-        check_listen_addresses: check_listen_addresses(),
-    };
-    let mut spec = harden(&file, &policy)?;
-    spec.add_controller_extension(
-        STOP_EXTENSION_ID,
-        ExtensionUserConfig {
-            r#type: STOP_EXTENSION_URN.into(),
-            description: Some("Stops the pipelines when sigiro stops".into()),
-            config: serde_json::Value::Null,
-        },
-    );
-    let spec = spec.into_spec();
+    let spec = prepare(config)?;
 
     let (stop, stop_rx) = watch::channel(false);
     let mut extensions = ControllerExtensionRegistry::default();
@@ -194,9 +180,6 @@ pub fn start(
     );
 
     let controller = Controller::new(&OTAP_PIPELINE_FACTORY);
-    controller
-        .validate_engine_components(&spec)
-        .map_err(|error| anyhow::anyhow!("{config}: {error}"))?;
 
     let (queue_tx, queue_rx) = mpsc::channel(QUEUE);
     {
@@ -225,6 +208,48 @@ pub fn start(
         store,
         listener_check: tokio::spawn(check_listeners(own_listeners)),
     })
+}
+
+/// Check `config` exactly as `sigiro serve` would before starting it: the
+/// sigiro-guard rules, then the engine's validation of every node's
+/// configuration. Starts nothing. Returns the pipelines, as `group/pipeline`.
+pub fn check(config: &Utf8Path) -> Result<Vec<String>> {
+    let spec = prepare(config)?;
+    Ok(spec
+        .groups
+        .iter()
+        .flat_map(|(group, pipelines)| {
+            pipelines
+                .pipelines
+                .keys()
+                .map(move |pipeline| format!("{group}/{pipeline}"))
+        })
+        .collect())
+}
+
+/// Read `config` through sigiro-guard, add sigiro's stop extension and
+/// validate every node, so `start` and `check` refuse the same files.
+fn prepare(config: &Utf8Path) -> Result<OtelDataflowSpec> {
+    let file = OwnerOnlyFile::read(config)?;
+    let policy = Policy {
+        exporters: &[STORE_EXPORTER_URN],
+        observability_exporters: &["urn:otel:exporter:console", "urn:otel:exporter:noop"],
+        check_listen_addresses: check_listen_addresses(),
+    };
+    let mut spec = harden(&file, &policy)?;
+    spec.add_controller_extension(
+        STOP_EXTENSION_ID,
+        ExtensionUserConfig {
+            r#type: STOP_EXTENSION_URN.into(),
+            description: Some("Stops the pipelines when sigiro stops".into()),
+            config: serde_json::Value::Null,
+        },
+    );
+    let spec = spec.into_spec();
+    Controller::new(&OTAP_PIPELINE_FACTORY)
+        .validate_engine_components(&spec)
+        .map_err(|error| anyhow::anyhow!("{config}: {error}"))?;
+    Ok(spec)
 }
 
 /// Whether to refuse receivers whose configured address is not local. Debug

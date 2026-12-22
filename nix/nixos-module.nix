@@ -39,6 +39,10 @@ let
     else
       cfg.bind;
   endpoint = "http://${host}:${toString cfg.port}";
+  sources = import ./sources-config.nix { inherit lib pkgs; };
+  # The service's own copy of the checked file: sigiro runs only a sources
+  # file its user owns and others cannot write, which a Nix store path is not.
+  sourcesPath = "${cfg.dataDir}/sources.yaml";
 in
 {
   options.services.sigiro = {
@@ -111,6 +115,8 @@ in
       '';
     };
 
+    sources = sources.option;
+
     environmentFile = mkOption {
       type = types.nullOr types.path;
       default = null;
@@ -151,17 +157,26 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
-      environment = lib.mapAttrs (_: toString) cfg.settings // {
-        SIGIRO_BIND = cfg.bind;
-        SIGIRO_HTTP_PORT = toString cfg.port;
-        SIGIRO_GRPC_PORT = toString cfg.otlpGrpcPort;
-        SIGIRO_OTLP_HTTP_PORT = toString cfg.otlpHttpPort;
-        SIGIRO_DATA_DIR = cfg.dataDir;
-        # `sigiro healthcheck` and the client commands use this endpoint.
-        SIGIRO_ENDPOINT = endpoint;
-        HOME = cfg.dataDir;
-      };
+      environment =
+        lib.mapAttrs (_: toString) cfg.settings
+        // {
+          SIGIRO_BIND = cfg.bind;
+          SIGIRO_HTTP_PORT = toString cfg.port;
+          SIGIRO_GRPC_PORT = toString cfg.otlpGrpcPort;
+          SIGIRO_OTLP_HTTP_PORT = toString cfg.otlpHttpPort;
+          SIGIRO_DATA_DIR = cfg.dataDir;
+          # `sigiro healthcheck` and the client commands use this endpoint.
+          SIGIRO_ENDPOINT = endpoint;
+          HOME = cfg.dataDir;
+        }
+        // lib.optionalAttrs (cfg.sources != null) {
+          SIGIRO_SOURCES = sourcesPath;
+        };
       serviceConfig = {
+        # Runs as the service user, so the copy is owned by it, mode 600.
+        ExecStartPre = lib.mkIf (
+          cfg.sources != null
+        ) "${pkgs.coreutils}/bin/install -m 600 ${sources.file cfg.package cfg.sources} ${sourcesPath}";
         ExecStart = "${lib.getExe cfg.package} serve";
         EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
         User = cfg.user;

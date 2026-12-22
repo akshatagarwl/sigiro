@@ -173,6 +173,12 @@ The engine's admin HTTP server stays off. While the sources run, sigiro also
 checks the sockets the process listens on. If one that sigiro did not open
 itself reaches beyond loopback and the tailnet, sigiro stops with an error.
 
+`sigiro sources check <file>` runs the same checks without starting anything,
+including the engine's validation of every node's options (an unknown node
+type, a misspelled receiver option). It prints the pipelines it would run, or
+exits non-zero with the reason. The NixOS and home-manager modules' `sources`
+option runs it when the system is built.
+
 These settings are environment variables only, read once at start:
 
 | Variable                            | Default                    | Meaning                                                                     |
