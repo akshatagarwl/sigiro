@@ -123,6 +123,14 @@ jobs:
           set -euo pipefail
           uname -sm
           test "$(nix eval --impure --raw --expr builtins.currentSystem)" = "$EXPECTED_SYSTEM"
+
+      # Nix downloads duckdb-static's release cache anonymously, which GitHub
+      # often refuses (403) on the shared macOS runners; this downloads it
+      # with the job's token first (scripts/fetch-duckdb.sh).
+      - name: prebuilt duckdb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-duckdb.sh
           df -h
 
       # `sigiro --version` names the commit (flake.nix passes it in).
