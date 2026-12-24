@@ -128,6 +128,15 @@ let
   };
   binArtifacts = craneLib.buildDepsOnly binArgs;
 
+  # The edit/build loop: the debug profile, without release's thin LTO and
+  # single codegen unit, over its own dependency artifacts.
+  devArgs = binArgs // {
+    pname = "sigiro-dev";
+    CARGO_PROFILE = "dev";
+  };
+  devArtifacts = craneLib.buildDepsOnly devArgs;
+  dev = craneLib.buildPackage (devArgs // { cargoArtifacts = devArtifacts; });
+
   # The whole workspace, all targets: what clippy and the tests need. Except
   # crates/segments-wasm, a WebAssembly-only cdylib (`wasmArgs`).
   workspaceArgs = commonArgs // {
@@ -237,6 +246,8 @@ in
     workspaceArtifacts
     wasmArtifacts
     segmentsWasm
+    dev
+    devArtifacts
     target
     targetEnv
     ;

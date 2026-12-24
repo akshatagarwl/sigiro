@@ -246,6 +246,10 @@
             inherit pre-commit;
             inherit (services) dev-services;
             rust-deps = rust.binArtifacts;
+            # The edit/build loop: `nix build .#dev`, a debug build without the
+            # dashboard or docs.
+            inherit (rust) dev;
+            rust-dev-deps = rust.devArtifacts;
             rust-workspace-deps = rust.workspaceArtifacts;
             rust-wasm-deps = rust.wasmArtifacts;
             # cloud/'s WebAssembly module (`pnpm -C cloud run build:wasm`).
@@ -311,7 +315,7 @@
             };
             default = pkgs.mkShell {
               packages = devPackages;
-              # Keep the normal target/ cache for the daily edit/build loop.
+              # Builds go through `nix build`; this env serves one-off cargo use.
               env = devEnv;
             };
           }
