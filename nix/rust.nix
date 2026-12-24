@@ -21,6 +21,7 @@
   nukeReferences,
   darwin,
   writeShellScript,
+  wasm-bindgen-cli,
   version,
 }:
 let
@@ -127,6 +128,15 @@ let
   };
   binArtifacts = craneLib.buildDepsOnly binArgs;
 
+  # The edit/build loop: the debug profile, without release's thin LTO and
+  # single codegen unit, over its own dependency artifacts.
+  devArgs = binArgs // {
+    pname = "sigiro-dev";
+    CARGO_PROFILE = "dev";
+  };
+  devArtifacts = craneLib.buildDepsOnly devArgs;
+  dev = craneLib.buildPackage (devArgs // { cargoArtifacts = devArtifacts; });
+
   # The whole workspace, all targets: what clippy and the tests need. Except
   # crates/segments-wasm, a WebAssembly-only cdylib (`wasmArgs`).
   workspaceArgs = commonArgs // {
@@ -145,6 +155,30 @@ let
   };
 
   wasmArtifacts = craneLib.buildDepsOnly wasmArgs;
+
+  # The module cloud/ imports: the release cdylib plus wasm-bindgen's web
+  # glue. `scripts/build-segments-wasm.sh` copies it to cloud/vendor/.
+  segmentsWasm = craneLib.mkCargoDerivation (
+    wasmArgs
+    // {
+      cargoArtifacts = wasmArtifacts;
+      nativeBuildInputs = [ wasm-bindgen-cli ];
+      buildPhaseCargoCommand = "cargoWithProfile build --locked --package sigiro-segments-wasm";
+      doInstallCargoArtifacts = false;
+      # The CLI and the wasm-bindgen crate must be the same version, or the
+      # glue does not match the module.
+      installPhaseCommand = ''
+        locked=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+        cli=$(wasm-bindgen --version | awk '{ print $2 }')
+        if [ "$cli" != "$locked" ]; then
+          echo "wasm-bindgen $cli does not match Cargo.lock $locked; update flake.lock or Cargo.lock" >&2
+          exit 1
+        fi
+        wasm-bindgen --target web --out-dir "$out" \
+          target/wasm32-unknown-unknown/release/sigiro_segments_wasm.wasm
+      '';
+    }
+  );
 
   # sigiro without the dashboard or docs. Used to print the OpenAPI spec the
   # docs render, which breaks the cycle "binary embeds docs, docs describe the
@@ -211,6 +245,9 @@ in
     binArtifacts
     workspaceArtifacts
     wasmArtifacts
+    segmentsWasm
+    dev
+    devArtifacts
     target
     targetEnv
     ;

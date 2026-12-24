@@ -245,10 +245,10 @@ The result is one self-contained file. On Linux it is fully static: it needs no
 libc, no shared libraries, no CA bundle and no network to start, and every
 DuckDB extension it uses is compiled in. Copy it to any Linux machine and run it.
 
-For working on the code, `nix develop` opens a shell with the pinned Rust
-toolchain, Node, pnpm and DuckDB; `cargo build` and `cargo test` then work as
-usual (binaries land in `target/<target triple>/`). `nix flake check` runs
-everything CI runs on the Rust side.
+Tests and lints build the same way: `nix build .#checks.<system>.test -L`
+runs the tests, and `nix flake check` runs everything CI runs on the Rust
+side. `nix develop` opens a shell with the pinned Rust toolchain, Node, pnpm
+and DuckDB for editing; see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing).
 
 For dashboard development, run a current `sigiro serve` locally, then run the
 Next.js dev server in `dashboard/`. Development requests under `/v1/` proxy to

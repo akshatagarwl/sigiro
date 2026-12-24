@@ -165,7 +165,7 @@
             javascriptPackages
             ++ [
               devToolchain
-              # Must equal the locked wasm-bindgen crate; build-segments-wasm.sh checks it.
+              # Must equal the locked wasm-bindgen crate; `segments-wasm` checks it.
               pkgs.wasm-bindgen-cli
               # scripts/package-native-artifact.py, which sigiro-infra's release runs.
               pkgs.python3
@@ -246,8 +246,14 @@
             inherit pre-commit;
             inherit (services) dev-services;
             rust-deps = rust.binArtifacts;
+            # The edit/build loop: `nix build .#dev`, a debug build without the
+            # dashboard or docs.
+            inherit (rust) dev;
+            rust-dev-deps = rust.devArtifacts;
             rust-workspace-deps = rust.workspaceArtifacts;
             rust-wasm-deps = rust.wasmArtifacts;
+            # cloud/'s WebAssembly module (`pnpm -C cloud run build:wasm`).
+            segments-wasm = rust.segmentsWasm;
           }
           // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             # This system's image: `nix run .#image.copyToDockerDaemon`.
@@ -309,7 +315,7 @@
             };
             default = pkgs.mkShell {
               packages = devPackages;
-              # Keep the normal target/ cache for the daily edit/build loop.
+              # Builds go through `nix build`; this env serves one-off cargo use.
               env = devEnv;
             };
           }
