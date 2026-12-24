@@ -61,17 +61,42 @@ server from nixpkgs; Docker is not needed (`nix/dev-services.nix`).
   State lives in `.dev/`; delete it to start over. Pass `--tui` for
   process-compose's terminal UI.
 
-### Fast local Rust development
+### Building and testing
 
-Use `nix develop` and `cargo build --locked` for the edit/build loop, not
-`nix build`: Cargo keeps incremental workspace artifacts in `target/`.
-The dev and test profiles explicitly enable incremental compilation; release
-optimization settings are unchanged. With direnv and nix-direnv installed,
-run `direnv allow` once to activate the pinned shell automatically.
+Build and test with `nix build`, as CI does; there is no `target/` to keep.
+The dependency artifacts are their own derivations (`rust-deps`,
+`rust-workspace-deps`, `rust-wasm-deps`), so after the first build an edit
+recompiles only the sigiro crates, and every checkout and clone shares the
+same store paths.
+
+| What | Command |
+|---|---|
+| A debug binary, for the edit loop | `nix build .#dev` (`./result/bin/sigiro`) |
+| The release binary, with dashboard and docs | `nix build` |
+| The release binary alone | `nix build .#unbundled` |
+| Tests | `nix build .#checks.<system>.test -L` |
+| Clippy | `nix build .#checks.<system>.clippy -L` |
+| cloud/'s WebAssembly module | `nix build .#segments-wasm` |
+| Everything CI checks | `nix flake check -L` |
+
+On an M-series Mac, a one-line edit rebuilds `.#dev` in about 90 seconds and
+`.#unbundled` in about 5.5 minutes: release builds use thin LTO and one
+codegen unit. A dependency artifact that is not in the binary cache is built
+once, then reused from the store.
+
+`<system>` is `aarch64-darwin`, `x86_64-linux` or `aarch64-linux`. A failing
+test fails the build; `-L` prints its output. The flake sees only files git
+tracks, so `git add -N` a new file before building.
+
+`nix develop` stays the shell for the tools around the build: rustfmt,
+rust-analyzer, `cargo kani`, Node and pnpm. Use cargo there for one-off
+debugging only (`target/` is ignored by git); the build of record is
+`nix build`. With direnv and nix-direnv installed, run `direnv allow` once to
+activate the pinned shell automatically.
 
 Linux additionally provides `nix develop .#mold` and `nix develop .#wild`
-for linker comparisons. They keep separate caches in `target/dev-mold` and
-`target/dev-wild`; the first build of each is cold. Neither linker is selected
+for linker comparisons with cargo. They keep separate caches in
+`target/dev-mold` and `target/dev-wild`; the first build of each is cold. Neither linker is selected
 by default. Apple Silicon macOS uses its normal linker and the default shell; mold and Wild
 shells are intentionally absent there. These are development-only choices:
 release and CI builds continue to use the existing toolchain.
