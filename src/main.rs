@@ -95,6 +95,12 @@ enum Command {
     /// otherwise. This is the container HEALTHCHECK for the distroless image,
     /// which has no shell or curl for the usual `curl -f /health` probe.
     Healthcheck,
+    /// Work with telemetry sources: OpenTelemetry receivers `sigiro serve`
+    /// runs itself when SIGIRO_SOURCES names their configuration.
+    Sources {
+        #[command(subcommand)]
+        command: SourcesCommand,
+    },
     /// Authenticate this CLI with Sigiro Cloud.
     Auth {
         #[command(subcommand)]
@@ -131,6 +137,18 @@ enum Command {
     /// happened to serve at build time.
     #[command(hide = true)]
     Openapi,
+}
+
+#[derive(Subcommand)]
+enum SourcesCommand {
+    /// Check a sources configuration exactly as `sigiro serve` would, without
+    /// starting anything: file ownership and mode, sigiro's rules (sigiro's
+    /// exporter only, no extensions, local receiver addresses) and every
+    /// node's options. Exits non-zero with the reason when it would refuse.
+    Check {
+        /// The OTAP dataflow engine configuration (`otel_dataflow/v1` YAML).
+        config: camino::Utf8PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -396,6 +414,12 @@ async fn main() -> Result<()> {
                     std::process::exit(1);
                 }
             }
+        }
+        Some(Command::Sources {
+            command: SourcesCommand::Check { config },
+        }) => {
+            let pipelines = sigiro::sources::check(&config)?;
+            println!("ok: {config}: {}", pipelines.join(", "));
         }
         Some(Command::Auth { command }) => match command {
             AuthCommand::Login { no_browser } => {

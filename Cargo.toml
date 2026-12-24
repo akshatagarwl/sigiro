@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [workspace]
-members = ["crates/sigiro-core", "crates/segments", "crates/segments-wasm"]
+members = ["crates/sigiro-core", "crates/sigiro-guard", "crates/segments", "crates/segments-wasm"]
 
 [workspace.package]
 edition = "2024"
@@ -46,6 +46,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [dependencies]
 sigiro-core = { path = "crates/sigiro-core" }
+sigiro-guard = { path = "crates/sigiro-guard", features = ["otap"] }
 sigiro-segments = { path = "crates/segments" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync"] }
 clap = { version = "4", features = ["derive"] }
@@ -129,6 +130,19 @@ tikv-jemallocator = { version = "0.7", features = ["profiling", "unprefixed_mall
 tikv-jemalloc-ctl = { version = "0.7", features = ["profiling"] }
 aho-corasick = "1"
 tiktoken-rs = { version = "0.12.1", default-features = false }
+
+# Telemetry sources (src/sources.rs): the OpenTelemetry OTAP dataflow engine,
+# embedded as a library, runs receivers (syslog/CEF, Prometheus scrape, and on
+# Linux filelog and journald) and hands their batches to the inserter.
+otel-arrow-dfe-engine = "=0.70.0"
+otel-arrow-dfe-controller = "=0.70.0"
+otel-arrow-dfe-config = "=0.70.0"
+otel-arrow-dfe-otap = { version = "=0.70.0", features = ["crypto-aws-lc"] }
+otel-arrow-dfe-pdata-codec = "=0.70.0"
+otel-arrow-dfe-core-nodes = { version = "=0.70.0", default-features = false, features = ["experimental-filelog", "syslog-cef", "journald", "prometheus"] }
+linkme = "0.3.35"
+async-trait = "0.1"
+futures = "0.3"
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }

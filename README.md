@@ -90,6 +90,31 @@ service under its own `sigiro` user, with data in `/var/lib/sigiro`:
 `settings` sets any `SIGIRO_*` variable; put tokens in `environmentFile`, not
 `settings`, which ends up in the world-readable Nix store.
 
+Both modules also take `services.sigiro.sources`: OpenTelemetry receivers
+sigiro runs itself, such as syslog, written as an
+[OTAP dataflow engine](https://github.com/open-telemetry/otel-arrow/tree/main/rust/otap-dataflow)
+configuration in Nix. `sigiro sources check` validates it when the system is
+built, so a misspelled option or a receiver on `0.0.0.0` fails the build
+instead of the service:
+
+```nix
+services.sigiro.sources = {
+  version = "otel_dataflow/v1";
+  engine = { };
+  policies.resources.core_allocation = { type = "core_count"; count = 1; };
+  groups.default.pipelines.syslog = {
+    nodes = {
+      syslog = {
+        type = "receiver:syslog_cef";
+        config.protocol.udp.listening_addr = "127.0.0.1:5514";
+      };
+      store.type = "urn:sigiro:exporter:store";
+    };
+    connections = [ { from = "syslog"; to = "store"; } ];
+  };
+};
+```
+
 ### With home-manager (macOS or Linux)
 
 To run sigiro as your own user, import the home-manager module. On macOS it

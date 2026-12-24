@@ -594,7 +594,7 @@ impl ServerPorts {
 /// literals would leave exactly the same hole open under a different spelling.
 pub fn validate_quack_bind_address(bind: std::net::IpAddr) -> Result<()> {
     anyhow::ensure!(
-        !bind.to_canonical().is_unspecified(),
+        !sigiro_guard::net::is_wildcard(bind),
         "SIGIRO_QUACK_BIND must not be a wildcard address ({bind:?}) — quack has no working \
          TLS of its own; bind an explicit loopback/private interface and rely on a network \
          perimeter (e.g. Tailscale) for anything wider"
@@ -679,6 +679,30 @@ pub async fn run_servers(
         (None, Err(_)) => None,
     };
     let (http_bind_ip, grpc_bind_ip) = resolve_listener_bind_ips(listener_bind);
+
+    let mut sources = match crate::sources::configured()? {
+        Some(config) => {
+            let mut own_listeners = vec![
+                SocketAddr::new(http_bind_ip, ports.http),
+                SocketAddr::new(http_bind_ip, ports.otlp_http),
+                SocketAddr::new(grpc_bind_ip, ports.grpc),
+            ];
+            if let Some(bind) = edge_bind {
+                own_listeners.push(SocketAddr::new(
+                    bind,
+                    crate::config::QUACK_PORT
+                        .value()
+                        .map_err(anyhow::Error::from)?,
+                ));
+            }
+            Some(crate::sources::start(
+                Arc::clone(&router),
+                &config,
+                own_listeners,
+            )?)
+        }
+        None => None,
+    };
 
     let (otlp_http_tls_config, grpc_tls_config) = match (
         crate::config::TLS_CERT.value(),
@@ -855,25 +879,37 @@ pub async fn run_servers(
         router.disk_state(),
     )?;
 
-    let server_error = tokio::select! {
-        result = servers.join_next() => {
-            let error = match result {
-                Some(Ok((name, Ok(())))) => anyhow::anyhow!("{name} server exited unexpectedly"),
-                Some(Ok((name, Err(error)))) => error.context(format!("{name} server exited")),
-                Some(Err(error)) => anyhow::Error::new(error).context("server task panicked"),
-                None => anyhow::anyhow!("server task set became empty unexpectedly"),
-            };
-            tracing::error!("{error:#}");
-            Some(error)
-        },
-        _ = sigterm.recv() => {
-            tracing::info!("SIGTERM received — starting graceful shutdown");
-            None
-        },
-        _ = sigint.recv() => {
-            tracing::info!("SIGINT received — starting graceful shutdown");
-            None
-        },
+    let server_error = {
+        let sources_failed = async {
+            match sources.as_mut() {
+                Some(sources) => sources.failed().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            error = sources_failed => {
+                tracing::error!("{error:#}");
+                Some(error)
+            },
+            result = servers.join_next() => {
+                let error = match result {
+                    Some(Ok((name, Ok(())))) => anyhow::anyhow!("{name} server exited unexpectedly"),
+                    Some(Ok((name, Err(error)))) => error.context(format!("{name} server exited")),
+                    Some(Err(error)) => anyhow::Error::new(error).context("server task panicked"),
+                    None => anyhow::anyhow!("server task set became empty unexpectedly"),
+                };
+                tracing::error!("{error:#}");
+                Some(error)
+            },
+            _ = sigterm.recv() => {
+                tracing::info!("SIGTERM received — starting graceful shutdown");
+                None
+            },
+            _ = sigint.recv() => {
+                tracing::info!("SIGINT received — starting graceful shutdown");
+                None
+            },
+        }
     };
 
     http_handle.graceful_shutdown(None);
@@ -929,6 +965,14 @@ pub async fn run_servers(
         Ok(())
     };
 
+    let sources_cleanup = match sources {
+        Some(sources) => {
+            tracing::info!("stopping telemetry sources...");
+            sources.stop().await
+        }
+        None => Ok(()),
+    };
+
     tracing::info!("stopping writers...");
     let router_cleanup = router
         .shutdown_and_wait()
@@ -944,6 +988,7 @@ pub async fn run_servers(
     }
     server_cleanup?;
     retention_cleanup?;
+    sources_cleanup?;
     router_cleanup?;
 
     Ok(())

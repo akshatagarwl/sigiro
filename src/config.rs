@@ -497,6 +497,25 @@ pub(crate) static HOST_METRICS: Envar<String> = Envar::on_startup("SIGIRO_HOST_M
     EnvarDef::Default("on".to_string())
 });
 
+/// Telemetry sources. Unset (default): none run. Set to the path of an OTAP
+/// dataflow engine configuration (`otel_dataflow/v1` YAML): `sigiro serve`
+/// runs its pipelines in-process, and their `urn:sigiro:exporter:store`
+/// nodes store what they receive (`crate::sources`). The file must pass
+/// `sigiro_guard::otap::harden` (owner-only, sigiro's exporter only, no
+/// extensions, local receiver addresses), because its receivers read files
+/// and open ports as the user running sigiro.
+pub(crate) static SOURCES: Envar<String> = Envar::on_startup("SIGIRO_SOURCES", || EnvarDef::Unset);
+
+/// Debug builds only. "on": telemetry sources skip checking the listen
+/// addresses in their configuration, so the check of the running process's
+/// listeners can be seen refusing one (`scripts/smoke-sources.sh`). Release
+/// builds do not have this setting.
+#[cfg(debug_assertions)]
+pub(crate) static DEBUG_UNCHECKED_SOURCE_ADDRESSES: Envar<String> =
+    Envar::on_startup("SIGIRO_DEBUG_UNCHECKED_SOURCE_ADDRESSES", || {
+        EnvarDef::Default("off".to_string())
+    });
+
 /// Which cross-project query surface (if any) this node exposes.
 /// - "none" (default): no cross-project query surface.
 /// - "quack": the DuckDB `quack` extension serves this node's DuckLake data

@@ -429,19 +429,7 @@ impl JwtVerifier {
 }
 
 fn validate_auth_url(name: &str, value: &str) -> anyhow::Result<url::Url> {
-    let parsed =
-        url::Url::parse(value).map_err(|error| anyhow::anyhow!("invalid {name}: {error}"))?;
-    let loopback = match parsed.host() {
-        Some(url::Host::Domain("localhost")) => true,
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        _ => false,
-    };
-    anyhow::ensure!(
-        parsed.scheme() == "https" || loopback,
-        "{name} must use HTTPS unless it targets loopback"
-    );
-    Ok(parsed)
+    Ok(sigiro_guard::net::https_url(name, value)?)
 }
 
 fn protected_resource_metadata_url(resource: &str) -> anyhow::Result<url::Url> {

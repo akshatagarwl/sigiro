@@ -2,7 +2,9 @@
 # loopback default, `exposed` binds every interface on a non-default port with
 # the firewall open, and a login shell's client commands must still find it.
 # Checks readiness, the bind boundary, OTLP ingest and SQL, persistence across
-# a restart, and the data directory's ownership.
+# a restart, the data directory's ownership, and telemetry sources: a syslog
+# receiver from `services.sigiro.sources`, checked at build time, stores what
+# it receives.
 { testers, module }:
 testers.runNixOSTest {
   name = "sigiro-nixos-module";
@@ -19,6 +21,29 @@ testers.runNixOSTest {
       services.sigiro = {
         enable = true;
         settings.SIGIRO_RETENTION_DAYS = 7;
+        sources = {
+          version = "otel_dataflow/v1";
+          engine = { };
+          policies.resources.core_allocation = {
+            type = "core_count";
+            count = 1;
+          };
+          groups.default.pipelines.syslog = {
+            nodes = {
+              syslog = {
+                type = "receiver:syslog_cef";
+                config.protocol.udp.listening_addr = "127.0.0.1:5514";
+              };
+              store.type = "urn:sigiro:exporter:store";
+            };
+            connections = [
+              {
+                from = "syslog";
+                to = "store";
+              }
+            ];
+          };
+        };
       };
     };
     exposed = {
@@ -83,6 +108,22 @@ testers.runNixOSTest {
         server.systemctl("restart sigiro.service")
         server.wait_until_succeeds("sigiro healthcheck", timeout=120)
         assert count() == 1, "the log did not survive a restart"
+
+    with subtest("telemetry sources store what their receivers get"):
+        server.succeed("test \"$(stat -c %U:%a /var/lib/sigiro/sources.yaml)\" = sigiro:600")
+        server.wait_until_succeeds("ss -lunH | grep -q '127.0.0.1:5514'", timeout=60)
+        server.succeed("logger -d -n 127.0.0.1 -P 5514 --rfc5424 -t nixos-sources 'hello from syslog'")
+        query = (
+            "curl --silent --show-error --fail -H 'Content-Type: text/plain' "
+            "--data \"SELECT count(*) AS row_count FROM sigiro_logs "
+            "WHERE log_attributes->>'syslog.app_name' = 'nixos-sources'\" "
+            "http://127.0.0.1:9999/v1/query"
+        )
+        for _ in range(30):
+            if json.loads(server.succeed(query))[0]["row_count"] == 1:
+                break
+            time.sleep(1)
+        assert json.loads(server.succeed(query))[0]["row_count"] == 1, "the syslog line was not stored"
 
     with subtest("the data directory belongs to the service user"):
         server.succeed("test \"$(stat -c %U:%G:%a /var/lib/sigiro)\" = sigiro:sigiro:750")

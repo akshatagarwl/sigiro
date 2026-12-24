@@ -7,10 +7,12 @@
   module,
 }:
 let
-  # home-manager adds `lib.hm`; the module only uses `hm.dag.entryAfter`.
+  # home-manager adds `lib.hm`; the module only uses `hm.dag.entryAfter` and
+  # `hm.dag.entryBetween`.
   hmLib = lib.extend (
     _: _: {
       hm.dag.entryAfter = after: data: { inherit after data; };
+      hm.dag.entryBetween = before: after: data: { inherit before after data; };
     }
   );
   anything = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
@@ -42,6 +44,7 @@ let
           port = 19999;
           duckdbMemoryLimit = "2GB";
           retentionDays = 7;
+          sources.version = "otel_dataflow/v1";
         };
       }
     ];
@@ -89,6 +92,15 @@ assert expect "SIGIRO_ENDPOINT" env.SIGIRO_ENDPOINT "http://127.0.0.1:19999";
 assert expect "session SIGIRO_ENDPOINT" config.home.sessionVariables.SIGIRO_ENDPOINT
   "http://127.0.0.1:19999";
 assert expect "SIGIRO_RETENTION_DAYS" env.SIGIRO_RETENTION_DAYS "7";
+# The service reads its own owner-only copy, named after the checked file's
+# store hash, which the activation step installs before the service reloads.
+assert lib.assertMsg (
+  builtins.match ".*/sigiro/sources-[0-9a-z]{12}[.]yaml" env.SIGIRO_SOURCES != null
+) "SIGIRO_SOURCES: ${env.SIGIRO_SOURCES}";
+assert expect "sigiroSources runs before" config.home.activation.sigiroSources.before [
+  "setupLaunchAgents"
+  "reloadSystemd"
+];
 assert expect "SIGIRO_DUCKDB_MEMORY_LIMIT" env.SIGIRO_DUCKDB_MEMORY_LIMIT "2GB";
 assert expect "SIGIRO_DATA_DIR" env.SIGIRO_DATA_DIR (
   if pkgs.stdenv.hostPlatform.isDarwin then

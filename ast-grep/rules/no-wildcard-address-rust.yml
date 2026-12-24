@@ -1,0 +1,21 @@
+id: no-wildcard-address-rust
+language: rust
+severity: error
+message: "A wildcard address listens on every interface: bind loopback, or choose the address in resolve_listener_bind_ips."
+note: "Unauthenticated listeners stay on loopback or the tailnet (sigiro_guard::net). Hosted mode's authenticated wildcard bind lives in server.rs resolve_listener_bind_ips, the one place allowed to name it."
+files: ["src/**", "crates/**"]
+rule:
+  any:
+    - kind: string_literal
+      regex: '^"(0\.0\.0\.0|\[::\])(:\d+)?"$'
+    - pattern: Ipv4Addr::UNSPECIFIED
+    - pattern: Ipv6Addr::UNSPECIFIED
+    - pattern: std::net::Ipv4Addr::UNSPECIFIED
+    - pattern: std::net::Ipv6Addr::UNSPECIFIED
+  not:
+    inside:
+      stopBy: end
+      kind: function_item
+      has:
+        field: name
+        regex: '^resolve_listener_bind_ips$'
